@@ -419,9 +419,10 @@ namespace GimzzyLauncher
                 foreach (var s in Parse(new IniFile(null, tpl)))
                     if (!have.Contains(s.Key)) { s.Value = ini.Get(s.Key, s.Value); list.Add(s); added++; }
             }
-            var file = File.Exists(ini.Path_) ? "settings.ini" : "settings.ini non ancora scritto dal motore";
-            from = own > 0 ? file + " (" + own + " opzioni)" + (added > 0 ? " + " + source + " (" + added + ")" : "")
-                 : tpl != null ? file + ", opzioni da " + source + " (" + added + ")" : "nessuna descrizione delle opzioni trovata";
+            // a settings.ini not written yet is opened with the template's text (Open), so its options are the template's
+            if (list.Count == 0) from = "nessuna descrizione delle opzioni trovata";
+            else if (ini.Path_ == null || !File.Exists(ini.Path_)) from = "settings.ini non ancora scritto dal motore, opzioni da " + source + " (" + list.Count + ")";
+            else from = "settings.ini (" + own + " opzioni)" + (added > 0 ? " + " + source + " (" + added + ")" : "");
             return list;
         }
     }
