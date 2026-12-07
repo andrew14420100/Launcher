@@ -28,12 +28,12 @@ function Median($xs) { $s = @($xs | Sort-Object); $s[[int][math]::Floor(($s.Coun
 $lines = @("versione = $version")
 $first = Measure-Start   # the first start of a fresh folder also creates UserData and reads the hardware
 $lines += "avvio_a_freddo_primo_fotogramma_ms = $($first.first_frame_ms)"
-$runs = @(); for ($i = 0; $i -lt $Runs; $i++) { $runs += Measure-Start }
-$lines += "avvio_a_caldo_primo_fotogramma_ms_mediana = $(Median ($runs | ForEach-Object { $_.first_frame_ms }))"
-$lines += "avvio_a_caldo_primo_fotogramma_ms_valori = $(($runs | ForEach-Object { $_.first_frame_ms }) -join ', ')"
-$lines += "memoria_working_set_mb_mediana = $(Median ($runs | ForEach-Object { $_.working_set_mb }))"
-$lines += "memoria_privata_mb_mediana = $(Median ($runs | ForEach-Object { $_.private_mb }))"
-$lines += "cpu_prime_6_s_dopo_il_primo_fotogramma_ms_mediana = $(Median ($runs | ForEach-Object { $_.cpu_ms }))"
+$warm = @(); for ($i = 0; $i -lt $Runs; $i++) { $warm += Measure-Start }
+$lines += "avvio_a_caldo_primo_fotogramma_ms_mediana = $(Median ($warm | ForEach-Object { $_.first_frame_ms }))"
+$lines += "avvio_a_caldo_primo_fotogramma_ms_valori = $(($warm | ForEach-Object { $_.first_frame_ms }) -join ', ')"
+$lines += "memoria_working_set_mb_mediana = $(Median ($warm | ForEach-Object { $_.working_set_mb }))"
+$lines += "memoria_privata_mb_mediana = $(Median ($warm | ForEach-Object { $_.private_mb }))"
+$lines += "cpu_prime_6_s_dopo_il_primo_fotogramma_ms_mediana = $(Median ($warm | ForEach-Object { $_.cpu_ms }))"
 
 # at rest: the window open on the Home, nobody touching it
 $p = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru
