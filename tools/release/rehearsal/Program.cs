@@ -35,8 +35,13 @@ static class Rehearsal
         var lu = new SelfUpdater(root, installed);
         var staged = lu.Stage(zip, m);
         var psi = lu.HandOff(staged, m, pid, LauncherFiles.Launcher);
-        using (var p = Process.Start(psi)) Console.WriteLine(p.Id);
-        Console.Error.WriteLine("updater avviato: " + installed + " -> " + version);
+        using (var p = Process.Start(psi))
+        {
+            Console.WriteLine(p.Id);
+            Console.Error.WriteLine("updater avviato: " + installed + " -> " + version + ", " + psi.FileName + " " + psi.Arguments);
+            // it waits for the launcher to close: ending now means it refused its arguments or could not start
+            if (p.WaitForExit(3000)) Console.Error.WriteLine("ATTENZIONE: l'updater è già terminato, codice " + p.ExitCode);
+        }
         return 0;
     }
 
