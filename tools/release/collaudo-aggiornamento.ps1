@@ -146,8 +146,12 @@ $running = @(Launchers $root)
 if ($running.Count -ne 1) { throw "Launcher in esecuzione prima dell'aggiornamento: $($running.Count), atteso 1" }
 $oldPid = [int]$running[0].ProcessId
 if ($oldPid -ne $old.Id) { Write-Host "Il launcher si è riavviato all'apertura: pid $($old.Id) -> $oldPid" }
-$upid = & $Rehearsal handoff $root $NewLight $NewVersion $oldPid
-if ($LASTEXITCODE -ne 0) { throw "Preparazione dell'aggiornamento non riuscita" }
+$pidFile = Join-Path $Out 'updater.pid'; $hoLog = Join-Path $Out 'handoff.txt'
+$ho = Start-Process -FilePath $Rehearsal -ArgumentList @('handoff', "`"$root`"", "`"$NewLight`"", $NewVersion, $oldPid, "`"$pidFile`"") -RedirectStandardError $hoLog -PassThru
+$ho.WaitForExit()
+Get-Content $hoLog | Write-Host
+if ($ho.ExitCode -ne 0) { throw "Preparazione dell'aggiornamento non riuscita (codice $($ho.ExitCode))" }
+$upid = Get-Content $pidFile
 $oldProc = Get-Process -Id $oldPid
 [void]$oldProc.CloseMainWindow()   # what the launcher does after handing over: it closes
 if (-not $oldProc.WaitForExit(30000)) { throw 'Il vecchio launcher non si è chiuso' }

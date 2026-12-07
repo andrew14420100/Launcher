@@ -1,6 +1,9 @@
 // Rehearsal <command> ...: what an installed launcher does, run from outside it so a script can watch every step.
-//   handoff <root> <light zip> <version> <launcher pid>  stage the update exactly as the launcher does after its download
-//                                                         and signature check, then start GIMZZY Updater.exe; prints its pid
+//   handoff <root> <light zip> <version> <launcher pid> <pid file>
+//                                     stage the update exactly as the launcher does after its download and signature check,
+//                                     then start GIMZZY Updater.exe and write its pid to <pid file>. Run this with
+//                                     Start-Process, not with its output captured: the updater inherits the console handles
+//                                     and a captured pipe would stay open, holding the script, until the updater ends.
 //   install-engine <root> <engine zip>                    import an engine package with the launcher's own installer
 using System;
 using System.Diagnostics;
@@ -16,7 +19,7 @@ static class Rehearsal
         {
             switch (a.Length > 0 ? a[0] : "")
             {
-                case "handoff": return HandOff(a[1], a[2], a[3], int.Parse(a[4]));
+                case "handoff": return HandOff(a[1], a[2], a[3], int.Parse(a[4]), a[5]);
                 case "install-engine": return InstallEngine(a[1], a[2]);
                 default: Console.Error.WriteLine("uso: handoff <root> <zip> <versione> <pid> | install-engine <root> <zip>"); return 2;
             }
@@ -24,7 +27,7 @@ static class Rehearsal
         catch (Exception e) { Console.Error.WriteLine("ERRORE: " + e); return 1; }
     }
 
-    static int HandOff(string root, string zip, string version, int pid)
+    static int HandOff(string root, string zip, string version, int pid, string pidFile)
     {
         var installed = FileVersionInfo.GetVersionInfo(Path.Combine(root, LauncherFiles.Launcher)).ProductVersion;
         var m = new LauncherManifest
@@ -37,7 +40,7 @@ static class Rehearsal
         var psi = lu.HandOff(staged, m, pid, LauncherFiles.Launcher);
         using (var p = Process.Start(psi))
         {
-            Console.WriteLine(p.Id);
+            File.WriteAllText(pidFile, p.Id.ToString());
             Console.Error.WriteLine("updater avviato: " + installed + " -> " + version + ", " + psi.FileName + " " + psi.Arguments);
             // it waits for the launcher to close: ending now means it refused its arguments or could not start
             if (p.WaitForExit(3000)) Console.Error.WriteLine("ATTENZIONE: l'updater è già terminato, codice " + p.ExitCode);
