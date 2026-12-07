@@ -54,6 +54,16 @@ jobs:
             ./tools/release/collaudo-aggiornamento.ps1 -OldFull $zip -NewLight $light -NewVersion ${{ steps.version.outputs.version }} `
               -Rehearsal "$env:RUNNER_TEMP/rehearsal/Rehearsal.exe" -Out "collaudo-aggiornamento/da-$old"
           }
+      - name: Misure delle prestazioni (ultima versione pubblicata e questa)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force prestazioni | Out-Null
+          $rel = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest"
+          $pub = $rel.tag_name.TrimStart('v')
+          $zip = Join-Path $env:RUNNER_TEMP "GIMZZY-Launcher-$pub-FULL-win-x64.zip"
+          Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$pub/GIMZZY-Launcher-$pub-FULL-win-x64.zip" -OutFile $zip
+          ./tools/release/benchmark.ps1 -Full $zip -Report "prestazioni/pubblicata-$pub.txt"
+          ./tools/release/benchmark.ps1 -Full (Get-Item dist/*-FULL-win-x64.zip).FullName -Report "prestazioni/questa-${{ steps.version.outputs.version }}.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -61,6 +71,7 @@ jobs:
           path: |
             selftest.txt
             collaudo-aggiornamento/
+            prestazioni/
             tests/**/TestResults/*.trx
           if-no-files-found: ignore
 
