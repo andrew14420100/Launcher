@@ -1,0 +1,104 @@
+GIMZZY LAUNCHER 1.2.0 - PACCHETTO PORTATILE (PROGETTO INDIPENDENTE, NON UFFICIALE)
+==================================================================================
+
+AVVIO
+1. Estrai l'intero archivio ZIP in una cartella tua (non in Programmi), su qualsiasi disco.
+2. Fai doppio clic su "GIMZZY Launcher.exe".
+3. La prima volta indica i tuoi contenuti autorizzati: copiali nella cartella Game oppure
+   scegli la loro cartella in File di gioco > Cartella del gioco. Poi premi GIOCA.
+
+Non servono installazioni: Rust, Visual Studio, GIMZZY, PowerShell o configurazioni manuali
+non sono necessari. Tutte le librerie distribuibili sono in bin\. Il programma usa solo percorsi
+relativi: puoi spostare l'intera cartella su un altro disco e continua a funzionare (i percorsi
+esterni scelti da te, ad esempio contenuti su un altro disco, sono ricordati come assoluti).
+
+COSA C'E'
+GIMZZY Launcher.exe  il launcher (WPF, .NET Framework 4.8 incluso in Windows 10/11)
+APPLICA-FIX.exe      gestione dei fix GIMZZY senza launcher (verifica, applica, ripristina);
+                     sostituisce i vecchi file CMD e PS1
+bin\                 il motore larp, build GIMZZY modificata, con DLSS, FSR, Streamline,
+                     DirectX 12 Agility SDK, SDL3, Visual C++ runtime e shader correttivi
+Game\                vuota: i tuoi contenuti autorizzati
+options.ini          opzioni di avvio del motore (modificabili dal launcher)
+source\              sorgente completo del motore, del launcher e dei fix (GPL-3.0-or-later)
+UserData\            creata al primo avvio: impostazioni, log, report, Personalizzazione,
+                     Salvataggi (profili e backup) e fix (copie del motore per il ripristino)
+cache\               creata al primo avvio: cache degli shader (spostabile dal launcher)
+
+NOVITA' DELLA 1.2.0
+- Interfaccia ridisegnata in ogni schermata: Home, barra laterale, barra del titolo, tutte le
+  impostazioni, finestre di dialogo, menu, pulsanti, interruttori, notifiche e caricamenti,
+  con animazioni leggere (si fermano a finestra ridotta; disattivabili in Impostazioni
+  generali). Si adatta da 1280x720 a 4K e ultrawide e al ridimensionamento DPI di Windows.
+- Titoli lunghi mai troncati: vanno a capo. La barra laterale si allarga da sola o
+  trascinandone il bordo (doppio clic: torna automatica) e ricorda la larghezza.
+- Home: copertina, poster e logo sempre nelle loro proporzioni e senza sovrapposizioni.
+  Disposizione (Home > Disposizione o Personalizzazione > Disposizione della Home):
+  riempimento o adattamento della copertina, punto di inquadratura, altezza del banner,
+  dimensione di logo e poster, oscuramento dello sfondo, con anteprima prima di salvare.
+- Impostazioni divise in principali e avanzate (sezioni chiuse finche' non le apri), una
+  descrizione per ogni voce, nessun doppione, ricerca interna (Ctrl+F nella barra in alto).
+- Stato del gioco in tempo reale: Pronto per giocare, Avvio in corso, Compilazione shader
+  (con avanzamento), In esecuzione, Chiusura sicura in corso, Gioco arrestato, Errore di
+  esecuzione. Durante il gioco GIOCA diventa ARRESTA GIOCO: chiude il gioco come la X della
+  sua finestra, cioe' con la chiusura del motore (salvataggio, scrittura della cache shader,
+  rilascio di RAM e VRAM), poi controlla che non restino processi. "Arresto forzato" e'
+  separato, chiede conferma e termina solo i processi avviati per il gioco.
+- Icone: le icone del gioco scelte in Personalizzazione vengono scritte nell'eseguibile del
+  motore, quindi valgono anche per la barra delle applicazioni, Alt+Tab, Gestione attivita'
+  e Esplora file, a schermo intero e in finestra. Avviene da solo (all'avvio, dopo fix e
+  aggiornamenti; con il gioco aperto alla sua chiusura): il motore originale resta salvato in
+  UserData\fix\icon e viene ripristinato identico tornando all'icona predefinita.
+  Opzione "Un solo logo per tutto" e collegamento sul desktop con nome e icona del launcher.
+
+NOVITA' DELLA 1.1.0
+- Personalizzazione: nome del gioco, titolo della finestra del gioco (fisso per tutta la
+  sessione), nome e titolo del launcher, nome nella barra laterale, colori; logo, icone del
+  gioco (barra del titolo, barra delle applicazioni, Alt+Tab), icone del launcher (eseguibile,
+  barra delle applicazioni, Alt+Tab), copertina, poster, sfondo della Home e della schermata
+  iniziale. Formati ICO, PNG, JPG e WEBP (il WEBP usa il codec di Windows); i PNG diventano
+  icone ICO multi-risoluzione (16-256 px) senza deformazioni. Anteprima e ripristino del
+  predefinito per ogni voce. Nessuna ricompilazione: tutto in UserData\Personalizzazione,
+  conservato dopo il riavvio e dopo gli aggiornamenti.
+- Salvataggi: percorso, data dell'ultimo salvataggio, profili, importazione dei vecchi
+  salvataggi da una cartella (con controllo di compatibilita' e backup automatico prima),
+  backup manuali e automatici, ripristino, apertura della cartella. I salvataggi restano in
+  UserData\Salvataggi anche quando aggiorni il motore.
+- Gestione Fix: stato di ogni fix (Applicata, Non applicata, Gia' integrata nella build,
+  Incompatibile, Aggiornamento necessario), interruttori, Verifica tutti i fix, Applica tutti
+  i fix compatibili, Importa pacchetto Fix (cartella o ZIP), Ripristina modifiche, Ripristina
+  versione originale, applicazione automatica dopo gli aggiornamenti. I fix si applicano alle
+  nuove build controllando versione e sorgente: quelli gia' integrati vengono saltati, i file
+  non vengono mai sovrascritti per intero, una build piu' vecchia non viene mai installata,
+  prima di installare viene salvata una copia del motore. Con il gioco aperto le modifiche
+  aspettano la sua chiusura.
+- Nuovo aspetto (tramonto tropicale, poster, sfocature e trasparenze, pulsante GIOCA grande),
+  ottimizzato fino al 4K; nuova sezione Informazioni con le note legali.
+
+APPLICA-FIX.exe
+Doppio clic: finestra con tutti i comandi. Da riga di comando:
+  APPLICA-FIX.exe --verifica [--sorgente <cartella>]
+  APPLICA-FIX.exe --applica [--sorgente <cartella>] [--fix id1,id2] [--no-installa]
+  APPLICA-FIX.exe --importa <cartella o .zip>
+  APPLICA-FIX.exe --ripristina | --originale
+Per compilare serve la toolchain Rust (rustup) con MSVC: il launcher e lo strumento lo
+verificano e lo segnalano. Il gioco, le impostazioni grafiche, i salvataggi, gli shader, la
+cache e le personalizzazioni non vengono toccati.
+
+REQUISITI
+Windows 10 (1909 o successivo) o Windows 11 a 64 bit; scheda video DirectX 12 recente.
+Il motore e' sviluppato su NVIDIA (RTX); su AMD funziona nei limiti del motore con FSR.
+
+NOTE LEGALI (dettagli nel launcher, sezione Informazioni)
+Progetto indipendente e non ufficiale, non affiliato con Rockstar Games, Take-Two, Microsoft,
+NVIDIA o AMD. Nessun file di gioco e' incluso. Usa solo contenuti di tua proprieta' e per i
+quali hai i diritti; lo stesso vale per le immagini che importi nella Personalizzazione.
+Nessuna protezione, DRM o licenza viene aggirata dal launcher o dai fix.
+Titolo della finestra: quello predefinito contiene l'attribuzione GIMZZY richiesta dalla
+licenza (GPL 7b), che resta anche nel menu F10, nel log e in COPYRIGHT-GIMZZY.txt. Un titolo
+personalizzato e' una tua scelta locale: se ridistribuisci il motore mantieni l'attribuzione.
+Licenze: LICENSE.txt (GPL), COPYRIGHT-GIMZZY.txt, CREDITS.txt, THIRD-PARTY-NOTICES.txt.
+Non condividere UserData, cache o log: contengono dati personali o derivati dai tuoi contenuti.
+
+PROBLEMI
+Apri il launcher > Diagnostica: controlli, log, suggerimenti ed esportazione del report.

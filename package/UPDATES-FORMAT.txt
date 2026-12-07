@@ -1,0 +1,27 @@
+FORMATO DELLA FONTE DI AGGIORNAMENTI (per chi mantiene la build GIMZZY)
+
+Il launcher legge un manifest JSON da un indirizzo https:// (o un file locale):
+
+{
+  "name": "GIMZZY",
+  "releases": [
+    {
+      "version": "0.1.1",
+      "date": "2026-12-20",
+      "notes": ["Novita' 1", "Novita' 2"],
+      "package": "gimzzy-0.1.1.zip",          (relativo al manifest oppure https://...)
+      "sha256": "<64 caratteri esadecimali del file ZIP>",
+      "size": 123456789,
+      "features": ["ps5-prompts", "dualsense-touchpad", "mouse-capture",
+                   "f2-mouse-release", "intro-option", "gimzzy-attribution"],
+      "launcher_min": "1.0.0"
+    }
+  ]
+}
+
+Il pacchetto ZIP contiene solo la cartella bin\ COMPLETA (sostituisce quella installata,
+tranne bin\mfg e bin\ultrawide), con bin\larp.exe e bin\version.ini (version uguale al manifest,
+features con tutte le voci sopra). Il launcher rifiuta: fonti http, hash assente o diverso,
+dimensione diversa, versioni senza le modifiche elencate, file fuori da bin\, percorsi non
+sicuri, file di gioco, larp.exe senza l'attribuzione "GIMZZY build".
+Prima di installare crea un backup in UserData\backups; da Aggiornamenti si ripristina.

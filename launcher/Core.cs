@@ -1,0 +1,1014 @@
+// GIMZZY Launcher (unofficial) - core: paths, settings, game detection, engine, hardware, updates, diagnostics.
+// GPL-3.0-or-later, like the engine it starts. No game files, no DRM or licence circumvention.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Management;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Xml.Linq;
+using Microsoft.Win32;
+
+namespace GimzzyLauncher
+{
+    public static class AppInfo
+    {
+        public const string LauncherVersion = "1.2.0";
+        public const string Product = "GIMZZY Launcher";
+        // The changes of ours an engine update must keep (checked against the update's manifest).
+        public static readonly string[] RequiredFeatures =
+            { "ps5-prompts", "dualsense-touchpad", "mouse-capture", "f2-mouse-release", "intro-option", "gimzzy-attribution" };
+    }
+
+    // Every path comes from the folder the launcher runs from: the package works on any drive.
+    public static class P
+    {
+        public static readonly string Root = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\');
+        public static string Bin => Path.Combine(Root, "bin");
+        public static string Larp => Path.Combine(Bin, "larp.exe");
+        public static string UserData => Path.Combine(Root, "UserData");
+        public static string Logs => Path.Combine(UserData, "logs");
+        public static string Data => Path.Combine(UserData, "data");
+        public static string Backups => Path.Combine(UserData, "backups");
+        public static string Updates => Path.Combine(UserData, "updates");
+        public static string Reports => Path.Combine(UserData, "reports");
+        public static string LauncherIni => Path.Combine(UserData, "launcher.ini");
+        public static string OptionsIni => Path.Combine(Root, "options.ini");
+        public static string VersionIni => Path.Combine(Bin, "version.ini");
+        public static string BinManifest => Path.Combine(Bin, "manifest.sha256");
+        public static string SettingsTemplate => Path.Combine(Bin, "settings-template.ini");
+        public static string PlayLog => Path.Combine(Logs, "play.log");
+        public static string LauncherLog => Path.Combine(Logs, "launcher.log");
+
+        public static string Resolve(string stored, string fallbackRel)
+        {
+            if (string.IsNullOrWhiteSpace(stored)) stored = fallbackRel;
+            return Path.IsPathRooted(stored) ? Path.GetFullPath(stored) : Path.GetFullPath(Path.Combine(Root, stored));
+        }
+        // Inside the package: kept relative, so moving the folder keeps it. Elsewhere (another drive): absolute.
+        public static string Store(string full)
+        {
+            full = Path.GetFullPath(full).TrimEnd('\\');
+            string root = Root + "\\";
+            if (full.Equals(Root, StringComparison.OrdinalIgnoreCase)) return ".";
+            if (full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return full.Substring(root.Length);
+            return full;
+        }
+        public static void EnsureDirs()
+        {
+            foreach (var d in new[] { UserData, Logs, Data, Backups, Updates, Reports }) Directory.CreateDirectory(d);
+        }
+    }
+
+    public static class Log
+    {
+        static readonly object Sync = new object();
+        public static void W(string msg)
+        {
+            try
+            {
+                lock (Sync)
+                {
+                    Directory.CreateDirectory(P.Logs);
+                    var fi = new FileInfo(P.LauncherLog);
+                    if (fi.Exists && fi.Length > 2 * 1024 * 1024) File.Delete(fi.FullName + ".old");
+                    if (fi.Exists && fi.Length > 2 * 1024 * 1024) File.Move(fi.FullName, fi.FullName + ".old");
+                    File.AppendAllText(P.LauncherLog, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + msg + Environment.NewLine, new UTF8Encoding(false));
+                }
+            }
+            catch { }
+        }
+    }
+
+    public static class Util
+    {
+        public static string Size(long b)
+        {
+            if (b < 1024) return b + " B";
+            double v = b; string[] u = { "KB", "MB", "GB", "TB" }; int i = -1;
+            do { v /= 1024; i++; } while (v >= 1024 && i < u.Length - 1);
+            return v.ToString(v >= 100 ? "0" : "0.0") + " " + u[i];
+        }
+        public static long FreeBytes(string path)
+        {
+            try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))).AvailableFreeSpace; } catch { return -1; }
+        }
+        public static (long bytes, long files) DirSize(string dir, CancellationToken ct = default(CancellationToken))
+        {
+            long b = 0, n = 0;
+            if (!Directory.Exists(dir)) return (0, 0);
+            var stack = new Stack<DirectoryInfo>(); stack.Push(new DirectoryInfo(dir));
+            while (stack.Count > 0)
+            {
+                if (ct.IsCancellationRequested) break;
+                var d = stack.Pop();
+                try
+                {
+                    foreach (var f in d.EnumerateFiles()) { b += f.Length; n++; }
+                    foreach (var s in d.EnumerateDirectories())
+                        if ((s.Attributes & FileAttributes.ReparsePoint) == 0) stack.Push(s);
+                }
+                catch { }
+            }
+            return (b, n);
+        }
+        public static string Sha256(string file)
+        {
+            using (var s = File.OpenRead(file)) using (var h = SHA256.Create())
+                return BitConverter.ToString(h.ComputeHash(s)).Replace("-", "").ToLowerInvariant();
+        }
+        public static int CompareVersions(string a, string b)
+        {
+            var pa = (a ?? "0").Split('.', '-', '+'); var pb = (b ?? "0").Split('.', '-', '+');
+            for (int i = 0; i < Math.Max(pa.Length, pb.Length); i++)
+            {
+                int x = 0, y = 0;
+                if (i < pa.Length) int.TryParse(pa[i], out x);
+                if (i < pb.Length) int.TryParse(pb[i], out y);
+                if (x != y) return x.CompareTo(y);
+            }
+            return 0;
+        }
+        // Copies a folder; skipExisting reuses files already there (same name and size).
+        public static (long files, long bytes) CopyDir(string from, string to, bool skipExisting, Action<long, long> progress, CancellationToken ct)
+        {
+            long n = 0, b = 0;
+            foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+            {
+                ct.ThrowIfCancellationRequested();
+                string rel = f.Substring(from.TrimEnd('\\').Length + 1);
+                string dst = Path.Combine(to, rel);
+                var fi = new FileInfo(f);
+                if (skipExisting && File.Exists(dst) && new FileInfo(dst).Length == fi.Length) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                File.Copy(f, dst, true);
+                n++; b += fi.Length;
+                if ((n & 255) == 0 && progress != null) progress(n, b);
+            }
+            progress?.Invoke(n, b);
+            return (n, b);
+        }
+        public static bool IsUnder(string path, string dir)
+        {
+            path = Path.GetFullPath(path).TrimEnd('\\') + "\\"; dir = Path.GetFullPath(dir).TrimEnd('\\') + "\\";
+            return path.StartsWith(dir, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    // key = value file with ; comments, kept as written; [sections] respected when adding a key.
+    public class IniFile
+    {
+        public readonly string Path_;
+        public List<string> Lines = new List<string>();
+        static readonly Regex KeyLine = new Regex(@"^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$");
+        public IniFile(string path, string templateText = null)
+        {
+            Path_ = path;
+            if (File.Exists(path)) Lines = File.ReadAllLines(path).ToList();
+            else if (templateText != null) Lines = templateText.Replace("\r\n", "\n").Split('\n').ToList();
+        }
+        public string Get(string key, string def = null)
+        {
+            foreach (var l in Lines)
+            {
+                if (l.TrimStart().StartsWith(";") || l.TrimStart().StartsWith("#")) continue;
+                var m = KeyLine.Match(l);
+                if (m.Success && m.Groups[1].Value.Equals(key, StringComparison.OrdinalIgnoreCase))
+                {
+                    var v = Regex.Replace(m.Groups[2].Value, @"\s*[;#].*$", "");
+                    return v.Trim();
+                }
+            }
+            return def;
+        }
+        public void Set(string key, string value, string section = null)
+        {
+            for (int i = 0; i < Lines.Count; i++)
+            {
+                if (Lines[i].TrimStart().StartsWith(";")) continue;
+                var m = KeyLine.Match(Lines[i]);
+                if (m.Success && m.Groups[1].Value.Equals(key, StringComparison.OrdinalIgnoreCase)) { Lines[i] = key + " = " + value; return; }
+            }
+            if (section != null)
+            {
+                int at = Lines.FindIndex(l => l.Trim().Equals("[" + section + "]", StringComparison.OrdinalIgnoreCase));
+                if (at < 0) { Lines.Add(""); Lines.Add("[" + section + "]"); Lines.Add(key + " = " + value); return; }
+                int end = at + 1;
+                while (end < Lines.Count && !Lines[end].Trim().StartsWith("[")) end++;
+                Lines.Insert(end, key + " = " + value);
+                return;
+            }
+            Lines.Add(key + " = " + value);
+        }
+        public void Save()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path_));
+            string tmp = Path_ + ".new";
+            File.WriteAllLines(tmp, Lines, new UTF8Encoding(false));
+            if (File.Exists(Path_)) File.Replace(tmp, Path_, null); else File.Move(tmp, Path_);
+        }
+    }
+
+    // The launcher's own memory: paths (relative where possible) and choices.
+    public class Config
+    {
+        readonly IniFile ini;
+        public Config() { ini = new IniFile(P.LauncherIni, "; GIMZZY Launcher - impostazioni del launcher (scritte automaticamente)\n"); }
+        public string this[string key, string def = ""] { get { return ini.Get(key, def); } set { ini.Set(key, value); ini.Save(); } }
+        public string GameDir { get { return P.Resolve(this["game_dir", "Game"], "Game"); } set { this["game_dir"] = P.Store(value); } }
+        public string CacheDir { get { return P.Resolve(this["cache_dir", "cache"], "cache"); } set { this["cache_dir"] = P.Store(value); } }
+        public string GameExe { get { return this["game_exe", ""]; } set { this["game_exe"] = value; } }
+        public bool Flag(string key, bool def) { var v = this[key, def ? "on" : "off"]; return v == "on" || v == "1" || v == "true"; }
+        public void SetFlag(string key, bool v) { this[key] = v ? "on" : "off"; }
+    }
+
+    // options.ini: what the engine is started with (the GIMZZY package's own file, extended).
+    public static class Options
+    {
+        public static readonly Dictionary<string, string> Defaults = new Dictionary<string, string>
+        {
+            { "frame_rate", "60" }, { "stream_budget", "default" }, { "recording_threads", "default" },
+            { "audio_gain", "1" }, { "audio_reverb", "on" }, { "keyboard", "off" }, { "mouse_sensitivity", "default" },
+            { "shader_wait", "full" }, { "card_budget", "default" }, { "perf_overlay", "off" }, { "mouse_invert_y", "off" },
+            { "dlss_preset", "default" }, { "cores", "fast" }, { "dstorage_cache_gb", "default" },
+        };
+        public static IniFile Load() { return new IniFile(P.OptionsIni, "; Opzioni di avvio del motore GIMZZY, lette a ogni avvio.\n"); }
+        public static string Get(string key) { return Load().Get(key, Defaults.ContainsKey(key) ? Defaults[key] : "default"); }
+        public static void Set(string key, string value) { var i = Load(); i.Set(key, value); i.Save(); }
+        public static string Validate(IniFile i)
+        {
+            Func<string, string> g = k => (i.Get(k, Defaults[k]) ?? Defaults[k]).ToLowerInvariant();
+            if (!new[] { "30", "40", "60" }.Contains(g("frame_rate"))) return "frame_rate deve essere 30, 40 o 60";
+            if (!Regex.IsMatch(g("stream_budget"), @"^(default|[1-9][0-9]{0,6})$")) return "stream_budget deve essere default o un numero di MB";
+            if (!Regex.IsMatch(g("recording_threads"), @"^(default|[5-8])$")) return "recording_threads deve essere default o da 5 a 8";
+            if (!Regex.IsMatch(g("audio_gain"), @"^(default|[0-4](\.[0-9]+)?)$")) return "audio_gain deve essere default o da 0 a 4.9";
+            if (!new[] { "on", "off" }.Contains(g("audio_reverb"))) return "audio_reverb deve essere on oppure off";
+            if (!new[] { "on", "off" }.Contains(g("keyboard"))) return "keyboard deve essere on oppure off";
+            if (!Regex.IsMatch(g("mouse_sensitivity"), @"^(default|0\.[0-9]{1,6})$")) return "mouse_sensitivity deve essere default o un numero come 0.0015";
+            if (!new[] { "full", "skip" }.Contains(g("shader_wait"))) return "shader_wait deve essere full oppure skip";
+            if (!Regex.IsMatch(g("card_budget"), @"^(default|[1-9][0-9]{2,6})$")) return "card_budget deve essere default o un numero di MB";
+            if (!Regex.IsMatch(g("dstorage_cache_gb"), @"^(default|[1-9][0-9]{0,4})$")) return "dstorage_cache_gb deve essere default o un numero di GB";
+            if (!new[] { "fast", "title", "free" }.Contains(g("cores"))) return "cores deve essere fast, title o free";
+            if (!Regex.IsMatch(g("dlss_preset"), @"^(default|[a-o])$")) return "dlss_preset deve essere default o una lettera da A a O";
+            return null;
+        }
+    }
+
+    // A folder of the user's own authorized content: found through its MicrosoftGame.Config.
+    public class GameInfo
+    {
+        public string Dir, Exe, ExeName, Title, TitleId, Version, Publisher, Problem;
+        public bool Ok => Problem == null;
+
+        public static GameInfo Detect(string dir, string preferredExe)
+        {
+            var g = new GameInfo { Dir = dir };
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) { g.Problem = "La cartella dei contenuti non esiste: " + dir; return g; }
+            // The config beside the game's executable, in the folder or up to two levels below it.
+            string cfg = null;
+            foreach (var depth in new[] { 0, 1, 2 })
+            {
+                cfg = FindConfig(dir, depth);
+                if (cfg != null) break;
+            }
+            if (cfg == null)
+            {
+                g.Problem = "Nessun contenuto compatibile: in questa cartella manca MicrosoftGame.Config (titolo per Xbox Series).";
+                return g;
+            }
+            g.Dir = Path.GetDirectoryName(cfg);
+            try
+            {
+                var x = XDocument.Load(cfg).Root;
+                g.TitleId = (string)x.Element("TitleId");
+                var id = x.Element("Identity");
+                g.Version = id == null ? null : (string)id.Attribute("Version");
+                var sv = x.Element("ShellVisuals");
+                if (sv != null) { g.Title = (string)sv.Attribute("DefaultDisplayName"); g.Publisher = (string)sv.Attribute("PublisherDisplayName"); }
+                var exes = x.Descendants("Executable").ToList();
+                var scarlett = exes.Where(e => ((string)e.Attribute("TargetDeviceFamily") ?? "").Equals("Scarlett", StringComparison.OrdinalIgnoreCase)).ToList();
+                var pick = scarlett.Count > 0 ? scarlett : exes;
+                if (pick.Count == 0) { g.Problem = "MicrosoftGame.Config non indica alcun eseguibile."; return g; }
+                string name = (string)pick[0].Attribute("Name");
+                if (!string.IsNullOrEmpty(preferredExe) && pick.Any(e => ((string)e.Attribute("Name")).Equals(preferredExe, StringComparison.OrdinalIgnoreCase)))
+                    name = preferredExe;
+                g.ExeName = name;
+                g.Exe = Path.Combine(g.Dir, name);
+                if (!File.Exists(g.Exe)) g.Problem = "Manca l'eseguibile indicato dalla configurazione: " + name;
+                else if (scarlett.Count == 0) g.Problem = "L'eseguibile non è per Xbox Series (Scarlett): il motore GIMZZY non lo supporta.";
+            }
+            catch (Exception e) { g.Problem = "MicrosoftGame.Config non leggibile: " + e.Message; }
+            if (string.IsNullOrEmpty(g.TitleId)) g.TitleId = "7952987A";
+            return g;
+        }
+        static string FindConfig(string dir, int depth)
+        {
+            try
+            {
+                if (depth == 0) { var f = Path.Combine(dir, "MicrosoftGame.Config"); return File.Exists(f) ? f : null; }
+                foreach (var s in Directory.EnumerateDirectories(dir))
+                {
+                    var r = FindConfig(s, depth - 1);
+                    if (r != null) return r;
+                }
+            }
+            catch { }
+            return null;
+        }
+        // Checks the files the content's own layout file lists (no hashes of game files are kept by us).
+        public (int listed, List<string> missing, string layout) CheckLayout()
+        {
+            var missing = new List<string>(); int listed = 0;
+            var layout = Directory.EnumerateFiles(Dir, "layout*.xml").FirstOrDefault();
+            if (layout == null) return (0, missing, null);
+            try
+            {
+                foreach (var fg in XDocument.Load(layout).Descendants("FileGroup"))
+                {
+                    string inc = (string)fg.Attribute("Include"); string dst = ((string)fg.Attribute("DestinationPath") ?? "\\").Trim('\\');
+                    if (string.IsNullOrEmpty(inc) || inc.Contains("*") || inc.Contains("?")) continue;
+                    listed++;
+                    string f = Path.Combine(Dir, dst, inc);
+                    if (!File.Exists(f)) missing.Add(Path.Combine(dst, inc));
+                }
+            }
+            catch (Exception e) { missing.Add("(layout non leggibile: " + e.Message + ")"); }
+            return (listed, missing, Path.GetFileName(layout));
+        }
+        public string SettingsPath => Path.Combine(P.Data, TitleId ?? "7952987A", "settings.ini");
+    }
+
+    // settings.ini of the engine: its options read from the file's own comments, so the launcher shows only
+    // what this build of the engine really has.
+    public class EngineSetting
+    {
+        public string Key, Section, Label, About, Value, Env;
+        public List<string> Values = new List<string>();
+    }
+    public static class EngineSettings
+    {
+        static readonly Regex ValuesRx = new Regex(@"Values:\s*(.*?)\.(?:\s+[A-Z]|\s*$)");
+        public static string TemplateText() { return File.Exists(P.SettingsTemplate) ? File.ReadAllText(P.SettingsTemplate) : null; }
+        public static IniFile Open(string path) { return new IniFile(path, TemplateText()); }
+        public static List<EngineSetting> Parse(IniFile ini)
+        {
+            var list = new List<EngineSetting>(); string section = ""; var comments = new List<string>();
+            foreach (var raw in ini.Lines)
+            {
+                var l = raw.Trim();
+                if (l.StartsWith("[")) { section = l.Trim('[', ']'); comments.Clear(); continue; }
+                if (l.StartsWith(";")) { comments.Add(l.TrimStart(';').Trim()); continue; }
+                if (l.Length == 0) { comments.Clear(); continue; }
+                var m = Regex.Match(l, @"^([a-z0-9_]+)\s*=\s*(.*)$");
+                if (!m.Success) continue;
+                var s = new EngineSetting { Key = m.Groups[1].Value, Section = section, Value = m.Groups[2].Value.Trim() };
+                if (comments.Count > 0)
+                {
+                    string first = comments[0]; int dot = first.IndexOf(". ");
+                    s.Label = dot > 0 ? first.Substring(0, dot) : first.TrimEnd('.');
+                    s.About = dot > 0 ? first.Substring(dot + 2) : "";
+                    var all = string.Join(" ", comments);
+                    var vm = ValuesRx.Match(all);
+                    if (vm.Success) s.Values = vm.Groups[1].Value.Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries).Select(v => v.Trim()).ToList();
+                    var em = Regex.Match(all, @"(LARP_[A-Z_]+) wins over it");
+                    if (em.Success) s.Env = em.Groups[1].Value;
+                }
+                if (s.Values.Count > 0) list.Add(s);
+                comments.Clear();
+            }
+            return list;
+        }
+    }
+
+    public class Gpu { public string Name, Vendor, Driver, DriverDate; public long Vram; }
+    public class Pad { public string Name, Kind, Connection; }
+    public class Hw
+    {
+        public string Cpu = "?", Os = "?"; public int Cores, Threads; public long Ram; public List<Gpu> Gpus = new List<Gpu>();
+        public int ScreenW, ScreenH;
+        public Gpu Main => Gpus.OrderByDescending(g => g.Vendor == "NVIDIA" || g.Vendor == "AMD" ? 1 : 0).ThenByDescending(g => g.Vram).FirstOrDefault();
+
+        public static Hw Read()
+        {
+            var h = new Hw();
+            try { foreach (ManagementObject o in new ManagementObjectSearcher("SELECT Name,NumberOfCores,NumberOfLogicalProcessors FROM Win32_Processor").Get()) { h.Cpu = ((string)o["Name"]).Trim(); h.Cores += Convert.ToInt32(o["NumberOfCores"]); h.Threads += Convert.ToInt32(o["NumberOfLogicalProcessors"]); } } catch (Exception e) { Log.W("wmi cpu: " + e.Message); }
+            try { foreach (ManagementObject o in new ManagementObjectSearcher("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem").Get()) h.Ram = Convert.ToInt64(o["TotalPhysicalMemory"]); } catch { }
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                    h.Os = string.Format("{0} {1} (build {2}.{3})", (k.GetValue("CurrentBuild") as string ?? "0").CompareTo("22000") >= 0 && int.Parse(k.GetValue("CurrentBuild") as string ?? "0") >= 22000 ? "Windows 11" : "Windows 10",
+                        k.GetValue("DisplayVersion") ?? "", k.GetValue("CurrentBuild"), k.GetValue("UBR"));
+            }
+            catch { }
+            try
+            {
+                foreach (ManagementObject o in new ManagementObjectSearcher("SELECT Name,DriverVersion,DriverDate,PNPDeviceID FROM Win32_VideoController").Get())
+                {
+                    var g = new Gpu { Name = (string)o["Name"], Driver = (string)o["DriverVersion"] };
+                    string pnp = ((string)o["PNPDeviceID"] ?? "").ToUpperInvariant();
+                    g.Vendor = pnp.Contains("VEN_10DE") ? "NVIDIA" : pnp.Contains("VEN_1002") ? "AMD" : pnp.Contains("VEN_8086") ? "Intel" : "Altro";
+                    try { var dd = (string)o["DriverDate"]; if (dd != null && dd.Length >= 8) g.DriverDate = dd.Substring(6, 2) + "/" + dd.Substring(4, 2) + "/" + dd.Substring(0, 4); } catch { }
+                    h.Gpus.Add(g);
+                }
+            }
+            catch (Exception e) { Log.W("wmi gpu: " + e.Message); }
+            // Dedicated memory beyond 4 GB is only in the display class keys.
+            try
+            {
+                using (var cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
+                    foreach (var sub in cls.GetSubKeyNames().Where(n => Regex.IsMatch(n, @"^\d{4}$")))
+                        using (var k = cls.OpenSubKey(sub))
+                        {
+                            var desc = k.GetValue("DriverDesc") as string; var q = k.GetValue("HardwareInformation.qwMemorySize");
+                            if (desc == null || q == null) continue;
+                            long mem = q is long ? (long)q : q is byte[] ? BitConverter.ToInt64((byte[])q, 0) : Convert.ToInt64(q);
+                            foreach (var g in h.Gpus.Where(x => x.Name == desc && x.Vram == 0)) g.Vram = mem;
+                        }
+            }
+            catch { }
+            try { var b = System.Windows.Forms.Screen.PrimaryScreen.Bounds; h.ScreenW = b.Width; h.ScreenH = b.Height; } catch { }
+            return h;
+        }
+        public static string NvidiaVersion(string wddm)
+        {
+            // 32.0.15.7247 -> 572.47
+            var d = (wddm ?? "").Replace(".", "");
+            if (d.Length < 5) return null;
+            var t = d.Substring(d.Length - 5);
+            return t.Substring(0, 3) + "." + t.Substring(3);
+        }
+        public static List<Pad> Pads()
+        {
+            var list = new List<Pad>(); var seen = new HashSet<string>();
+            try
+            {
+                foreach (ManagementObject o in new ManagementObjectSearcher("SELECT Name,DeviceID FROM Win32_PnPEntity WHERE PNPClass='HIDClass' OR PNPClass='XnaComposite' OR PNPClass='XboxComposite'").Get())
+                {
+                    string id = ((string)o["DeviceID"] ?? "").ToUpperInvariant();
+                    string conn = id.Contains("{00001124") || id.Contains("BTH") ? "Bluetooth" : "USB";
+                    string kind = null, name = null;
+                    if (id.Contains("054C") && (id.Contains("0CE6") || id.Contains("0DF2"))) { kind = "dualsense"; name = id.Contains("0DF2") ? "DualSense Edge" : "DualSense (PS5)"; }
+                    else if (id.Contains("054C") && (id.Contains("05C4") || id.Contains("09CC"))) { kind = "ds4"; name = "DualShock 4 (PS4)"; }
+                    else if (id.Contains("VID_045E") || id.Contains("045E&PID") || id.Contains("VID&02045E")) { kind = "xbox"; name = "Controller Xbox"; }
+                    if (kind == null) continue;
+                    string keyId = kind + conn;
+                    if (seen.Add(keyId)) list.Add(new Pad { Name = name, Kind = kind, Connection = conn });
+                }
+            }
+            catch (Exception e) { Log.W("wmi pads: " + e.Message); }
+            return list;
+        }
+    }
+
+    // Starts the engine directly: no PowerShell, no console window.
+    public partial class Runner
+    {
+        public Process Proc; public DateTime Started; public string GameExe;
+        public event Action<int, TimeSpan, string> Exited;
+
+        public static List<string> MissingEngineFiles()
+        {
+            var need = new[] { @"larp.exe", @"SDL3.dll", @"vcruntime140.dll", @"vcruntime140_1.dll", @"msvcp140.dll", @"D3D12\D3D12Core.dll",
+                @"dlss\nvngx_dlss.dll", @"fsr\amd_fidelityfx_loader_dx12.dll", @"fsr\amd_fidelityfx_upscaler_dx12.dll", @"streamline\sl.interposer.dll" };
+            var miss = need.Where(f => !File.Exists(Path.Combine(P.Bin, f))).ToList();
+            if (!Directory.Exists(Path.Combine(P.Bin, "shader-replace"))) miss.Add(@"shader-replace\");
+            return miss;
+        }
+
+        public static Dictionary<string, string> BuildEnv(Config cfg, IniFile opt, string resolution)
+        {
+            Func<string, string> o = k => (opt.Get(k, Options.Defaults[k]) ?? Options.Defaults[k]).ToLowerInvariant();
+            var env = new Dictionary<string, string>();
+            env["LARP_CACHE_DIR"] = cfg.CacheDir;
+            env["LARP_DATA_DIR"] = P.Data;
+            env["LARP_FRAME_RATE"] = o("frame_rate");
+            if (o("audio_reverb") == "off") env["LARP_DSP_CONVOLVE"] = "0";
+            if (o("audio_gain") != "default") env["LARP_DSP_GAIN"] = o("audio_gain");
+            if (o("recording_threads") != "default") env["LARP_SUBRENDER_WORKERS"] = o("recording_threads");
+            if (o("keyboard") == "on") env["LARP_KEYBOARD"] = "1";
+            if (o("mouse_sensitivity") != "default") env["LARP_MOUSE_SENS"] = o("mouse_sensitivity");
+            if (o("mouse_invert_y") == "on") env["LARP_MOUSE_INVERT_Y"] = "1";
+            if (o("shader_wait") == "skip") env["LARP_PIPELINE_WAIT"] = "0";
+            if (o("perf_overlay") == "on") env["LARP_PERF_OVERLAY"] = "1";
+            if (o("dlss_preset") != "default") env["LARP_DLSS_PRESET"] = o("dlss_preset").ToUpperInvariant();
+            if (o("cores") != "fast") env["LARP_CORES"] = o("cores");
+            if (o("dstorage_cache_gb") != "default") env["LARP_DSTORAGE_CACHE_GB"] = o("dstorage_cache_gb");
+            if (!string.IsNullOrEmpty(resolution) && resolution != "default") env["LARP_RESOLUTION"] = resolution;
+            env["LARP_DLSS_PATH"] = Path.Combine(P.Bin, "dlss");
+            env["LARP_FSR_PATH"] = Path.Combine(P.Bin, "fsr");
+            var mfg = Path.Combine(P.Bin, "mfg", "MFGUnlocker.dll");
+            if (File.Exists(mfg)) env["LARP_MFG_UNLOCKER"] = mfg;
+            // Personalization (title, icons) and the fixes' on/off switches: read by the engine at start, no rebuild.
+            try { Custom.GameEnv(env); } catch (Exception e) { Log.W("custom env: " + e.Message); }
+            FixSwitches.AddEnv(cfg, env);
+            return env;
+        }
+
+        public static List<string> BuildArgs(string exe, Config cfg, IniFile opt, bool execute = true)
+        {
+            Func<string, string> o = k => (opt.Get(k, Options.Defaults[k]) ?? Options.Defaults[k]).ToLowerInvariant();
+            var a = new List<string> { "run", exe };
+            if (execute) a.Add("--execute");
+            if (cfg["console", "series-x"] == "series-s") { a.Add("--console"); a.Add("series-s"); }
+            if (o("stream_budget") != "default") { a.Add("--stream-budget"); a.Add(o("stream_budget")); }
+            if (o("card_budget") != "default") { a.Add("--card-budget"); a.Add(o("card_budget")); }
+            if (execute)
+            {
+                a.Add("--");
+                if (!cfg.Flag("intro", true)) a.Add("-skipToIIS");
+            }
+            return a;
+        }
+
+        public static string Quote(string s) { return s.Length > 0 && !s.Contains(" ") && !s.Contains("\"") ? s : "\"" + s.Replace("\"", "\\\"") + "\""; }
+
+        public static ProcessStartInfo Psi(IEnumerable<string> args, Dictionary<string, string> env)
+        {
+            var psi = new ProcessStartInfo(P.Larp, string.Join(" ", args.Select(Quote)))
+            {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = P.Root,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+            };
+            foreach (var k in psi.EnvironmentVariables.Keys.Cast<string>().Where(k => k.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase)).ToList())
+                psi.EnvironmentVariables.Remove(k);
+            foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
+            return psi;
+        }
+
+        // Runs larp for a short job (config, run without --execute) and returns its output.
+        public static (int code, string output) RunTool(IEnumerable<string> args, Dictionary<string, string> env, int timeoutMs)
+        {
+            var sb = new StringBuilder(); var sync = new object();
+            using (var p = new Process { StartInfo = Psi(args, env) })
+            {
+                p.OutputDataReceived += (s, e) => { if (e.Data != null) lock (sync) sb.AppendLine(e.Data); };
+                p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (sync) sb.AppendLine(e.Data); };
+                p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
+                if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } lock (sync) sb.AppendLine("(interrotto dopo " + timeoutMs / 1000 + " s)"); return (-1, sb.ToString()); }
+                p.WaitForExit();
+                lock (sync) return (p.ExitCode, sb.ToString());
+            }
+        }
+
+        public static bool EngineAlreadyRunning()
+        {
+            try
+            {
+                foreach (var p in Process.GetProcessesByName("larp"))
+                {
+                    try { if (string.Equals(Path.GetFullPath(p.MainModule.FileName), Path.GetFullPath(P.Larp), StringComparison.OrdinalIgnoreCase)) return true; } catch { }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public void Start(GameInfo game, Config cfg, string resolution)
+        {
+            var opt = Options.Load();
+            var bad = Options.Validate(opt);
+            if (bad != null) throw new InvalidOperationException("options.ini: " + bad);
+            Directory.CreateDirectory(cfg.CacheDir); Directory.CreateDirectory(P.Data); Directory.CreateDirectory(P.Logs);
+            PrepareMfg(game);
+            var env = BuildEnv(cfg, opt, resolution);
+            var args = BuildArgs(game.Exe, cfg, opt);
+            if (File.Exists(P.PlayLog)) { try { File.Copy(P.PlayLog, P.PlayLog + ".prev", true); } catch { } }
+            var log = new StreamWriter(P.PlayLog, false, new UTF8Encoding(false)) { AutoFlush = true };
+            var sync = new object();
+            log.WriteLine("# GIMZZY Launcher " + AppInfo.LauncherVersion + " - " + DateTime.Now.ToString("s"));
+            log.WriteLine("# larp " + string.Join(" ", args.Select(Quote)));
+            foreach (var kv in env) log.WriteLine("# " + kv.Key + "=" + kv.Value);
+            var p = new Process { StartInfo = Psi(args, env), EnableRaisingEvents = true };
+            p.OutputDataReceived += (s, e) => { if (e.Data != null) { lock (sync) try { log.WriteLine(e.Data); } catch { } OnLine(e.Data); } };
+            p.ErrorDataReceived += (s, e) => { if (e.Data != null) { lock (sync) try { log.WriteLine(e.Data); } catch { } OnLine(e.Data); } };
+            p.Exited += (s, e) => OnMainExit(p);
+            closeLog = code => { lock (sync) { try { log.WriteLine("# exit " + code + (forced ? " (arresto forzato)" : stopAsked ? " (chiusura dal launcher)" : "")); log.Dispose(); } catch { } } };
+            BeginSession(cfg.CacheDir);
+            Started = DateTime.Now; GameExe = game.Exe;
+            try { p.Start(); }
+            catch (Exception e) { SetState(RunState.Error, "Il motore non si è avviato: " + e.Message); closeLog(-1); throw; }
+            Track(p);
+            Proc = p;
+            p.BeginOutputReadLine(); p.BeginErrorReadLine();
+            Log.W("engine started pid " + p.Id + ": " + game.Exe);
+        }
+
+        // MFG Unlocker (third-party, never included): the GIMZZY package's own handling, kept.
+        static void PrepareMfg(GameInfo game)
+        {
+            var mfg = Path.Combine(P.Bin, "mfg", "MFGUnlocker.dll");
+            if (!File.Exists(mfg)) return;
+            try
+            {
+                var set = game.SettingsPath;
+                if (File.Exists(set))
+                {
+                    var t = File.ReadAllText(set);
+                    if (!Regex.IsMatch(t, @"(?m)^\s*mfg_unlocker\s*=\s*off") && Regex.IsMatch(t, @"(?m)^frame_generator\s*=\s*default"))
+                        File.WriteAllText(set, Regex.Replace(t, @"(?m)^frame_generator\s*=\s*default", "frame_generator = streamline"), new UTF8Encoding(false));
+                }
+                var ui = Path.Combine(P.Bin, "RTX40MFG-UI.ini");
+                var lines = File.Exists(ui) ? File.ReadAllLines(ui).Where(l => !Regex.IsMatch(l, @"^\s*(ToggleKey|FirstLaunchMenuShown)\s*=")).ToList() : new List<string>();
+                if (!lines.Contains("[Overlay]")) lines.Add("[Overlay]");
+                var outp = new List<string>();
+                foreach (var l in lines) { outp.Add(l); if (l == "[Overlay]") { outp.Add("ToggleKey=135"); outp.Add("FirstLaunchMenuShown=1"); } }
+                File.WriteAllLines(ui, outp, Encoding.ASCII);
+            }
+            catch (Exception e) { Log.W("mfg: " + e.Message); }
+        }
+
+
+        // Start-up errors read from the engine's log, with what to try.
+        public static string Analyze(int code, TimeSpan dur)
+        {
+            string text = "";
+            try { using (var fs = new FileStream(P.PlayLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) using (var r = new StreamReader(fs)) text = r.ReadToEnd(); } catch { }
+            var tips = Diagnose(text);
+            if (code == 0 && tips.Count == 0) return null;
+            var sb = new StringBuilder();
+            if (code != 0) sb.AppendLine(dur.TotalSeconds < 20 ? "Il motore si è chiuso durante l'avvio (codice " + code + ")." : "Il motore si è chiuso con il codice " + code + ".");
+            foreach (var t in tips) sb.AppendLine("• " + t);
+            if (tips.Count == 0) sb.AppendLine("• Apri Diagnostica > Log per leggere le ultime righe di play.log.");
+            return sb.ToString().Trim();
+        }
+        public static List<string> Diagnose(string log)
+        {
+            var tips = new List<string>(); string l = log.ToLowerInvariant();
+            if (l.Contains("device removed") || l.Contains("device_removed") || l.Contains("dxgi_error_device_hung"))
+                tips.Add("La scheda video ha interrotto il lavoro (device removed): applica il profilo NVIDIA in Impostazioni generali, abbassa risoluzione o generazione dei fotogrammi, aggiorna il driver.");
+            if (l.Contains("panicked"))
+                tips.Add("Errore interno del motore (panic): esporta il report diagnostico e allega play.log a chi mantiene GIMZZY.");
+            if (Regex.IsMatch(l, @"(out of memory|e_outofmemory|not enough memory)"))
+                tips.Add("Memoria esaurita: imposta un budget di streaming più basso o riduci il dettaglio delle texture (Impostazioni grafiche).");
+            var err = Regex.Match(log, @"(?m)^Error:\s*(.+)$");
+            if (err.Success) tips.Add("Errore del motore: " + err.Groups[1].Value.Trim());
+            if (l.Contains("hook: none for this build") && err.Success)
+                tips.Add("Il contenuto non e' la versione del titolo supportata da questa build del motore: GIMZZY funziona solo con la versione per cui e' stato scritto. Controlla la versione in Gestione file.");
+            var bound = Regex.Match(log, @"(?m)^bound\s+(.+?):.*?(\d+) missing");
+            if (bound.Success && bound.Groups[2].Value != "0")
+                tips.Add("L'eseguibile " + bound.Groups[1].Value + " usa " + bound.Groups[2].Value + " funzioni che il motore non fornisce: non e' un titolo per Xbox Series compatibile.");
+            if (Regex.IsMatch(log, @"(?mi)^(?!\s*missing\s).*\.dll.{0,80}(not found|cannot find|could not load|failed to load)"))
+                tips.Add("Una libreria non è stata trovata: esegui Diagnostica > Controlla dipendenze; se manca un file in bin\\ estrai di nuovo il pacchetto.");
+            if (l.Contains("d3d12") && (l.Contains("not supported") || l.Contains("feature level")))
+                tips.Add("La scheda video o il driver non offre le funzioni DirectX 12 richieste: aggiorna il driver; il motore è pensato per schede NVIDIA RTX e AMD RDNA recenti.");
+            if (l.Contains("access is denied") || l.Contains("accesso negato") || l.Contains("permission denied"))
+                tips.Add("Accesso negato a una cartella: sposta il pacchetto fuori da Programmi o da cartelle protette, oppure scegli un'altra posizione per la cache.");
+            if (l.Contains("no space") || l.Contains("disk full") || l.Contains("spazio insufficiente"))
+                tips.Add("Spazio su disco esaurito: libera spazio o sposta la cache shader su un altro disco (Shader e cache).");
+            if (Regex.IsMatch(l, @"not an? (xbox|pe)|bad (pe|image)|invalid (pe|image)|unsupported title"))
+                tips.Add("L'eseguibile scelto non è un titolo compatibile con il motore: scegli il file indicato da MicrosoftGame.Config in Gestione file.");
+            return tips;
+        }
+    }
+
+    // Engine updates from a source the user names (no official one is given in the GIMZZY sources):
+    // https manifest, SHA-256 check, our changes required, backup first, rollback.
+    public class Release
+    {
+        public string version, date, package, sha256, launcher_min; public long size;
+        public List<string> notes = new List<string>(); public List<string> features = new List<string>();
+    }
+    public class Manifest { public string name; public List<Release> releases = new List<Release>(); }
+
+    public static class Updater
+    {
+        public static (string version, string build, List<string> features) Installed()
+        {
+            var i = new IniFile(P.VersionIni);
+            return (i.Get("version", "0.0.0"), i.Get("build", "?"), (i.Get("features", "") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToList());
+        }
+
+        static void CheckUrl(string url)
+        {
+            Uri u;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out u)) throw new InvalidOperationException("Indirizzo non valido.");
+            if (u.Scheme != Uri.UriSchemeHttps && u.Scheme != Uri.UriSchemeFile)
+                throw new InvalidOperationException("Sono accettate solo fonti https:// (o file locali): una fonte http non è verificabile.");
+        }
+
+        static WebClient Client()
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            var w = new WebClient(); w.Headers[HttpRequestHeader.UserAgent] = "GIMZZY-Launcher/" + AppInfo.LauncherVersion;
+            return w;
+        }
+
+        public static Manifest Fetch(string url)
+        {
+            CheckUrl(url);
+            string json; using (var w = Client()) { w.Encoding = Encoding.UTF8; json = w.DownloadString(url); }
+            var m = new JavaScriptSerializer().Deserialize<Manifest>(json);
+            if (m == null || m.releases == null) throw new InvalidOperationException("Il manifest non contiene versioni.");
+            return m;
+        }
+
+        public static Release Latest(Manifest m) { return m.releases.Where(r => r.version != null).OrderByDescending(r => r.version, Comparer<string>.Create(Util.CompareVersions)).FirstOrDefault(); }
+
+        // Why a release may not be installed; null when it may.
+        public static string Incompatible(Release r)
+        {
+            if (r == null) return "Nessuna versione.";
+            if (string.IsNullOrEmpty(r.sha256) || !Regex.IsMatch(r.sha256, "^[0-9a-fA-F]{64}$")) return "La versione non dichiara un hash SHA-256: non verificabile, non viene installata.";
+            if (string.IsNullOrEmpty(r.package)) return "La versione non indica il pacchetto da scaricare.";
+            var missing = AppInfo.RequiredFeatures.Where(f => !(r.features ?? new List<string>()).Contains(f)).ToList();
+            if (missing.Count > 0) return "Non mantiene le nostre modifiche: " + string.Join(", ", missing) + ".";
+            if (!string.IsNullOrEmpty(r.launcher_min) && Util.CompareVersions(r.launcher_min, AppInfo.LauncherVersion) > 0) return "Richiede il launcher " + r.launcher_min + " o successivo.";
+            return null;
+        }
+
+        public static string Download(Release r, string manifestUrl, Action<int> progress, CancellationToken ct)
+        {
+            var url = new Uri(new Uri(manifestUrl), r.package).ToString();
+            CheckUrl(url);
+            Directory.CreateDirectory(P.Updates);
+            var file = Path.Combine(P.Updates, "gimzzy-" + Regex.Replace(r.version, "[^0-9A-Za-z.-]", "") + ".zip");
+            var part = file + ".part";
+            if (r.size > 0 && Util.FreeBytes(P.Updates) < r.size * 3) throw new IOException("Spazio insufficiente per scaricare e installare l'aggiornamento (" + Util.Size(r.size * 3) + " necessari).");
+            using (var w = Client())
+            {
+                var done = new ManualResetEvent(false); Exception err = null;
+                w.DownloadProgressChanged += (s, e) => progress?.Invoke(e.ProgressPercentage);
+                w.DownloadFileCompleted += (s, e) => { err = e.Error ?? (e.Cancelled ? new OperationCanceledException() : null); done.Set(); };
+                w.DownloadFileAsync(new Uri(url), part);
+                while (!done.WaitOne(200)) if (ct.IsCancellationRequested) w.CancelAsync();
+                if (err != null) { try { File.Delete(part); } catch { } throw err; }
+            }
+            var hash = Util.Sha256(part);
+            if (!hash.Equals(r.sha256, StringComparison.OrdinalIgnoreCase)) { File.Delete(part); throw new InvalidDataException("Hash SHA-256 non corrispondente: download scartato.\nAtteso " + r.sha256 + "\nOttenuto " + hash); }
+            if (r.size > 0 && new FileInfo(part).Length != r.size) { File.Delete(part); throw new InvalidDataException("Dimensione del download non corrispondente: scartato."); }
+            if (File.Exists(file)) File.Delete(file);
+            File.Move(part, file);
+            return file;
+        }
+
+        // A package: bin\ with larp.exe and version.ini; nothing outside bin\, no game files.
+        public static string ValidatePackage(string zip, Release expect)
+        {
+            using (var z = ZipFile.OpenRead(zip))
+            {
+                foreach (var e in z.Entries)
+                {
+                    var n = e.FullName.Replace('/', '\\');
+                    if (n.StartsWith("\\") || n.Contains("..") || n.Contains(":")) return "Percorso non sicuro nel pacchetto: " + e.FullName;
+                    if (!n.StartsWith("bin\\", StringComparison.OrdinalIgnoreCase)) return "Il pacchetto contiene file fuori da bin\\: " + e.FullName;
+                    var ext = Path.GetExtension(n).ToLowerInvariant();
+                    if (ext == ".rpf" || ext == ".xvd" || ext == ".ttpf" || n.EndsWith("game_scarlett_master.exe", StringComparison.OrdinalIgnoreCase)) return "Il pacchetto contiene file di gioco: rifiutato.";
+                }
+                Func<string, ZipArchiveEntry> entry = n => z.Entries.FirstOrDefault(e => e.FullName.Replace('\\', '/').Equals(n, StringComparison.OrdinalIgnoreCase));
+                var larp = entry("bin/larp.exe"); var ver = entry("bin/version.ini");
+                if (larp == null || ver == null) return "Il pacchetto non contiene bin/larp.exe e bin/version.ini.";
+                string vtext; using (var r = new StreamReader(ver.Open())) vtext = r.ReadToEnd();
+                var vm = Regex.Match(vtext, @"(?m)^\s*version\s*=\s*(\S+)");
+                if (expect != null && (!vm.Success || vm.Groups[1].Value != expect.version)) return "La versione nel pacchetto non corrisponde al manifest.";
+                var fm = Regex.Match(vtext, @"(?m)^\s*features\s*=\s*(.+)$");
+                var feats = fm.Success ? fm.Groups[1].Value.Split(',').Select(s => s.Trim()).ToList() : new List<string>();
+                var miss = AppInfo.RequiredFeatures.Where(f => !feats.Contains(f)).ToList();
+                if (miss.Count > 0) return "Il pacchetto non mantiene le nostre modifiche: " + string.Join(", ", miss);
+                byte[] exe; using (var s = larp.Open()) using (var ms = new MemoryStream()) { s.CopyTo(ms); exe = ms.ToArray(); }
+                if (exe.Length < 2 || exe[0] != 'M' || exe[1] != 'Z') return "bin/larp.exe non è un eseguibile valido.";
+                if (Encoding.ASCII.GetString(exe).IndexOf("GIMZZY build", StringComparison.Ordinal) < 0) return "bin/larp.exe non è una build GIMZZY (manca l'attribuzione richiesta).";
+            }
+            return null;
+        }
+
+        public static string Backup(string reason)
+        {
+            var inst = Installed();
+            var dir = Path.Combine(P.Backups, inst.version + "_" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+            long need = Util.DirSize(P.Bin).bytes;
+            if (Util.FreeBytes(P.Backups) < need + (200L << 20)) throw new IOException("Spazio insufficiente per il backup (" + Util.Size(need) + ").");
+            Util.CopyDir(P.Bin, Path.Combine(dir, "bin"), false, null, CancellationToken.None);
+            File.WriteAllLines(Path.Combine(dir, "backup.ini"), new[] { "version = " + inst.version, "build = " + inst.build, "date = " + DateTime.Now.ToString("s"), "reason = " + reason });
+            Log.W("backup " + dir);
+            return dir;
+        }
+
+        static readonly string[] KeepInBin = { "mfg", "ultrawide" };
+        static void ReplaceBin(string newBin)
+        {
+            foreach (var f in Directory.GetFiles(P.Bin)) File.Delete(f);
+            foreach (var d in Directory.GetDirectories(P.Bin))
+                if (!KeepInBin.Contains(Path.GetFileName(d), StringComparer.OrdinalIgnoreCase)) Directory.Delete(d, true);
+            Util.CopyDir(newBin, P.Bin, false, null, CancellationToken.None);
+        }
+
+        public static string Install(string zip, Release expect)
+        {
+            if (Runner.EngineAlreadyRunning()) throw new InvalidOperationException("Chiudi il gioco prima di aggiornare.");
+            var bad = ValidatePackage(zip, expect);
+            if (bad != null) throw new InvalidDataException(bad);
+            var staging = Path.Combine(P.Updates, "staging");
+            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            ZipFile.ExtractToDirectory(zip, staging);
+            var backup = Backup("prima dell'aggiornamento a " + (expect != null ? expect.version : Path.GetFileName(zip)));
+            try { ReplaceBin(Path.Combine(staging, "bin")); }
+            catch (Exception e)
+            {
+                Log.W("install failed, restoring: " + e.Message);
+                ReplaceBin(Path.Combine(backup, "bin"));
+                throw new IOException("Installazione non riuscita, ripristinata la versione precedente: " + e.Message);
+            }
+            finally { try { Directory.Delete(staging, true); } catch { } }
+            Log.W("installed " + zip);
+            return backup;
+        }
+
+        public static List<(string dir, string version, string date, string reason)> Backups()
+        {
+            var l = new List<(string, string, string, string)>();
+            if (!Directory.Exists(P.Backups)) return l;
+            foreach (var d in Directory.GetDirectories(P.Backups).OrderByDescending(x => x))
+            {
+                var i = new IniFile(Path.Combine(d, "backup.ini"));
+                if (!File.Exists(Path.Combine(d, "bin", "larp.exe"))) continue;
+                l.Add((d, i.Get("version", "?"), i.Get("date", ""), i.Get("reason", "")));
+            }
+            return l;
+        }
+
+        public static void Restore(string backupDir)
+        {
+            if (Runner.EngineAlreadyRunning()) throw new InvalidOperationException("Chiudi il gioco prima di ripristinare.");
+            if (!Util.IsUnder(backupDir, P.Backups) || !File.Exists(Path.Combine(backupDir, "bin", "larp.exe"))) throw new InvalidOperationException("Backup non valido.");
+            Backup("prima del ripristino");
+            ReplaceBin(Path.Combine(backupDir, "bin"));
+            Log.W("restored " + backupDir);
+        }
+    }
+
+    public static class Integrity
+    {
+        // bin\manifest.sha256: "<sha256>  <relative path>" for every engine file, written when the package is made.
+        public static (int ok, List<string> bad, int total) CheckBin(Action<int, int> progress = null)
+        {
+            var bad = new List<string>(); int ok = 0;
+            if (!File.Exists(P.BinManifest)) { bad.Add("manifest.sha256 assente"); return (0, bad, 0); }
+            var lines = File.ReadAllLines(P.BinManifest).Where(l => l.Length > 66).ToList();
+            int i = 0;
+            foreach (var l in lines)
+            {
+                var hash = l.Substring(0, 64); var rel = l.Substring(64).Trim();
+                var f = Path.Combine(P.Bin, rel);
+                if (!File.Exists(f)) bad.Add(rel + " (mancante)");
+                else if (!Util.Sha256(f).Equals(hash, StringComparison.OrdinalIgnoreCase)) bad.Add(rel + " (modificato o danneggiato)");
+                else ok++;
+                progress?.Invoke(++i, lines.Count);
+            }
+            return (ok, bad, lines.Count);
+        }
+    }
+
+    public static class Diag
+    {
+        public static List<(string name, bool ok, string detail)> Dependencies(Hw hw)
+        {
+            var r = new List<(string, bool, string)>();
+            r.Add(("Windows a 64 bit", Environment.Is64BitOperatingSystem, Environment.Is64BitOperatingSystem ? hw.Os : "Il motore richiede Windows 10/11 x64"));
+            int build = Environment.OSVersion.Version.Build;
+            r.Add(("Windows 10 1909 o successivo (DirectX 12 Agility SDK)", build >= 18363, "build " + build));
+            foreach (var f in new[] { "larp.exe", "SDL3.dll", @"D3D12\D3D12Core.dll", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll" })
+                r.Add(("bin\\" + f, File.Exists(Path.Combine(P.Bin, f)), File.Exists(Path.Combine(P.Bin, f)) ? "presente (incluso nel pacchetto)" : "MANCANTE: estrai di nuovo il pacchetto"));
+            bool sr = Directory.Exists(Path.Combine(P.Bin, "shader-replace"));
+            r.Add(("Shader sostitutivi GIMZZY (correzioni acqua, ombre...)", sr, sr ? Directory.GetFiles(Path.Combine(P.Bin, "shader-replace")).Length + " file" : "MANCANTE"));
+            var main = hw.Main; string vendor = main == null ? "?" : main.Vendor;
+            bool dlss = File.Exists(Path.Combine(P.Bin, @"dlss\nvngx_dlss.dll"));
+            bool fsr = File.Exists(Path.Combine(P.Bin, @"fsr\amd_fidelityfx_upscaler_dx12.dll"));
+            r.Add(("NVIDIA DLSS / Streamline", dlss, dlss ? (vendor == "NVIDIA" ? "presente, utilizzabile con questa scheda" : "presente, richiede una scheda NVIDIA RTX") : "MANCANTE"));
+            r.Add(("AMD FidelityFX FSR", fsr, fsr ? "presente (funziona su NVIDIA e AMD)" : "MANCANTE"));
+            bool nvapi = File.Exists(Path.Combine(Environment.SystemDirectory, "nvapi64.dll"));
+            if (vendor == "NVIDIA") r.Add(("Driver NVIDIA (nvapi64.dll)", nvapi, nvapi ? "installato" : "driver NVIDIA non trovato"));
+            if (vendor == "AMD") r.Add(("Driver AMD", File.Exists(Path.Combine(Environment.SystemDirectory, "amdxc64.dll")) || File.Exists(Path.Combine(Environment.SystemDirectory, "atidxx64.dll")), "driver Adrenalin"));
+            r.Add(("Scheda video dedicata", vendor == "NVIDIA" || vendor == "AMD", main == null ? "nessuna rilevata" : main.Name + (vendor == "AMD" ? " - il motore è sviluppato su NVIDIA: su AMD funziona nei limiti del motore (FSR)" : "")));
+            r.Add(("Memoria video ≥ 8 GB", main != null && main.Vram >= (7L << 30), main == null ? "?" : Util.Size(main.Vram) + (main.Vram < (7L << 30) ? " - usa un budget di streaming più basso" : "")));
+            r.Add(("Memoria di sistema ≥ 16 GB", hw.Ram >= (15L << 30), Util.Size(hw.Ram)));
+            return r;
+        }
+
+        public static List<string> Suggestions(Hw hw, GameInfo game)
+        {
+            var s = new List<string>();
+            var g = hw.Main;
+            if (g != null && g.Vendor == "NVIDIA")
+            {
+                var v = Hw.NvidiaVersion(g.Driver);
+                DateTime d;
+                if (g.DriverDate != null && DateTime.TryParseExact(g.DriverDate, "dd/MM/yyyy", null, System.Globalization.DateTimeStyles.None, out d) && (DateTime.Now - d).TotalDays > 180)
+                    s.Add("Il driver NVIDIA " + v + " ha più di sei mesi: installane uno recente da nvidia.com.");
+                if (!File.Exists(Path.Combine(P.Root, "UserData", "nvidia-profile.txt")))
+                    s.Add("Applica il profilo NVIDIA consigliato dagli autori contro i crash (Impostazioni generali).");
+            }
+            if (g != null && g.Vendor == "AMD") s.Add("Su schede AMD usa FSR come upscaler; DLSS e Reflex non sono disponibili.");
+            if (g != null && g.Vram > 0 && g.Vram < (8L << 30)) s.Add("Con " + Util.Size(g.Vram) + " di memoria video imposta budget di streaming 3977 MB (come Series S) o dettaglio texture ridotto.");
+            if (hw.Ram > 0 && hw.Ram < (16L << 30)) s.Add("Con meno di 16 GB di RAM chiudi gli altri programmi prima di giocare.");
+            if (game == null || !game.Ok) s.Add("Indica la cartella dei tuoi contenuti autorizzati in Gestione file.");
+            var cache = new Config().CacheDir;
+            if (Util.FreeBytes(cache) >= 0 && Util.FreeBytes(cache) < (20L << 30)) s.Add("Meno di 20 GB liberi sul disco della cache shader: liberane o sposta la cache.");
+            if (Util.IsUnder(P.Root, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) || Util.IsUnder(P.Root, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)))
+                s.Add("Il pacchetto è dentro Programmi: Windows può impedire la scrittura di salvataggi e cache. Spostalo in un'altra cartella.");
+            return s;
+        }
+
+        public static string Tail(string file, int lines)
+        {
+            try
+            {
+                using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    long start = Math.Max(0, fs.Length - 400 * 1024); fs.Seek(start, SeekOrigin.Begin);
+                    using (var r = new StreamReader(fs)) { var all = r.ReadToEnd().Split('\n'); return string.Join("\n", all.Skip(Math.Max(0, all.Length - lines))); }
+                }
+            }
+            catch { return "(log non disponibile)"; }
+        }
+
+        public static string Report(Hw hw, GameInfo game, Config cfg)
+        {
+            var sb = new StringBuilder();
+            var inst = Updater.Installed();
+            sb.AppendLine("GIMZZY Launcher (non ufficiale) - report diagnostico");
+            sb.AppendLine("Data: " + DateTime.Now.ToString("s"));
+            sb.AppendLine("Launcher " + AppInfo.LauncherVersion + " | motore " + inst.version + " (" + inst.build + ")");
+            sb.AppendLine("Funzioni GIMZZY: " + string.Join(", ", inst.features));
+            sb.AppendLine();
+            sb.AppendLine("== Sistema");
+            sb.AppendLine("OS: " + hw.Os);
+            sb.AppendLine("CPU: " + hw.Cpu + " (" + hw.Cores + " core, " + hw.Threads + " thread)");
+            sb.AppendLine("RAM: " + Util.Size(hw.Ram));
+            foreach (var g in hw.Gpus) sb.AppendLine("GPU: " + g.Name + " | " + g.Vendor + " | VRAM " + Util.Size(g.Vram) + " | driver " + g.Driver + (g.Vendor == "NVIDIA" ? " (" + Hw.NvidiaVersion(g.Driver) + ")" : "") + " del " + g.DriverDate);
+            sb.AppendLine("Schermo principale: " + hw.ScreenW + "x" + hw.ScreenH);
+            foreach (var p in Hw.Pads()) sb.AppendLine("Controller: " + p.Name + " (" + p.Connection + ")");
+            sb.AppendLine();
+            sb.AppendLine("== Pacchetto (percorsi relativi alla cartella del launcher)");
+            sb.AppendLine("Contenuti: " + (game != null && game.Ok ? "trovati, " + game.ExeName + ", TitleId " + game.TitleId + ", versione " + game.Version : (game == null ? "-" : game.Problem)));
+            sb.AppendLine("Cartella contenuti: " + cfg["game_dir", "Game"]);
+            sb.AppendLine("Cache shader: " + cfg["cache_dir", "cache"] + " | libero " + Util.Size(Util.FreeBytes(cfg.CacheDir)));
+            sb.AppendLine();
+            sb.AppendLine("== Dipendenze");
+            foreach (var d in Dependencies(hw)) sb.AppendLine((d.ok ? "[OK]  " : "[!!]  ") + d.name + " - " + d.detail);
+            sb.AppendLine();
+            sb.AppendLine("== options.ini");
+            foreach (var l in Options.Load().Lines.Where(x => !x.TrimStart().StartsWith(";") && x.Trim().Length > 0)) sb.AppendLine(l);
+            sb.AppendLine();
+            sb.AppendLine("== Suggerimenti");
+            foreach (var s in Suggestions(hw, game)) sb.AppendLine("- " + s);
+            foreach (var t in Runner.Diagnose(Tail(P.PlayLog, 3000))) sb.AppendLine("- " + t);
+            sb.AppendLine();
+            sb.AppendLine("== play.log (ultime 200 righe)");
+            sb.AppendLine(Tail(P.PlayLog, 200));
+            sb.AppendLine();
+            sb.AppendLine("== launcher.log (ultime 80 righe)");
+            sb.AppendLine(Tail(P.LauncherLog, 80));
+            // Paths of this PC left out of a report meant to be shared.
+            var text = sb.ToString().Replace(P.Root, "<pacchetto>");
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrEmpty(home)) text = text.Replace(home, "<utente>");
+            return text;
+        }
+    }
+
+    // What the hardware suggests; applied only when the user asks for it.
+    public static class AutoConfig
+    {
+        public static List<string> Apply(Hw hw, Config cfg, IniFile settings)
+        {
+            var done = new List<string>();
+            var g = hw.Main; string vendor = g == null ? "" : g.Vendor; long vram = g == null ? 0 : g.Vram;
+            var sizes = new[] { (3840, 2160), (2560, 1440), (1920, 1080), (1664, 936), (1280, 720) };
+            var fit = sizes.FirstOrDefault(s => s.Item1 <= Math.Max(hw.ScreenW, 1280) && s.Item2 <= Math.Max(hw.ScreenH, 720));
+            if (fit.Item1 == 0) fit = (1920, 1080);
+            if (vram > 0 && vram < (8L << 30) && fit.Item1 > 1920) fit = (1920, 1080);
+            string res = fit.Item1 + "x" + fit.Item2;
+            cfg["resolution"] = res; done.Add("Risoluzione " + res + " (schermo " + hw.ScreenW + "x" + hw.ScreenH + ")");
+            Action<string, string, string> set = (k, v, what) => { if (settings.Get(k) != null) { settings.Set(k, v); done.Add(what); } };
+            string mode = fit.Item1 >= 3840 ? "performance" : fit.Item1 >= 2560 ? "balanced" : "quality";
+            if (vendor == "NVIDIA")
+            {
+                set("upscaler", "dlss", "Upscaler NVIDIA DLSS");
+                set("reflex", "on", "NVIDIA Reflex attivo");
+                bool rtx4050 = g != null && Regex.IsMatch(g.Name, @"RTX\s*(40|50)\d\d");
+                set("frame_generation", rtx4050 ? "2x" : "off", rtx4050 ? "Generazione fotogrammi 2x (RTX 40/50)" : "Generazione fotogrammi disattivata");
+            }
+            else if (vendor == "AMD")
+            {
+                set("upscaler", "fsr", "Upscaler AMD FSR");
+                set("frame_generation", "off", "Generazione fotogrammi disattivata");
+            }
+            set("upscaler_mode", mode, "Modalità upscaler: " + mode);
+            set("fullscreen", "on", "Schermo intero");
+            var opt = Options.Load();
+            if (vram > 0 && vram < (8L << 30)) { opt.Set("stream_budget", "3977"); set("texture_detail", "1 level down", "Texture: un livello in meno"); done.Add("Budget di streaming 3977 MB (memoria video " + Util.Size(vram) + ")"); }
+            else { opt.Set("stream_budget", "default"); set("texture_detail", "default", "Texture: piena qualità"); done.Add("Budget di streaming del gioco"); }
+            opt.Set("frame_rate", "60"); done.Add("Limite 60 FPS");
+            opt.Save(); settings.Save();
+            return done;
+        }
+    }
+}

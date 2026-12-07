@@ -1,0 +1,969 @@
+// GIMZZY fix system - shared by the launcher (Gestione Fix) and APPLICA-FIX.exe.
+// Reads .gfix definitions, tells which fixes a source tree or an engine carries, applies the
+// compatible ones to a separate copy of the source (block by block, never whole files),
+// builds it, and installs the result with a backup. GPL-3.0-or-later.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace GimzzyFix
+{
+    public enum FixState { Applied, NotApplied, Integrated, Incompatible, UpdateNeeded, Unknown }
+
+    public static class FixText
+    {
+        public static string It(FixState s)
+        {
+            switch (s)
+            {
+                case FixState.Applied: return "Applicata";
+                case FixState.NotApplied: return "Non applicata";
+                case FixState.Integrated: return "Già integrata nella build";
+                case FixState.Incompatible: return "Incompatibile";
+                case FixState.UpdateNeeded: return "Aggiornamento necessario";
+                default: return "Da verificare";
+            }
+        }
+    }
+
+    public class FixOp
+    {
+        public string[] Files; public string Find, Replace, Done; public bool Block, Optional; public string Needs;
+        public int Line;
+    }
+    public class FixNewFile { public string Path, From; public bool Managed; }
+    public class FixDef
+    {
+        public string Id, Name, Group = "", Desc = "", Runtime = "", Kind = "source", Package = "integrato";
+        public int Version = 1;
+        public List<string> Requires = new List<string>();
+        public List<(string[] files, string regex)> Integrated = new List<(string[], string)>();
+        public List<FixOp> Ops = new List<FixOp>();
+        public List<FixNewFile> NewFiles = new List<FixNewFile>();
+        public Func<string, byte[]> Files;   // "from=" files of the package the definition came from
+        public bool HasSwitch => Runtime.StartsWith("env ") && Ops.Any(o => o.Optional);
+    }
+
+    // The .gfix format: directives at column 0 starting with @, sections until the next directive.
+    public class FixCatalog
+    {
+        public List<FixDef> Fixes = new List<FixDef>();
+        public string Title = "", PackageVersion = "";
+        public FixDef this[string id] => Fixes.FirstOrDefault(f => f.Id == id);
+
+        public static FixCatalog Parse(string text, string packageName, Func<string, byte[]> files)
+        {
+            var cat = new FixCatalog();
+            var lines = text.Replace("\r\n", "\n").Split('\n');
+            FixDef fix = null; FixOp op = null; string section = null; var buf = new List<string>(); int ln = 0;
+            Action flush = () =>
+            {
+                if (section == null) return;
+                while (buf.Count > 0 && buf[buf.Count - 1].Trim().Length == 0 && section != "replace") buf.RemoveAt(buf.Count - 1);
+                if (section == "replace") while (buf.Count > 0 && buf[buf.Count - 1].Length == 0 && buf.Count > 1) buf.RemoveAt(buf.Count - 1);
+                var body = string.Join("\n", buf);
+                if (op == null) throw new FormatException("riga " + ln + ": sezione @" + section + " fuori da un @op");
+                switch (section)
+                {
+                    case "find": op.Find = body; op.Block = false; break;
+                    case "findblock": op.Find = body; op.Block = true; break;
+                    case "replace": op.Replace = body; break;
+                    case "done": op.Done = body; break;
+                }
+                section = null; buf.Clear();
+            };
+            foreach (var raw in lines)
+            {
+                ln++;
+                // "# text" and "#---" at column 0 are comments everywhere ("#[" and "#!" stay: Rust).
+                if (Regex.IsMatch(raw, @"^#( |-|$)")) continue;
+                if (raw.StartsWith("@"))
+                {
+                    flush();
+                    var parts = raw.Substring(1).Split(new[] { ' ' }, 2);
+                    var dir = parts[0].Trim(); var arg = parts.Length > 1 ? parts[1].Trim() : "";
+                    switch (dir)
+                    {
+                        case "package": cat.Title = arg; fix = null; op = null; break;
+                        case "fix":
+                            fix = new FixDef { Id = arg, Name = arg, Package = packageName, Files = files }; op = null;
+                            if (!Regex.IsMatch(arg, "^[a-z0-9][a-z0-9-]{1,40}$")) throw new FormatException("riga " + ln + ": nome di fix non valido");
+                            cat.Fixes.Add(fix); break;
+                        case "op":
+                            if (fix == null) throw new FormatException("riga " + ln + ": @op fuori da un @fix");
+                            op = new FixOp { Line = ln };
+                            var words = arg.Split(' ').Where(w => w.Length > 0).ToList();
+                            op.Files = words[0].Split('|').Select(Norm).ToArray();
+                            op.Optional = words.Contains("optional");
+                            op.Needs = words.Where(w => w.StartsWith("needs=")).Select(w => w.Substring(6)).FirstOrDefault();
+                            fix.Ops.Add(op); break;
+                        case "newfile":
+                            if (fix == null) throw new FormatException("riga " + ln + ": @newfile fuori da un @fix");
+                            var w2 = arg.Split(' ').Where(w => w.Length > 0).ToList();
+                            fix.NewFiles.Add(new FixNewFile { Path = Norm(w2[0]), Managed = w2.Contains("managed"), From = w2.Where(w => w.StartsWith("from=")).Select(w => w.Substring(5)).FirstOrDefault() });
+                            op = null; break;
+                        case "find": case "findblock": case "replace": case "done": section = dir; break;
+                        default: throw new FormatException("riga " + ln + ": direttiva sconosciuta @" + dir);
+                    }
+                    continue;
+                }
+                if (section != null) { buf.Add(raw); continue; }
+                if (raw.TrimStart().StartsWith("#") || raw.Trim().Length == 0) continue;
+                var kv = Regex.Match(raw, @"^([a-z]+):\s*(.*)$");
+                if (!kv.Success) throw new FormatException("riga " + ln + ": testo inatteso");
+                var key = kv.Groups[1].Value; var val = kv.Groups[2].Value.Trim();
+                if (fix == null) { if (key == "version") cat.PackageVersion = val; else if (key == "title") cat.Title = val; continue; }
+                switch (key)
+                {
+                    case "version": fix.Version = int.Parse(val); break;
+                    case "name": fix.Name = val; break;
+                    case "group": fix.Group = val; break;
+                    case "desc": fix.Desc = val; break;
+                    case "runtime": fix.Runtime = val; break;
+                    case "kind": fix.Kind = val; break;
+                    case "requires": fix.Requires = val.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList(); break;
+                    case "integrated":
+                        var bar = val.IndexOf(" | ", StringComparison.Ordinal);
+                        if (bar < 0) throw new FormatException("riga " + ln + ": integrated richiede 'file | regex'");
+                        fix.Integrated.Add((val.Substring(0, bar).Split('|').Select(s => Norm(s.Trim())).ToArray(), val.Substring(bar + 3).Trim())); break;
+                    default: throw new FormatException("riga " + ln + ": chiave sconosciuta " + key);
+                }
+            }
+            flush();
+            cat.Validate();
+            return cat;
+        }
+        static string Norm(string p) { return p.Replace('/', '\\').Trim(); }
+
+        // Every op must be complete and every expression must compile: a broken package is refused whole.
+        public void Validate()
+        {
+            foreach (var f in Fixes)
+            {
+                foreach (var o in f.Ops)
+                {
+                    if (o.Find == null || o.Replace == null) throw new FormatException(f.Id + " (riga " + o.Line + "): @op senza @find/@findblock o @replace");
+                    if (o.Files.Any(p => p.StartsWith("\\") || p.Contains("..") || p.Contains(":"))) throw new FormatException(f.Id + ": percorso non sicuro");
+                    if (!o.Block) new Regex(o.Find);
+                    new Regex(DoneOf(o));
+                }
+                foreach (var n in f.NewFiles) if (n.Path.Contains("..") || n.Path.Contains(":") || n.From == null) throw new FormatException(f.Id + ": @newfile non valido");
+                foreach (var i in f.Integrated) new Regex(i.regex);
+                foreach (var r in f.Requires) if (this[r] == null) throw new FormatException(f.Id + ": richiede il fix sconosciuto " + r);
+            }
+        }
+
+        public static string BlockPattern(string block)
+        {
+            var parts = block.Trim('\n').Split('\n').Select(l => Regex.Escape(l.Trim())).Where(l => l.Length > 0);
+            return @"(?m)^[ \t]*" + string.Join(@"[ \t]*\r?\n[ \t]*", parts) + @"[ \t]*(?=\r?$)";
+        }
+        public static string FindOf(FixOp o) { return o.Block ? BlockPattern(o.Find) : o.Find; }
+        public static string DoneOf(FixOp o) { return o.Done ?? (o.Block ? BlockPattern(o.Replace) : Regex.Escape(o.Replace)); }
+
+        // Imported packages override built-in fixes only with a higher version.
+        public void Merge(FixCatalog other)
+        {
+            foreach (var f in other.Fixes)
+            {
+                int i = Fixes.FindIndex(x => x.Id == f.Id);
+                if (i < 0) Fixes.Add(f);
+                else if (f.Version > Fixes[i].Version) Fixes[i] = f;
+            }
+            Validate();
+        }
+    }
+
+    public class OpResult { public FixOp Op; public string File, State, Detail; }   // State: applied, applicable, outdated, conflict
+    public class FixReport
+    {
+        public FixDef Def; public FixState State; public string Detail = ""; public List<OpResult> Ops = new List<OpResult>();
+        public bool SwitchReady;   // the build reads its on/off switch
+    }
+
+    // A source tree read through memory, so that analysis can run on staged edits too.
+    public class SourceTree
+    {
+        public readonly string Root;
+        readonly Dictionary<string, string> texts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, bool> bom = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        public readonly HashSet<string> Changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, byte[]> NewBinary = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        public SourceTree(string root) { Root = root; }
+        public bool Exists(string rel) { return texts.ContainsKey(rel) || NewBinary.ContainsKey(rel) || File.Exists(Path.Combine(Root, rel)); }
+        public string Text(string rel)
+        {
+            string t;
+            if (texts.TryGetValue(rel, out t)) return t;
+            var p = Path.Combine(Root, rel);
+            if (!File.Exists(p)) return null;
+            var bytes = File.ReadAllBytes(p);
+            bool b = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+            t = new UTF8Encoding(false).GetString(bytes, b ? 3 : 0, bytes.Length - (b ? 3 : 0));
+            texts[rel] = t; bom[rel] = b;
+            return t;
+        }
+        public void Set(string rel, string text) { if (Text(rel) == text) return; texts[rel] = text; if (!bom.ContainsKey(rel)) bom[rel] = false; Changed.Add(rel); }
+        public Dictionary<string, string> Snapshot() { return new Dictionary<string, string>(texts, StringComparer.OrdinalIgnoreCase); }
+        public void Restore(Dictionary<string, string> snap, HashSet<string> changedBefore)
+        {
+            texts.Clear(); foreach (var kv in snap) texts[kv.Key] = kv.Value;
+            Changed.Clear(); foreach (var c in changedBefore) Changed.Add(c);
+        }
+        public List<string> Write()
+        {
+            var written = new List<string>();
+            foreach (var rel in Changed.OrderBy(x => x))
+            {
+                var p = Path.Combine(Root, rel); Directory.CreateDirectory(Path.GetDirectoryName(p));
+                var enc = new UTF8Encoding(bom.ContainsKey(rel) && bom[rel]);
+                File.WriteAllText(p, texts[rel], enc); written.Add(rel);
+            }
+            foreach (var kv in NewBinary) { var p = Path.Combine(Root, kv.Key); Directory.CreateDirectory(Path.GetDirectoryName(p)); File.WriteAllBytes(p, kv.Value); written.Add(kv.Key); }
+            return written;
+        }
+    }
+
+    public static class FixAnalyzer
+    {
+        static int Count(string text, string pattern) { return text == null ? 0 : Regex.Matches(text, pattern).Count; }
+
+        public static OpResult Check(SourceTree t, FixOp op)
+        {
+            string find = FixCatalog.FindOf(op), done = FixCatalog.DoneOf(op);
+            string file = op.Files.FirstOrDefault(f => t.Exists(f) && (Count(t.Text(f), done) == 1 || Count(t.Text(f), find) == 1))
+                          ?? op.Files.FirstOrDefault(t.Exists) ?? op.Files[0];
+            var r = new OpResult { Op = op, File = file };
+            var text = t.Text(file);
+            if (text == null) { r.State = "conflict"; r.Detail = "file assente: " + file; return r; }
+            int d = Count(text, done), f = Count(text, find);
+            if (d == 1) r.State = "applied";
+            else if (d > 1) { r.State = "conflict"; r.Detail = file + ": modifica presente " + d + " volte"; }
+            else if (f == 1) r.State = "applicable";
+            else { r.State = "conflict"; r.Detail = file + (f == 0 ? ": blocco atteso non trovato (riga " + op.Line + " della definizione)" : ": blocco ambiguo, trovato " + f + " volte"); }
+            return r;
+        }
+
+        static string ManagedBody(string s) { return Regex.Replace(s ?? "", @"(?m)^static FIX_MANIFEST.*$", "").Replace("\r\n", "\n").Trim(); }
+
+        public static OpResult CheckNewFile(SourceTree t, FixDef fix, FixNewFile n)
+        {
+            var r = new OpResult { File = n.Path };
+            if (!t.Exists(n.Path)) { r.State = "applicable"; return r; }
+            if (!n.Managed) { r.State = "applied"; return r; }
+            var want = Encoding.UTF8.GetString(fix.Files(n.From) ?? new byte[0]);
+            var have = t.Text(n.Path);
+            if (ManagedBody(have) == ManagedBody(want)) r.State = "applied";
+            else if (have != null && have.Contains("GIMZZY-FIX:" + fix.Id)) { r.State = "outdated"; r.Detail = n.Path + ": versione precedente del fix"; }
+            else { r.State = "conflict"; r.Detail = n.Path + ": esiste già un file diverso, non creato dal sistema GIMZZY"; }
+            return r;
+        }
+
+        public static List<FixReport> Analyze(FixCatalog cat, SourceTree t)
+        {
+            var list = new List<FixReport>();
+            foreach (var fix in cat.Fixes)
+            {
+                var rep = new FixReport { Def = fix };
+                list.Add(rep);
+                bool integrated = fix.Integrated.Any(i => i.files.Any(f => t.Exists(f) && Count(t.Text(f), i.regex) > 0));
+                if (fix.Kind == "launcher") { rep.State = FixState.Applied; rep.Detail = "Gestita dal launcher a ogni avvio."; continue; }
+                if (fix.Kind == "setting")
+                {
+                    rep.State = integrated ? FixState.Integrated : FixState.Incompatible;
+                    rep.Detail = integrated ? "Impostazione del motore, attivabile senza ricompilare." : "Questa build non ha l'impostazione.";
+                    continue;
+                }
+                foreach (var n in fix.NewFiles) rep.Ops.Add(CheckNewFile(t, fix, n));
+                foreach (var op in fix.Ops) rep.Ops.Add(Check(t, op));
+                var core = rep.Ops.Where(o => o.Op == null || !o.Op.Optional).ToList();
+                var conflicts = core.Where(o => o.State == "conflict").ToList();
+                if (core.All(o => o.State == "applied")) { rep.State = FixState.Applied; rep.Detail = core.Count + " blocchi verificati."; }
+                else if (integrated) { rep.State = FixState.Integrated; rep.Detail = "Gli sviluppatori hanno incluso la funzione: non viene riapplicata."; }
+                else if (conflicts.Count == 0 && core.Any(o => o.State == "outdated")) { rep.State = FixState.UpdateNeeded; rep.Detail = string.Join("; ", core.Where(o => o.State == "outdated").Select(o => o.Detail)); }
+                else if (conflicts.Count == 0) { rep.State = FixState.NotApplied; rep.Detail = core.Count(o => o.State != "applied") + " blocchi da applicare su " + core.Count + "."; }
+                else { rep.State = FixState.Incompatible; rep.Detail = "Codice di questa build diverso da quello previsto: " + conflicts[0].Detail + (conflicts.Count > 1 ? " (e altri " + (conflicts.Count - 1) + ")" : ""); }
+                rep.SwitchReady = fix.Ops.Any(o => o.Optional) && rep.Ops.Where(o => o.Op != null && o.Op.Optional).All(o => o.State == "applied");
+            }
+            // A fix whose prerequisite cannot be had is not compatible either.
+            for (int pass = 0; pass < 3; pass++)
+                foreach (var r in list.Where(r => r.State == FixState.NotApplied || r.State == FixState.UpdateNeeded))
+                {
+                    var bad = r.Def.Requires.Select(id => list.First(x => x.Def.Id == id)).FirstOrDefault(x => x.State == FixState.Incompatible);
+                    if (bad != null) { r.State = FixState.Incompatible; r.Detail = "Richiede «" + bad.Def.Name + "», non compatibile con questa build."; }
+                }
+            return list;
+        }
+
+        public class ApplyResult
+        {
+            public List<string> Applied = new List<string>(), Skipped = new List<string>(), Switches = new List<string>();
+            public List<string> Written = new List<string>();
+            public List<FixReport> After;
+            public string Manifest;
+        }
+
+        // Applies the chosen fixes (only compatible ones) to the tree in memory, then writes the changed files.
+        public static ApplyResult Apply(FixCatalog cat, SourceTree t, IEnumerable<string> wanted, string sourceFingerprint, string version, bool write = true)
+        {
+            var res = new ApplyResult();
+            var before = Analyze(cat, t);
+            var want = new HashSet<string>(wanted);
+            var ok = new HashSet<string>(before.Where(r => r.State == FixState.Applied || r.State == FixState.Integrated).Select(r => r.Def.Id));
+            foreach (var rep in before)
+            {
+                var fix = rep.Def;
+                if (!want.Contains(fix.Id) || fix.Kind != "source") continue;
+                if (rep.State == FixState.Applied || rep.State == FixState.Integrated) continue;
+                if (rep.State == FixState.Incompatible || rep.State == FixState.Unknown) { res.Skipped.Add(fix.Name + ": " + rep.Detail); continue; }
+                var missing = fix.Requires.Where(r => !ok.Contains(r)).ToList();
+                if (missing.Count > 0) { res.Skipped.Add(fix.Name + ": richiede " + string.Join(", ", missing.Select(m => cat[m].Name))); continue; }
+                var snap = t.Snapshot(); var changed = new HashSet<string>(t.Changed, StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    foreach (var n in fix.NewFiles)
+                    {
+                        var c = CheckNewFile(t, fix, n);
+                        if (c.State == "applied") continue;
+                        if (c.State == "conflict") throw new InvalidOperationException(c.Detail);
+                        var bytes = fix.Files(n.From) ?? throw new InvalidOperationException("file " + n.From + " mancante nel pacchetto");
+                        if (n.Path.EndsWith(".rs") || n.Path.EndsWith(".rc") || n.Path.EndsWith(".toml")) t.Set(n.Path, Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n"));
+                        else t.NewBinary[n.Path] = bytes;
+                    }
+                    foreach (var op in fix.Ops.Where(o => !o.Optional))
+                    {
+                        var c = Check(t, op);
+                        if (c.State == "applied") continue;
+                        if (c.State != "applicable") throw new InvalidOperationException(c.Detail);
+                        ApplyOp(t, op, c.File);
+                        if (Check(t, op).State != "applied") throw new InvalidOperationException(c.File + ": verifica dopo la modifica non riuscita");
+                    }
+                    ok.Add(fix.Id); res.Applied.Add(fix.Id);
+                }
+                catch (Exception e) { t.Restore(snap, changed); foreach (var k in t.NewBinary.Keys.Where(k => fix.NewFiles.Any(n => n.Path.Equals(k, StringComparison.OrdinalIgnoreCase))).ToList()) t.NewBinary.Remove(k); res.Skipped.Add(fix.Name + ": " + e.Message); }
+            }
+            // On/off switches: wherever the fix is there (ours or the developers') and the runtime module is in.
+            foreach (var fix in cat.Fixes.Where(f => ok.Contains(f.Id)))
+                foreach (var op in fix.Ops.Where(o => o.Optional))
+                {
+                    if (op.Needs != null && !ok.Contains(op.Needs)) continue;
+                    var c = Check(t, op);
+                    if (c.State == "applicable") { ApplyOp(t, op, c.File); if (Check(t, op).State == "applied") res.Switches.Add(fix.Id); }
+                }
+            // The manifest the launcher reads back from the built executable.
+            res.After = Analyze(cat, t);
+            res.Manifest = "src=" + (sourceFingerprint ?? "?").Substring(0, Math.Min(16, (sourceFingerprint ?? "?").Length)) + ";ver=" + (version ?? "?") + ";" +
+                string.Join(";", res.After.Where(r => r.Def.Kind == "source").Select(r => r.Def.Id + "@" + r.Def.Version + ":" + Code(r.State) + (r.SwitchReady ? "s" : "")));
+            var module = cat.Fixes.SelectMany(f => f.NewFiles.Where(n => n.Managed).Select(n => (f, n))).FirstOrDefault();
+            if (module.f != null && ok.Contains(module.f.Id))
+            {
+                var tpl = Encoding.UTF8.GetString(module.f.Files(module.n.From)).Replace("\r\n", "\n");
+                t.Set(module.n.Path, tpl.Replace("{{MANIFEST}}", res.Manifest.Replace("\"", "").Replace("\\", "")));
+            }
+            if (write) res.Written = t.Write();
+            return res;
+        }
+        public static string Code(FixState s) { return s == FixState.Applied ? "A" : s == FixState.Integrated ? "I" : s == FixState.NotApplied ? "N" : s == FixState.UpdateNeeded ? "U" : "X"; }
+        public static FixState FromCode(char c) { return c == 'A' ? FixState.Applied : c == 'I' ? FixState.Integrated : c == 'N' ? FixState.NotApplied : c == 'U' ? FixState.UpdateNeeded : FixState.Incompatible; }
+
+        static void ApplyOp(SourceTree t, FixOp op, string file)
+        {
+            var text = t.Text(file);
+            string eol = text.Contains("\r\n") ? "\r\n" : "\n";
+            var repl = op.Replace.Replace("\r\n", "\n").Replace("\n", eol);
+            if (op.Block) repl = repl.Replace("$", "$$");
+            t.Set(file, new Regex(FixCatalog.FindOf(op)).Replace(text, repl, 1));
+        }
+    }
+
+    // What an installed larp.exe says about itself.
+    public class EngineInfo
+    {
+        public string Path, Sha256, Version, Manifest, SourceFp, ManifestVersion;
+        public bool Gimzzy; public DateTime Modified; public long Size;
+        public Dictionary<string, (int version, FixState state, bool sw)> Fixes = new Dictionary<string, (int, FixState, bool)>();
+        public static EngineInfo Read(string exe)
+        {
+            var e = new EngineInfo { Path = exe };
+            if (!File.Exists(exe)) return e;
+            var bytes = File.ReadAllBytes(exe);
+            e.Size = bytes.Length; e.Modified = File.GetLastWriteTime(exe);
+            using (var sha = SHA256.Create()) e.Sha256 = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+            var ascii = Encoding.ASCII.GetString(bytes);
+            e.Gimzzy = ascii.Contains("GIMZZY build") || ascii.Contains("GIMZZY v");
+            var m = Regex.Match(ascii, @"GIMZZY-FIXES/1;([ -~]{0,4000}?);END");
+            if (m.Success)
+            {
+                e.Manifest = m.Groups[1].Value;
+                foreach (var part in e.Manifest.Split(';'))
+                {
+                    if (part.StartsWith("src=")) e.SourceFp = part.Substring(4);
+                    else if (part.StartsWith("ver=")) e.ManifestVersion = part.Substring(4);
+                    else
+                    {
+                        var pm = Regex.Match(part, @"^([a-z0-9-]+)@(\d+):([AINUX])(s?)$");
+                        if (pm.Success) e.Fixes[pm.Groups[1].Value] = (int.Parse(pm.Groups[2].Value), FixAnalyzer.FromCode(pm.Groups[3].Value[0]), pm.Groups[4].Value == "s");
+                    }
+                }
+            }
+            var vm = Regex.Match(ascii, @"GIMZZY v(\d+\.\d+(?:\.\d+)?)");
+            e.Version = e.ManifestVersion != null && e.ManifestVersion != "?" ? e.ManifestVersion : vm.Success ? vm.Groups[1].Value : (e.Gimzzy ? "0.1.0" : "?");
+            return e;
+        }
+        // Fix states as the executable itself declares them; without a manifest, unknown.
+        public List<FixReport> Report(FixCatalog cat)
+        {
+            var list = new List<FixReport>();
+            foreach (var f in cat.Fixes)
+            {
+                var r = new FixReport { Def = f };
+                if (f.Kind == "launcher") { r.State = FixState.Applied; r.Detail = "Gestita dal launcher a ogni avvio."; }
+                else if (Manifest == null) { r.State = FixState.Unknown; r.Detail = "Il motore installato non dichiara i propri fix: verifica con il sorgente della build."; }
+                else if (f.Kind == "setting") { r.State = FixState.Integrated; r.Detail = "Impostazione del motore."; }
+                else if (!Fixes.ContainsKey(f.Id)) { r.State = FixState.NotApplied; r.Detail = "Fix non presente nel motore installato."; }
+                else
+                {
+                    var x = Fixes[f.Id];
+                    r.State = (x.state == FixState.Applied || x.state == FixState.Integrated) && x.version < f.Version ? FixState.UpdateNeeded : x.state;
+                    r.SwitchReady = x.sw;
+                    r.Detail = r.State == FixState.UpdateNeeded ? "Nel motore c'è la versione " + x.version + " del fix, disponibile la " + f.Version + "." : x.sw ? "Attivabile e disattivabile senza ricompilare." : "";
+                }
+                list.Add(r);
+            }
+            return list;
+        }
+    }
+
+    // Paths of one package (the folder of GIMZZY Launcher.exe / APPLICA-FIX.exe).
+    public class FixHome
+    {
+        public readonly string Root;
+        public FixHome(string packageRoot) { Root = packageRoot; }
+        public string Bin => Path.Combine(Root, "bin");
+        public string Larp => Path.Combine(Bin, "larp.exe");
+        public string Dir => Path.Combine(Root, "UserData", "fix");
+        public string Work => Path.Combine(Dir, "work");
+        public string Target => Path.Combine(Dir, "target");
+        public string Backups => Path.Combine(Dir, "backups");
+        public string Originals => Path.Combine(Dir, "originals");
+        public string Packages => Path.Combine(Dir, "packages");
+        public string Sources => Path.Combine(Dir, "sources");
+        public string StateFile => Path.Combine(Dir, "fix.ini");
+        public string PendingFile => Path.Combine(Dir, "pending.ini");
+        public string LogFile => Path.Combine(Root, "UserData", "logs", "fix.log");
+
+        public string Get(string key, string def = "")
+        {
+            if (!File.Exists(StateFile)) return def;
+            foreach (var l in File.ReadAllLines(StateFile)) { var i = l.IndexOf('='); if (i > 0 && l.Substring(0, i).Trim() == key) return l.Substring(i + 1).Trim(); }
+            return def;
+        }
+        public void Set(string key, string value)
+        {
+            Directory.CreateDirectory(Dir);
+            var lines = File.Exists(StateFile) ? File.ReadAllLines(StateFile).ToList() : new List<string> { "; Sistema fix GIMZZY - stato (scritto automaticamente)" };
+            int at = lines.FindIndex(l => { var i = l.IndexOf('='); return i > 0 && l.Substring(0, i).Trim() == key; });
+            if (at >= 0) lines[at] = key + " = " + value; else lines.Add(key + " = " + value);
+            File.WriteAllLines(StateFile, lines, new UTF8Encoding(false));
+        }
+        public void Log(string msg)
+        {
+            try { Directory.CreateDirectory(System.IO.Path.GetDirectoryName(LogFile)); File.AppendAllText(LogFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + msg + Environment.NewLine, Encoding.UTF8); } catch { }
+        }
+    }
+
+    public static class FixSystem
+    {
+        // ---------- catalogue: the built-in package plus the imported ones ----------
+        public static Func<string, byte[]> Embedded = name =>
+        {
+            using (var s = typeof(FixSystem).Assembly.GetManifestResourceStream("fix/" + name))
+            {
+                if (s == null) return null;
+                using (var ms = new MemoryStream()) { s.CopyTo(ms); return ms.ToArray(); }
+            }
+        };
+        public static FixCatalog Catalog(FixHome home, List<string> problems = null)
+        {
+            var cat = FixCatalog.Parse(Encoding.UTF8.GetString(Embedded("gimzzy-fixes.gfix")), "integrato", Embedded);
+            if (Directory.Exists(home.Packages))
+                foreach (var dir in Directory.GetDirectories(home.Packages).OrderBy(d => d))
+                    foreach (var g in Directory.GetFiles(dir, "*.gfix"))
+                    {
+                        try
+                        {
+                            var d = dir; var files = (Func<string, byte[]>)(n => { var p = Path.Combine(d, "files", n); return File.Exists(p) ? File.ReadAllBytes(p) : null; });
+                            cat.Merge(FixCatalog.Parse(File.ReadAllText(g), Path.GetFileName(dir), files));
+                        }
+                        catch (Exception e) { problems?.Add(Path.GetFileName(dir) + ": " + e.Message); }
+                    }
+            return cat;
+        }
+
+        // ---------- sources ----------
+        static readonly string[] SkipDirs = { "target", ".git", ".vs", "node_modules", ".larp-patches" };
+        public static bool IsSource(string dir) { return dir != null && File.Exists(Path.Combine(dir, "Cargo.toml")) && File.Exists(Path.Combine(dir, "apps", "larp", "src", "run.rs")); }
+        public static string FindSource(string dir)
+        {
+            if (dir == null || !Directory.Exists(dir)) return null;
+            if (IsSource(dir)) return dir;
+            foreach (var d in Directory.GetDirectories(dir)) { if (IsSource(d)) return d; foreach (var d2 in Directory.GetDirectories(d)) if (IsSource(d2)) return d2; }
+            return null;
+        }
+        public static IEnumerable<string> SourceFiles(string root)
+        {
+            var stack = new Stack<string>(); stack.Push(root);
+            while (stack.Count > 0)
+            {
+                var d = stack.Pop();
+                foreach (var sub in Directory.GetDirectories(d)) if (!SkipDirs.Contains(Path.GetFileName(sub), StringComparer.OrdinalIgnoreCase)) stack.Push(sub);
+                foreach (var f in Directory.GetFiles(d))
+                {
+                    var n = Path.GetFileName(f);
+                    if (n.Contains(".bak") || n.EndsWith(".orig") || n.EndsWith(".rej")) continue;
+                    yield return f.Substring(root.Length).TrimStart('\\');
+                }
+            }
+        }
+        public static Dictionary<string, string> Index(string root)
+        {
+            var idx = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            using (var sha = SHA256.Create())
+                foreach (var rel in SourceFiles(root))
+                    using (var s = File.OpenRead(Path.Combine(root, rel))) idx[rel] = BitConverter.ToString(sha.ComputeHash(s)).Replace("-", "").ToLowerInvariant();
+            return idx;
+        }
+        public static string Fingerprint(Dictionary<string, string> idx)
+        {
+            var sb = new StringBuilder();
+            foreach (var kv in idx.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase)) sb.Append(kv.Key.ToLowerInvariant()).Append('=').Append(kv.Value).Append('\n');
+            using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString()))).Replace("-", "").ToLowerInvariant();
+        }
+        public static string SourceVersion(string root)
+        {
+            foreach (var rel in new[] { @"crates\larp-hle\src\settings\menu.rs", @"crates\larp-gpu\src\overlay\perf.rs" })
+            {
+                var p = Path.Combine(root, rel);
+                if (!File.Exists(p)) continue;
+                var m = Regex.Match(File.ReadAllText(p), @"GIMZZY v(\d+\.\d+(?:\.\d+)?)|""GIMZZY"",\s*""v(\d+\.\d+(?:\.\d+)?)""");
+                if (m.Success) return m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            }
+            var c = Path.Combine(root, "Cargo.toml");
+            var vm = File.Exists(c) ? Regex.Match(File.ReadAllText(c), @"(?m)^version\s*=\s*""([^""]+)""") : Match.Empty;
+            return vm.Success ? vm.Groups[1].Value : "?";
+        }
+
+        // Changes since the previously analysed source, when there was one.
+        public static string CompareWithPrevious(FixHome home, string fp, Dictionary<string, string> idx, FixCatalog cat)
+        {
+            Directory.CreateDirectory(home.Sources);
+            var mine = Path.Combine(home.Sources, fp.Substring(0, 16) + ".idx");
+            if (!File.Exists(mine)) File.WriteAllLines(mine, idx.Select(kv => kv.Value + " " + kv.Key));
+            var prevFp = home.Get("last_source_fp");
+            string result = null;
+            if (prevFp.Length >= 16 && prevFp != fp)
+            {
+                var prevFile = Path.Combine(home.Sources, prevFp.Substring(0, 16) + ".idx");
+                if (File.Exists(prevFile))
+                {
+                    var prev = File.ReadAllLines(prevFile).Where(l => l.Length > 66).ToDictionary(l => l.Substring(65), l => l.Substring(0, 64), StringComparer.OrdinalIgnoreCase);
+                    var added = idx.Keys.Count(k => !prev.ContainsKey(k)); var removed = prev.Keys.Count(k => !idx.ContainsKey(k));
+                    var changed = idx.Keys.Where(k => prev.ContainsKey(k) && prev[k] != idx[k]).ToList();
+                    var touched = cat.Fixes.SelectMany(f => f.Ops.SelectMany(o => o.Files)).Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Where(f => changed.Contains(f, StringComparer.OrdinalIgnoreCase) || (prev.ContainsKey(f) != idx.ContainsKey(f))).ToList();
+                    result = "Rispetto al sorgente analizzato in precedenza: " + changed.Count + " file modificati, " + added + " aggiunti, " + removed + " rimossi." +
+                        (touched.Count > 0 ? " File interessati dai fix cambiati: " + string.Join(", ", touched.Select(Path.GetFileName)) + "." : " Nessun file interessato dai fix è cambiato.");
+                }
+            }
+            home.Set("last_source_fp", fp);
+            return result;
+        }
+
+        // ---------- work copy, build ----------
+        // A mirror of the user's source in UserData\fix\work: their folder is never written.
+        public static string Mirror(FixHome home, string source, string key, Action<string> say)
+        {
+            var dst = Path.Combine(home.Work, key, "src");
+            Directory.CreateDirectory(dst);
+            var want = new HashSet<string>(SourceFiles(source), StringComparer.OrdinalIgnoreCase);
+            int copied = 0;
+            foreach (var rel in want)
+            {
+                var a = Path.Combine(source, rel); var b = Path.Combine(dst, rel);
+                if (File.Exists(b) && new FileInfo(a).Length == new FileInfo(b).Length && File.GetLastWriteTimeUtc(a) == File.GetLastWriteTimeUtc(b)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(b)); File.Copy(a, b, true); copied++;
+            }
+            foreach (var rel in SourceFiles(dst).ToList()) if (!want.Contains(rel)) File.Delete(Path.Combine(dst, rel));
+            try { var lp = Path.Combine(dst, ".larp-patches"); if (Directory.Exists(lp)) Directory.Delete(lp, true); } catch { }
+            say?.Invoke("Copia di lavoro aggiornata (" + copied + " file copiati, " + want.Count + " in totale).");
+            return dst;
+        }
+        public static string Cargo()
+        {
+            var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cargo", "bin", "cargo.exe");
+            if (File.Exists(home)) return home;
+            foreach (var d in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+                try { var p = Path.Combine(d.Trim(), "cargo.exe"); if (File.Exists(p)) return p; } catch { }
+            return null;
+        }
+        public static (bool ok, string exe, string tail) Build(FixHome home, string workSrc, Action<string> say, CancellationToken ct)
+        {
+            var cargo = Cargo() ?? throw new InvalidOperationException("Rust (cargo) non trovato: installa Rust da rustup.rs e gli strumenti di compilazione C++ di Visual Studio per compilare i fix.");
+            Directory.CreateDirectory(home.Target);
+            var log = Path.Combine(home.Dir, "build.log");
+            var psi = new ProcessStartInfo(cargo, "build --release --locked -p larp --color never")
+            { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = workSrc, RedirectStandardOutput = true, RedirectStandardError = true, StandardErrorEncoding = Encoding.UTF8, StandardOutputEncoding = Encoding.UTF8 };
+            psi.EnvironmentVariables["CARGO_TARGET_DIR"] = home.Target;
+            psi.EnvironmentVariables["CARGO_TERM_COLOR"] = "never";
+            var tail = new Queue<string>(); var sync = new object();
+            using (var w = new StreamWriter(log, false, new UTF8Encoding(false)) { AutoFlush = true })
+            using (var p = new Process { StartInfo = psi })
+            {
+                DataReceivedEventHandler h = (s, e) =>
+                {
+                    if (e.Data == null) return;
+                    lock (sync) { w.WriteLine(e.Data); tail.Enqueue(e.Data); while (tail.Count > 40) tail.Dequeue(); }
+                    var l = e.Data.Trim();
+                    if (l.StartsWith("Compiling ") || l.StartsWith("Finished") || l.StartsWith("error")) say?.Invoke(l);
+                };
+                p.OutputDataReceived += h; p.ErrorDataReceived += h;
+                p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
+                while (!p.WaitForExit(500)) if (ct.IsCancellationRequested) { try { p.Kill(); } catch { } throw new OperationCanceledException(); }
+                p.WaitForExit();
+                var exe = Path.Combine(home.Target, "release", "larp.exe");
+                lock (sync) return (p.ExitCode == 0 && File.Exists(exe), exe, string.Join("\n", tail));
+            }
+        }
+
+        // ---------- install, backups, restore ----------
+        public static bool EngineRunning(FixHome home)
+        {
+            foreach (var p in Process.GetProcessesByName("larp"))
+                try { if (string.Equals(Path.GetFullPath(p.MainModule.FileName), Path.GetFullPath(home.Larp), StringComparison.OrdinalIgnoreCase)) return true; } catch { }
+            return false;
+        }
+        // The engine without the user's icons: the launcher keeps the unchanged copy when it puts the chosen icons into larp.exe.
+        public static string Unbranded(FixHome home)
+        {
+            var patched = home.Get("icon_patched"); var b = Path.Combine(home.Dir, "icon", "base.exe");
+            if (patched.Length == 64 && File.Exists(b) && File.Exists(home.Larp))
+                using (var f = File.OpenRead(home.Larp)) using (var h = SHA256.Create())
+                    if (BitConverter.ToString(h.ComputeHash(f)).Replace("-", "").ToLowerInvariant() == patched) return b;
+            return home.Larp;
+        }
+        public static string Backup(FixHome home, string reason)
+        {
+            var src = Unbranded(home); // backups and originals keep the engine as built, never a copy with the user's icons
+            var info = EngineInfo.Read(src);
+            var dir = Path.Combine(home.Backups, DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
+            Directory.CreateDirectory(dir);
+            File.Copy(src, Path.Combine(dir, "larp.exe"));
+            File.WriteAllLines(Path.Combine(dir, "backup.ini"), new[] { "date = " + DateTime.Now.ToString("s"), "reason = " + reason, "version = " + info.Version, "sha256 = " + info.Sha256, "fixes = " + (info.Manifest ?? "nessun manifest") });
+            // The executable as it was before any fix of ours: kept once per build, for "Ripristina versione originale".
+            // A build that already carries fixes counts as original when the fix system did not install it (a package or an update shipped it).
+            var ours = home.Get("fix_installed").Split(',').Contains(info.Sha256.Substring(0, 16));
+            if (info.Manifest == null || !ours)
+            {
+                var o = Path.Combine(home.Originals, info.Sha256.Substring(0, 16));
+                if (!Directory.Exists(o)) { Directory.CreateDirectory(o); File.Copy(src, Path.Combine(o, "larp.exe")); File.WriteAllLines(Path.Combine(o, "original.ini"), new[] { "date = " + DateTime.Now.ToString("s"), "version = " + info.Version, "sha256 = " + info.Sha256 }); }
+                home.Set("original", info.Sha256.Substring(0, 16));
+            }
+            home.Log("backup " + dir + " (" + reason + ")");
+            return dir;
+        }
+        public static List<(string dir, string date, string reason, string version)> Backups(FixHome home)
+        {
+            var l = new List<(string, string, string, string)>();
+            if (!Directory.Exists(home.Backups)) return l;
+            foreach (var d in Directory.GetDirectories(home.Backups).OrderByDescending(x => x))
+            {
+                if (!File.Exists(Path.Combine(d, "larp.exe"))) continue;
+                var ini = File.Exists(Path.Combine(d, "backup.ini")) ? File.ReadAllLines(Path.Combine(d, "backup.ini")) : new string[0];
+                Func<string, string> g = k => ini.Where(x => x.StartsWith(k + " = ")).Select(x => x.Substring(k.Length + 3)).FirstOrDefault() ?? "";
+                l.Add((d, g("date"), g("reason"), g("version")));
+            }
+            return l;
+        }
+
+        // The package keeps its integrity list and declared features in step with the installed engine.
+        public static void UpdatePackageRecords(FixHome home, EngineInfo now)
+        {
+            var ver = Path.Combine(home.Bin, "version.ini");
+            if (File.Exists(ver) && now.Manifest != null)
+            {
+                var map = new Dictionary<string, string> { { "ps5-prompts", "ps5-prompts" }, { "dualsense-touchpad", "dualsense-touchpad" }, { "mouse-capture", "mouse-capture" }, { "f2-mouse-release", "f2-mouse-release" }, { "window-title", "custom-title" }, { "window-icons", "custom-icons" } };
+                var text = File.ReadAllText(ver);
+                text = Regex.Replace(text, @"(?m)^\s*source_fp\s*=.*(\r?\n)?", ""); // describes the engine that was replaced
+                var fm = Regex.Match(text, @"(?m)^\s*features\s*=\s*(.*?)\r?$");
+                var feats = fm.Success ? fm.Groups[1].Value.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList() : new List<string>();
+                foreach (var kv in now.Fixes) if ((kv.Value.state == FixState.Applied || kv.Value.state == FixState.Integrated) && map.ContainsKey(kv.Key) && !feats.Contains(map[kv.Key])) feats.Add(map[kv.Key]);
+                var line = "features = " + string.Join(", ", feats);
+                text = fm.Success ? text.Substring(0, fm.Index) + line + text.Substring(fm.Groups[1].Index + fm.Groups[1].Length) : text.TrimEnd() + Environment.NewLine + line + Environment.NewLine;
+                File.WriteAllText(ver, text, new UTF8Encoding(false));
+            }
+            // the integrity list last, so it matches both larp.exe and version.ini
+            var man = Path.Combine(home.Bin, "manifest.sha256");
+            if (File.Exists(man))
+            {
+                var lines = File.ReadAllLines(man).ToList();
+                foreach (var name in new[] { "larp.exe", "version.ini" })
+                {
+                    var file = Path.Combine(home.Bin, name); if (!File.Exists(file)) continue;
+                    string hash; using (var f = File.OpenRead(file)) using (var h = SHA256.Create()) hash = BitConverter.ToString(h.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+                    var line = hash + "  " + name;
+                    int i = lines.FindIndex(l => l.Length > 66 && l.Substring(64).Trim().Equals(name, StringComparison.OrdinalIgnoreCase));
+                    if (i >= 0) lines[i] = line; else lines.Add(line);
+                }
+                File.WriteAllLines(man, lines, new UTF8Encoding(false));
+            }
+        }
+
+        // Installs a built engine. Refuses an older build than the one installed and anything not GIMZZY.
+        public static string Install(FixHome home, string builtExe, string sourceVersion, string reason)
+        {
+            if (EngineRunning(home)) throw new InvalidOperationException("Il gioco è in esecuzione: l'installazione è rimandata alla sua chiusura.");
+            var cur = EngineInfo.Read(home.Larp);
+            var neu = EngineInfo.Read(builtExe);
+            if (!neu.Gimzzy) throw new InvalidDataException("L'eseguibile compilato non contiene l'attribuzione GIMZZY: non installato.");
+            if (neu.Manifest == null) throw new InvalidDataException("L'eseguibile compilato non dichiara i fix: non installato.");
+            if (Compare(sourceVersion, cur.Version) < 0) throw new InvalidOperationException("Il sorgente è della versione " + sourceVersion + ", più vecchia del motore installato (" + cur.Version + "): il motore nuovo non viene sostituito con uno vecchio.");
+            if (neu.Sha256 == cur.Sha256) return null;
+            var backup = Backup(home, reason);
+            try
+            {
+                File.Copy(builtExe, home.Larp, true);
+                if (EngineInfo.Read(home.Larp).Sha256 != neu.Sha256) throw new IOException("verifica dell'eseguibile installato non riuscita");
+            }
+            catch (Exception e) { File.Copy(Path.Combine(backup, "larp.exe"), home.Larp, true); throw new IOException("Installazione non riuscita, ripristinato il motore precedente: " + e.Message); }
+            UpdatePackageRecords(home, EngineInfo.Read(home.Larp));
+            home.Set("engine_sha", neu.Sha256);
+            var mine = home.Get("fix_installed").Split(',').Where(x => x.Length > 0).ToList(); mine.Add(neu.Sha256.Substring(0, 16));
+            home.Set("fix_installed", string.Join(",", mine.Distinct().Skip(Math.Max(0, mine.Distinct().Count() - 50))));
+            home.Log("installed " + builtExe + " sha " + neu.Sha256);
+            return backup;
+        }
+        public static void RestoreExe(FixHome home, string exe, string reason)
+        {
+            if (EngineRunning(home)) throw new InvalidOperationException("Chiudi il gioco prima del ripristino.");
+            if (!File.Exists(exe)) throw new FileNotFoundException("Copia di ripristino non trovata.");
+            Backup(home, reason);
+            File.Copy(exe, home.Larp, true);
+            var now = EngineInfo.Read(home.Larp);
+            UpdatePackageRecords(home, now);
+            home.Set("engine_sha", now.Sha256);
+            home.Log("restored " + exe);
+        }
+        // The engine as it was before the last change made by the fix system (an undo of a restore is not one).
+        public static string LastChange(FixHome home)
+        {
+            var cur = EngineInfo.Read(home.Larp).Sha256;
+            foreach (var b in Backups(home))
+            {
+                if (b.reason.StartsWith("annullamento") || b.reason.StartsWith("ritorno")) continue;
+                var exe = Path.Combine(b.dir, "larp.exe");
+                if (EngineInfo.Read(exe).Sha256 != cur) return exe;
+            }
+            return null;
+        }
+        public static string OriginalFor(FixHome home)
+        {
+            var key = home.Get("original");
+            var p = key.Length > 0 ? Path.Combine(home.Originals, key, "larp.exe") : null;
+            return p != null && File.Exists(p) ? p : null;
+        }
+        public static int Compare(string a, string b)
+        {
+            Func<string, int[]> parse = s => Regex.Matches(s ?? "", @"\d+").Cast<Match>().Select(m => int.Parse(m.Value)).ToArray();
+            var x = parse(a); var y = parse(b);
+            if (x.Length == 0 || y.Length == 0) return 0;
+            for (int i = 0; i < Math.Max(x.Length, y.Length); i++) { int p = i < x.Length ? x[i] : 0, q = i < y.Length ? y[i] : 0; if (p != q) return p.CompareTo(q); }
+            return 0;
+        }
+
+        // ---------- deferred work while the game runs ----------
+        public static void Defer(FixHome home, string builtExe, string version, string reason)
+        {
+            var staged = Path.Combine(home.Dir, "pending-larp.exe");
+            File.Copy(builtExe, staged, true);
+            File.WriteAllLines(home.PendingFile, new[] { "exe = " + staged, "version = " + version, "reason = " + reason, "date = " + DateTime.Now.ToString("s") });
+            home.Log("install deferred until the game closes");
+        }
+        // "Ripristina modifiche" / "Ripristina versione originale": now, or when the game closes.
+        public static string Restore(FixHome home, bool original)
+        {
+            string exe, reason;
+            if (original) { exe = OriginalFor(home) ?? throw new InvalidOperationException("Nessuna copia originale registrata per questa build: il motore non è mai stato modificato dal sistema fix."); reason = "ritorno alla versione originale"; }
+            else { exe = LastChange(home) ?? throw new InvalidOperationException("Nessuna modifica da annullare."); reason = "annullamento delle modifiche"; }
+            if (EngineRunning(home)) { DeferRestore(home, exe, reason); return "Il gioco è in esecuzione: il ripristino avverrà alla sua chiusura, senza interromperlo."; }
+            RestoreExe(home, exe, reason);
+            return original ? "Versione originale del motore ripristinata." : "Ripristinato il motore precedente all'ultima modifica.";
+        }
+        // A restore asked for while the game runs: done when it closes.
+        public static void DeferRestore(FixHome home, string exe, string reason)
+        {
+            var staged = Path.Combine(home.Dir, "pending-larp.exe");
+            File.Copy(exe, staged, true);
+            File.WriteAllLines(home.PendingFile, new[] { "mode = restore", "exe = " + staged, "reason = " + reason, "date = " + DateTime.Now.ToString("s") });
+            home.Log("restore deferred until the game closes");
+        }
+        public static bool HasPending(FixHome home) { return File.Exists(home.PendingFile); }
+        public static string PendingText(FixHome home)
+        {
+            if (!File.Exists(home.PendingFile)) return null;
+            var ini = File.ReadAllLines(home.PendingFile);
+            Func<string, string> g = k => ini.Where(x => x.StartsWith(k + " = ")).Select(x => x.Substring(k.Length + 3)).FirstOrDefault();
+            return (g("mode") == "restore" ? "Ripristino del motore" : "Installazione del motore con i fix") + " in attesa della chiusura del gioco (" + (g("reason") ?? "") + ").";
+        }
+        public static string RunPending(FixHome home)
+        {
+            if (!File.Exists(home.PendingFile) || EngineRunning(home)) return null;
+            var ini = File.ReadAllLines(home.PendingFile);
+            Func<string, string> g = k => ini.Where(x => x.StartsWith(k + " = ")).Select(x => x.Substring(k.Length + 3)).FirstOrDefault();
+            try
+            {
+                if (g("mode") == "restore") { RestoreExe(home, g("exe"), g("reason") ?? "ripristino rimandato"); return "ripristinato"; }
+                return Install(home, g("exe"), g("version"), g("reason") ?? "fix rimandati");
+            }
+            finally { File.Delete(home.PendingFile); try { File.Delete(g("exe")); } catch { } }
+        }
+
+        // The source to use: the one chosen before, else the package's own (its ZIP is unpacked once into UserDataix).
+        public static string DefaultSource(FixHome home)
+        {
+            var s = home.Get("source_dir");
+            if (IsSource(s)) return s;
+            var inPkg = FindSource(Path.Combine(home.Root, "source")); if (inPkg != null) return inPkg;
+            var zip = Directory.Exists(Path.Combine(home.Root, "source")) ? Directory.GetFiles(Path.Combine(home.Root, "source"), "*src*.zip").FirstOrDefault() : null;
+            if (zip == null) return null;
+            string sha; using (var f = File.OpenRead(zip)) using (var h = SHA256.Create()) sha = BitConverter.ToString(h.ComputeHash(f)).Replace("-", "").Substring(0, 12).ToLowerInvariant();
+            var dest = Path.Combine(home.Dir, "pkgsrc", sha);
+            var found = FindSource(dest); if (found != null) return found;
+            var tmp = dest + ".tmp"; if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+            using (var z = ZipFile.OpenRead(zip))
+                foreach (var e in z.Entries)
+                {
+                    var n = e.FullName.Replace('/', '\\');
+                    if (n.StartsWith("\\") || n.Contains("..") || n.Contains(":")) throw new InvalidDataException("Percorso non sicuro nell'archivio del sorgente: " + e.FullName);
+                    if (n.EndsWith("\\")) continue;
+                    var to = Path.Combine(tmp, n); Directory.CreateDirectory(Path.GetDirectoryName(to)); e.ExtractToFile(to, true);
+                }
+            Directory.Move(tmp, dest);
+            home.Log("package source unpacked to " + dest);
+            return FindSource(dest);
+        }
+
+        // ---------- the whole job: analyse, copy, apply, build, install ----------
+        public class JobResult
+        {
+            public List<FixReport> Before, After; public FixAnalyzer.ApplyResult Applied; public string Version, Fingerprint, Comparison, Installed, Backup, BuildTail;
+            public bool Built, Deferred, NothingToDo;
+        }
+        public static JobResult ApplyAll(FixHome home, FixCatalog cat, string source, IEnumerable<string> wanted, bool build, bool install, Action<string> say, CancellationToken ct)
+        {
+            var r = new JobResult();
+            if (!IsSource(source)) throw new InvalidOperationException("Cartella del sorgente non valida: serve la cartella con Cargo.toml e apps\\larp\\src\\run.rs.");
+            say?.Invoke("Analisi del sorgente…");
+            var idx = Index(source); r.Fingerprint = Fingerprint(idx); r.Version = SourceVersion(source);
+            r.Comparison = CompareWithPrevious(home, r.Fingerprint, idx, cat);
+            r.Before = FixAnalyzer.Analyze(cat, new SourceTree(source));
+            var key = Regex.Replace(r.Version, "[^0-9A-Za-z.]", "") + "-" + r.Fingerprint.Substring(0, 8);
+            var work = Mirror(home, source, key, say);
+            var tree = new SourceTree(work);
+            r.Applied = FixAnalyzer.Apply(cat, tree, wanted, r.Fingerprint, r.Version);
+            r.After = r.Applied.After;
+            say?.Invoke("Fix applicati alla copia: " + (r.Applied.Applied.Count == 0 ? "nessuno da applicare" : string.Join(", ", r.Applied.Applied)) + ".");
+            home.Log("apply " + key + ": applied=" + string.Join(",", r.Applied.Applied) + " skipped=" + string.Join(" | ", r.Applied.Skipped));
+            if (!build) return r;
+            var cur = EngineInfo.Read(home.Larp);
+            var treeHash = Fingerprint(Index(work));
+            var lastBuilt = Path.Combine(home.Target, "release", "larp.exe");
+            // The package says which source its engine was built from (version.ini source_fp): that source with nothing left to apply needs no build.
+            var verIni = Path.Combine(home.Bin, "version.ini");
+            var shipped = File.Exists(verIni) ? Regex.Match(File.ReadAllText(verIni), @"(?m)^\s*source_fp\s*=\s*([0-9a-f]{16,})").Groups[1].Value : "";
+            if (shipped.Length > 0 && r.Fingerprint.StartsWith(shipped) && r.Applied.Applied.Count == 0 && r.Applied.Switches.Count == 0 && cur.Manifest != null)
+            { r.NothingToDo = true; say?.Invoke("Il motore del pacchetto è già compilato da questo sorgente, con tutti i fix compatibili."); return r; }
+            if (home.Get("built_tree") == treeHash && File.Exists(lastBuilt) && cur.SourceFp != null && r.Fingerprint.StartsWith(cur.SourceFp) && cur.Manifest == EngineInfo.Read(lastBuilt).Manifest)
+            { r.NothingToDo = true; say?.Invoke("Il motore installato è già compilato da questo sorgente con questi fix."); return r; }
+            say?.Invoke("Compilazione della copia di lavoro (può richiedere diversi minuti)…");
+            var b = Build(home, work, say, ct);
+            r.BuildTail = b.tail;
+            if (!b.ok) throw new InvalidOperationException("Compilazione non riuscita: il motore installato non è stato toccato.\n\n" + b.tail);
+            r.Built = true; home.Set("built_tree", treeHash);
+            if (!install) return r;
+            if (EngineRunning(home)) { Defer(home, b.exe, r.Version, "fix " + string.Join(",", r.Applied.Applied)); r.Deferred = true; say?.Invoke("Il gioco è in esecuzione: installazione rimandata alla chiusura."); return r; }
+            r.Backup = Install(home, b.exe, r.Version, "prima dei fix " + string.Join(",", r.Applied.Applied));
+            r.Installed = home.Larp;
+            say?.Invoke(r.Backup == null ? "Il motore installato è già identico." : "Motore installato; backup del precedente creato.");
+            return r;
+        }
+
+        // ---------- importing a fix package (folder or ZIP) ----------
+        public static string Import(FixHome home, string path)
+        {
+            string dir = path; string temp = null;
+            try
+            {
+                if (File.Exists(path) && path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    temp = Path.Combine(home.Dir, "import-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                    using (var z = ZipFile.OpenRead(path))
+                        foreach (var e in z.Entries)
+                        {
+                            var n = e.FullName.Replace('/', '\\');
+                            if (n.StartsWith("\\") || n.Contains("..") || n.Contains(":")) throw new InvalidDataException("Percorso non sicuro nell'archivio: " + e.FullName);
+                            if (n.EndsWith("\\")) continue;
+                            var to = Path.Combine(temp, n); Directory.CreateDirectory(Path.GetDirectoryName(to)); e.ExtractToFile(to, true);
+                        }
+                    dir = temp;
+                }
+                if (!Directory.Exists(dir)) throw new FileNotFoundException("Pacchetto non trovato.");
+                var gfix = Directory.GetFiles(dir, "*.gfix", SearchOption.AllDirectories);
+                if (gfix.Length > 0)
+                {
+                    var root = Path.GetDirectoryName(gfix[0]);
+                    var files = (Func<string, byte[]>)(n => { var p = Path.Combine(root, "files", n); return File.Exists(p) ? File.ReadAllBytes(p) : null; });
+                    var cat = FixCatalog.Parse(File.ReadAllText(gfix[0]), "importato", files);
+                    foreach (var f in cat.Fixes) foreach (var n in f.NewFiles) if (files(n.From) == null) throw new InvalidDataException(f.Id + ": manca il file " + n.From);
+                    var name = Regex.Replace(string.IsNullOrEmpty(cat.Title) ? Path.GetFileNameWithoutExtension(gfix[0]) : cat.Title, @"[^\w.-]+", "-");
+                    var dest = Path.Combine(home.Packages, name);
+                    if (Directory.Exists(dest)) Directory.Delete(dest, true);
+                    Directory.CreateDirectory(dest);
+                    File.Copy(gfix[0], Path.Combine(dest, Path.GetFileName(gfix[0])));
+                    if (Directory.Exists(Path.Combine(root, "files"))) foreach (var f in Directory.GetFiles(Path.Combine(root, "files"))) { Directory.CreateDirectory(Path.Combine(dest, "files")); File.Copy(f, Path.Combine(dest, "files", Path.GetFileName(f))); }
+                    home.Log("imported package " + name);
+                    return "Pacchetto «" + name + "» importato: " + cat.Fixes.Count + " fix (" + string.Join(", ", cat.Fixes.Select(f => f.Name + " v" + f.Version)) + "). Sostituisce quelli integrati solo se di versione più alta.";
+                }
+                // The earlier GIMZZY-FIX packages (PowerShell scripts): recognised, never run; their logic is built in.
+                var ps1 = Directory.GetFiles(dir, "APPLICA-FIX.ps1", SearchOption.AllDirectories).FirstOrDefault();
+                if (ps1 != null)
+                {
+                    var t = File.ReadAllText(ps1);
+                    var known = new List<string>();
+                    if (t.Contains("Style::PlayStation")) known.Add("Icone PlayStation");
+                    if (t.Contains("(20, VIEW)")) known.Add("Touchpad PS5");
+                    if (t.Contains("start_capture_only")) known.Add("Cattura del mouse");
+                    if (t.Contains("cursor_is_free")) known.Add("F2: rilascio e cattura del mouse");
+                    if (t.Contains("branding")) known.Add("Icona e dati dell'eseguibile (con titolo fisso)");
+                    if (t.Contains("-Intro")) known.Add("Introduzione");
+                    var dest = Path.Combine(home.Packages, "legacy-" + Path.GetFileName(Path.GetDirectoryName(ps1)));
+                    Directory.CreateDirectory(dest);
+                    foreach (var f in Directory.GetFiles(Path.GetDirectoryName(ps1)).Where(f => Regex.IsMatch(Path.GetExtension(f), @"^\.(ps1|cmd|txt|ico)$", RegexOptions.IgnoreCase)))
+                        File.Copy(f, Path.Combine(dest, Path.GetFileName(f) + (f.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) ? "" : ".legacy")), true);
+                    home.Log("recognised legacy package " + dest);
+                    return "Pacchetto GIMZZY-FIX precedente riconosciuto (script PowerShell, non eseguiti). Contiene: " + string.Join(", ", known) +
+                        ". Queste correzioni sono già nel sistema unificato con controlli di compatibilità per le nuove build; il titolo fisso è sostituito dal titolo personalizzabile." +
+                        (Directory.GetFiles(dest, "*.ico").Length > 0 ? " L'icona del pacchetto è disponibile in UserData\\fix\\packages per la Personalizzazione." : "");
+                }
+                throw new InvalidDataException("Nessuna definizione di fix (.gfix) né pacchetto GIMZZY-FIX riconosciuto nella cartella o nell'archivio.");
+            }
+            finally { if (temp != null) try { Directory.Delete(temp, true); } catch { } }
+        }
+    }
+}
