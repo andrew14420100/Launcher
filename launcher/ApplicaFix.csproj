@@ -29,7 +29,7 @@
     <Reference Include="Microsoft.CSharp" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="FixEngine.cs;FixTool.cs" />
+    <Compile Include="FixEngine.cs;FixTool.cs;Packages.cs" />
     <EmbeddedResource Include="..\tools\fix.ico" LogicalName="app.ico" />
     <EmbeddedResource Include="..\fixes\gimzzy-fixes.gfix" LogicalName="fix/gimzzy-fixes.gfix" />
     <EmbeddedResource Include="..\fixes\files\*" LogicalName="fix/%(Filename)%(Extension)" />

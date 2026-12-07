@@ -208,8 +208,9 @@ namespace GimzzyLauncher.Packaging
         // and the CRC-32 stored in the archive must match what was read.
         public static void Extract(ZipItem item, string root, string relative, Action<long> wrote, CancellationToken ct)
         {
-            string full = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
-            if (!IsUnder(full, root)) throw Unsafe(item.Path, "verrebbe scritto fuori dalla cartella di destinazione");
+            string rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string full = Path.GetFullPath(Path.Combine(rootFull, relative.Replace('/', Path.DirectorySeparatorChar)));
+            if (!full.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) throw Unsafe(item.Path, "verrebbe scritto fuori dalla cartella di destinazione");
             Directory.CreateDirectory(Path.GetDirectoryName(full));
             uint crc = 0xFFFFFFFFu; long total = 0;
             try
@@ -234,6 +235,18 @@ namespace GimzzyLauncher.Packaging
             uint stored = Crc32.Of(item.Entry);
             if (stored != 0 && (crc ^ 0xFFFFFFFFu) != stored)
                 throw new PackageException(ProblemKind.Integrity, "\"" + item.Path + "\" non supera il controllo CRC: l'archivio è danneggiato. Scarica di nuovo il pacchetto.");
+        }
+
+        // Whole archive into an empty folder, with every check of Scan and Extract (fix packages, source archives).
+        public static void ExtractAll(string zip, string dest, CancellationToken ct = default(CancellationToken))
+        {
+            using (var z = PackageInstaller.OpenZip(zip))
+            {
+                var scan = Scan(z);
+                Directory.CreateDirectory(dest);
+                foreach (var d in scan.Dirs) Directory.CreateDirectory(Path.Combine(dest, d.Replace('/', Path.DirectorySeparatorChar)));
+                foreach (var f in scan.Files) Extract(f, dest, f.Path, null, ct);
+            }
         }
 
         public static bool IsUnder(string path, string dir)

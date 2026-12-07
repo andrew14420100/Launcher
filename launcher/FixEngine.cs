@@ -846,14 +846,7 @@ namespace GimzzyFix
             var dest = Path.Combine(home.Dir, "pkgsrc", sha);
             var found = FindSource(dest); if (found != null) return found;
             var tmp = dest + ".tmp"; if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-            using (var z = ZipFile.OpenRead(zip))
-                foreach (var e in z.Entries)
-                {
-                    var n = e.FullName.Replace('/', '\\');
-                    if (n.StartsWith("\\") || n.Contains("..") || n.Contains(":")) throw new InvalidDataException("Percorso non sicuro nell'archivio del sorgente: " + e.FullName);
-                    if (n.EndsWith("\\")) continue;
-                    var to = Path.Combine(tmp, n); Directory.CreateDirectory(Path.GetDirectoryName(to)); e.ExtractToFile(to, true);
-                }
+            GimzzyLauncher.Packaging.SafeZip.ExtractAll(zip, tmp);
             Directory.Move(tmp, dest);
             home.Log("package source unpacked to " + dest);
             return FindSource(dest);
@@ -913,14 +906,7 @@ namespace GimzzyFix
                 if (File.Exists(path) && path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                 {
                     temp = Path.Combine(home.Dir, "import-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-                    using (var z = ZipFile.OpenRead(path))
-                        foreach (var e in z.Entries)
-                        {
-                            var n = e.FullName.Replace('/', '\\');
-                            if (n.StartsWith("\\") || n.Contains("..") || n.Contains(":")) throw new InvalidDataException("Percorso non sicuro nell'archivio: " + e.FullName);
-                            if (n.EndsWith("\\")) continue;
-                            var to = Path.Combine(temp, n); Directory.CreateDirectory(Path.GetDirectoryName(to)); e.ExtractToFile(to, true);
-                        }
+                    GimzzyLauncher.Packaging.SafeZip.ExtractAll(path, temp);
                     dir = temp;
                 }
                 if (!Directory.Exists(dir)) throw new FileNotFoundException("Pacchetto non trovato.");

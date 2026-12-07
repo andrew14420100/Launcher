@@ -141,6 +141,25 @@ namespace Launcher.Tests
 
     public class ImportTests
     {
+        [Fact]
+        public void ExtractAll_unpacks_fix_and_source_archives_and_refuses_traversal()
+        {
+            using (var fx = new Fixture())
+            {
+                var good = fx.Zip("fix.zip", new (string, object)[] { ("pkg/", null), ("pkg/mio.gfix", "[fix]"), ("pkg/files/a.rs", "fn a() {}"), ("pkg/vuota/", null) });
+                var dest = Path.Combine(fx.Dir, "out");
+                SafeZip.ExtractAll(good, dest);
+                Assert.Equal("fn a() {}", File.ReadAllText(Path.Combine(dest, "pkg", "files", "a.rs")));
+                Assert.True(Directory.Exists(Path.Combine(dest, "pkg", "vuota")));
+
+                var evil = fx.Zip("evil.zip", new (string, object)[] { ("pkg/mio.gfix", "[fix]"), ("pkg/../../evil.cmd", "x") });
+                var e = Assert.Throws<PackageException>(() => SafeZip.ExtractAll(evil, Path.Combine(fx.Dir, "out2")));
+                Assert.Equal(ProblemKind.Security, e.Kind);
+                Assert.False(File.Exists(Path.Combine(fx.Dir, "evil.cmd")));
+                Assert.False(Directory.Exists(Path.Combine(fx.Dir, "out2")));
+            }
+        }
+
         static (string, object)[] Package300(string container = "gizmmy-3.0.0/")
         {
             // The shape of the GIMZZY LARP packages: a container folder, the program in bin\, the scripts and texts beside it,
