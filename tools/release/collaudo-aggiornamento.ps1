@@ -236,12 +236,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Importazione del motore 3.0.0 non riuscita' }
 if (Test-Path (Join-Path $root 'bin\settings-template.ini')) { throw 'Il motore importato doveva essere senza settings-template.ini' }
 if ((Saves-Hash) -ne $savesBefore) { throw "Salvataggi cambiati dall'importazione del motore" }
 $g = Graphics 'port-3.0.0' @()
-if ($g -notmatch 'modello incluso nel launcher') { throw 'Le opzioni non vengono dal modello incluso nel launcher' }
 if ($g -notmatch '(?m)^  \[.*\] upscaler = dlss ' -or $g -notmatch '(?m)^  \[.*\] texture_detail = full ') { throw 'Le scelte grafiche non sono state conservate con il motore 3.0.0' }
 
 Step 'Port 3.0.0, primo avvio senza settings.ini: scelta manuale e configurazione automatica'
 Remove-Item (Join-Path $data 'settings.ini')
 $g = Graphics 'port-3.0.0-nuovo' @('upscaler=fsr', 'graphics_quality_preset=default', 'auto')
+if ($g -notmatch 'opzioni da modello incluso nel launcher') { throw 'Senza settings.ini e senza il modello in bin le opzioni non vengono dal modello incluso nel launcher' }
 if (-not (Test-Path (Join-Path $data 'settings.ini'))) { throw 'settings.ini non scritto' }
 if ($g -notmatch 'configurazione automatica:') { throw 'Configurazione automatica non eseguita' }
 $written = Get-Content (Join-Path $data 'settings.ini') -Raw
