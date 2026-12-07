@@ -22,6 +22,17 @@ namespace GimzzyLauncher
         public static int Main(string[] args)
         {
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.W("unhandled: " + e.ExceptionObject);
+            // Opened from inside the ZIP, Windows copies only this exe to a temporary folder: without the engine
+            // beside it nothing works, and saves made there would be deleted with that folder.
+            if (!File.Exists(P.Larp))
+            {
+                bool inTemp = P.Root.StartsWith(Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+                MessageBox.Show((inTemp ? "Il launcher è stato aperto dall'interno dello ZIP.\n\n" : "Accanto al launcher manca il motore (bin\\larp.exe):\n" + P.Root + "\n\n")
+                    + "Estrai tutto il pacchetto completo (GIMZZY-Launcher-…-FULL-win-x64.zip) in una cartella tua, poi avvia \"GIMZZY Launcher.exe\" dalla cartella estratta.\n\n"
+                    + "Il pacchetto senza FULL contiene solo l'aggiornamento: va estratto sopra un'installazione esistente.",
+                    "GIMZZY Launcher", MessageBoxButton.OK, inTemp ? MessageBoxImage.Information : MessageBoxImage.Warning);
+                return 1;
+            }
             try { P.EnsureDirs(); }
             catch (Exception e)
             {
@@ -181,6 +192,10 @@ namespace GimzzyLauncher
                 ini.Set("upscaler", "fsr", "picture"); ini.Save();
                 var again = EngineSettings.Parse(EngineSettings.Open(f));
                 Ok(again.First(s => s.Key == "upscaler").Value == "fsr" && again.Count == list.Count, "scrittura senza perdere commenti né voci");
+                var bare = Path.Combine(testRoot, "bare", "settings.ini"); Directory.CreateDirectory(Path.GetDirectoryName(bare));
+                File.WriteAllText(bare, "[picture]\r\nupscaler = dlss\r\n", new UTF8Encoding(false));
+                var opts = EngineSettings.Options(EngineSettings.Open(bare));
+                Ok(opts.Count == list.Count && opts.First(s => s.Key == "upscaler").Value == "dlss", "settings.ini senza commenti: opzioni dal modello, valori dal file", opts.Count + " voci");
             });
             GameInfo game = null;
             Try("rilevamento dei contenuti", () =>

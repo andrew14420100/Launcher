@@ -4,6 +4,12 @@ Versioni del **launcher** (GIMZZY Launcher, GIMZZY Updater, APPLICA-FIX). Le ver
 motore contenuto in `bin` sono indipendenti e compaiono nella pagina Aggiornamenti.
 Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazione [SemVer](https://semver.org/lang/it/).
 
+## [1.3.2] - 2026-12-07
+
+### Correzioni
+- Impostazioni grafiche: le opzioni sono sempre lette dal modello del motore e i valori dal proprio `settings.ini`. Un `settings.ini` senza i commenti del motore non svuota più la pagina con l'invito a estrarre di nuovo il pacchetto.
+- Se il launcher viene aperto dall'interno dello ZIP, o senza il motore accanto, lo dice subito e spiega come estrarre il pacchetto completo, invece di aprirsi a metà e creare `UserData` in una cartella temporanea che Windows può cancellare.
+
 ## [1.3.1] - 2026-12-07
 
 ### Novità

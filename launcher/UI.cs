@@ -650,8 +650,8 @@ namespace GimzzyLauncher
         UIElement GraphicsPage()
         {
             var ini = EngineSettings.Open(SettingsFile);
-            var all = EngineSettings.Parse(ini).ToDictionary(s => s.Key);
-            if (all.Count == 0) return PageOf("Impostazioni grafiche", "Modello delle impostazioni del motore non trovato.", Card(Check(false, "bin\\settings-template.ini mancante", "Estrai di nuovo il pacchetto.")));
+            var all = EngineSettings.Options(ini).ToDictionary(s => s.Key);
+            if (all.Count == 0) return PageOf("Impostazioni grafiche", "Modello delle impostazioni del motore non trovato.", Card(Check(false, "bin\\settings-template.ini mancante", "Cercato in " + P.SettingsTemplate + ". Estrai di nuovo il pacchetto completo (FULL) in una cartella tua e avvia il launcher da lì.")));
             Func<string, UIElement> S = key =>
             {
                 EngineSetting s; if (!all.TryGetValue(key, out s)) return null;

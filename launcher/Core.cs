@@ -388,6 +388,18 @@ namespace GimzzyLauncher
             }
             return list;
         }
+        // What the graphics page shows: the options described in the template, with the values from the file.
+        // A settings.ini without the engine's comments (written by hand or by another tool) keeps every option.
+        public static List<EngineSetting> Options(IniFile ini)
+        {
+            var list = Parse(ini);
+            var tpl = TemplateText();
+            if (tpl == null) return list;
+            var have = new HashSet<string>(list.Select(s => s.Key));
+            foreach (var s in Parse(new IniFile(null, tpl)))
+                if (!have.Contains(s.Key)) { s.Value = ini.Get(s.Key, s.Value); list.Add(s); }
+            return list;
+        }
     }
 
     public class Gpu { public string Name, Vendor, Driver, DriverDate; public long Vram; }
