@@ -1,0 +1,49 @@
+// Rehearsal <command> ...: what an installed launcher does, run from outside it so a script can watch every step.
+//   handoff <root> <light zip> <version> <launcher pid>  stage the update exactly as the launcher does after its download
+//                                                         and signature check, then start GIMZZY Updater.exe; prints its pid
+//   install-engine <root> <engine zip>                    import an engine package with the launcher's own installer
+using System;
+using System.Diagnostics;
+using System.IO;
+using GimzzyLauncher.Packaging;
+using GimzzyLauncher.SelfUpdate;
+
+static class Rehearsal
+{
+    static int Main(string[] a)
+    {
+        try
+        {
+            switch (a.Length > 0 ? a[0] : "")
+            {
+                case "handoff": return HandOff(a[1], a[2], a[3], int.Parse(a[4]));
+                case "install-engine": return InstallEngine(a[1], a[2]);
+                default: Console.Error.WriteLine("uso: handoff <root> <zip> <versione> <pid> | install-engine <root> <zip>"); return 2;
+            }
+        }
+        catch (Exception e) { Console.Error.WriteLine("ERRORE: " + e); return 1; }
+    }
+
+    static int HandOff(string root, string zip, string version, int pid)
+    {
+        var installed = FileVersionInfo.GetVersionInfo(Path.Combine(root, LauncherFiles.Launcher)).ProductVersion;
+        var m = new LauncherManifest
+        {
+            Schema = 1, Product = "gimzzy-launcher", Channel = "stable", Version = version,
+            Asset = new LauncherAsset { Name = Path.GetFileName(zip), Sha256 = Sha256Text.OfFile(zip), Size = new FileInfo(zip).Length },
+        };
+        var lu = new SelfUpdater(root, installed);
+        var staged = lu.Stage(zip, m);
+        var psi = lu.HandOff(staged, m, pid, LauncherFiles.Launcher);
+        using (var p = Process.Start(psi)) Console.WriteLine(p.Id);
+        Console.Error.WriteLine("updater avviato: " + installed + " -> " + version);
+        return 0;
+    }
+
+    static int InstallEngine(string root, string zip)
+    {
+        var r = PackageInstaller.Install(zip, Sha256Text.OfFile(zip), new InstallLayout(root), () => false, log: Console.Error.WriteLine);
+        Console.WriteLine("motore " + r.PreviousVersion + " -> " + r.Version + ", " + r.BinFiles + " file in bin");
+        return 0;
+    }
+}
