@@ -1,0 +1,8 @@
+CARTELLA GAME
+
+Copia qui i file della TUA copia autorizzata del gioco (la cartella che contiene
+MicrosoftGame.Config e l'eseguibile per Xbox Series), oppure lasciala vuota e indica
+dal launcher (Gestione file > Scegli cartella) dove si trovano, anche su un altro disco.
+
+Il launcher riconosce da solo l'eseguibile compatibile e ricorda il percorso.
+Questo pacchetto non contiene file di gioco e non ne scarica.

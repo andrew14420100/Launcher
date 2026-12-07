@@ -240,7 +240,9 @@ namespace GimzzyLauncher
                 var hw = Hw.Read();
                 Ok(hw.Cpu != "?" && hw.Threads > 0 && hw.Ram > 0, "CPU e RAM", hw.Cpu + ", " + hw.Threads + " thread, " + Util.Size(hw.Ram));
                 Ok(hw.Gpus.Count > 0, "GPU", string.Join("; ", hw.Gpus.Select(g => g.Name + " " + g.Vendor + " VRAM " + Util.Size(g.Vram) + " driver " + g.Driver + (g.Vendor == "NVIDIA" ? " (" + Hw.NvidiaVersion(g.Driver) + ")" : ""))));
-                Ok(hw.Main == null || hw.Main.Vram > (1L << 30), "VRAM oltre 4 GB letta dal registro", hw.Main == null ? null : Util.Size(hw.Main.Vram));
+                // Only a physical card has dedicated memory to read; a virtual adapter (Hyper-V, a CI machine) reports none.
+                if (hw.Main != null && hw.Main.Vendor == "Altro") sb.AppendLine("INFO  VRAM non verificabile: nessuna scheda video fisica (" + hw.Main.Name + ")");
+                else Ok(hw.Main == null || hw.Main.Vram > (1L << 30), "VRAM oltre 4 GB letta dal registro", hw.Main == null ? null : Util.Size(hw.Main.Vram));
                 var pads = Hw.Pads(); sb.AppendLine("INFO  controller collegati: " + (pads.Count == 0 ? "nessuno" : string.Join(", ", pads.Select(p => p.Name + " " + p.Connection))));
                 var deps = Diag.Dependencies(hw); Ok(deps.Where(d => d.name.StartsWith("bin")).All(d => d.ok), "dipendenze incluse nel pacchetto");
                 var rep = Diag.Report(hw, game, new Config());

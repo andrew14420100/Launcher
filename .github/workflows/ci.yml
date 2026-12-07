@@ -11,19 +11,23 @@ permissions:
 
 jobs:
   windows:
-    name: Build e test (Windows x64)
+    name: Build, test e collaudo (Windows x64)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Compila launcher, updater e APPLICA-FIX
         shell: pwsh
         run: ./launcher/build.ps1 -OutDir out
       - name: Test (.NET Framework 4.8 e .NET 8)
         run: dotnet test tests/Launcher.Tests/Launcher.Tests.csproj -c Release --nologo --logger "trx;LogFileName=results.trx"
-      - name: Controlla versione degli eseguibili
+      - name: Versione degli eseguibili
+        id: version
         shell: pwsh
         run: |
           [xml]$p = Get-Content Directory.Build.props
@@ -32,15 +36,23 @@ jobs:
             $v = (Get-Item "out/$exe").VersionInfo.ProductVersion
             if ($v -ne $want) { throw "$exe riporta $v, atteso $want" }
           }
+          "version=$want" >> $env:GITHUB_OUTPUT
+      - name: Crea i pacchetti
+        run: python tools/release/package.py ${{ steps.version.outputs.version }} out dist
+      - name: Installazione da zero e self-test del launcher
+        shell: pwsh
+        run: ./tools/release/collaudo.ps1 -Full (Get-Item dist/*-FULL-win-x64.zip).FullName -Report selftest.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-results-windows
-          path: tests/**/TestResults/*.trx
+          name: collaudo-windows
+          path: |
+            selftest.txt
+            tests/**/TestResults/*.trx
           if-no-files-found: ignore
 
   linux:
-    name: Test (.NET 8, Linux)
+    name: Test e verifica dei pacchetti (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,10 +61,25 @@ jobs:
           dotnet-version: 8.0.x
       - name: Compila (reference assembly net48)
         run: |
-          dotnet build launcher/GimzzyLauncher.csproj -c Release --nologo
-          dotnet build launcher/ApplicaFix.csproj -c Release --nologo
-          dotnet build updater/GimzzyUpdater.csproj -c Release --nologo
+          set -euo pipefail
+          for p in launcher/GimzzyLauncher.csproj launcher/ApplicaFix.csproj updater/GimzzyUpdater.csproj; do
+            dotnet build "$p" -c Release --nologo -p:OutDir="$PWD/out/"
+          done
       - name: Test
         run: dotnet test tests/Launcher.Tests/Launcher.Tests.csproj -c Release --nologo
-      - name: Script di release
-        run: python3 -m py_compile tools/release/manifest.py
+      - name: Pacchetti firmati con una chiave di prova e collaudati
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
+          python3 tools/release/package.py "$version" out dist
+          python3 tools/release/manifest.py "$version" "dist/GIMZZY-Launcher-$version-win-x64.zip" CHANGELOG.md dist/launcher-update.json --repo "$GITHUB_REPOSITORY"
+          key="$RUNNER_TEMP/prova.pem"
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$key" 2>/dev/null
+          openssl pkey -in "$key" -pubout -out "$RUNNER_TEMP/prova.pub.pem"
+          openssl dgst -sha256 -sign "$key" -out "$RUNNER_TEMP/sig.bin" dist/launcher-update.json
+          base64 -w0 "$RUNNER_TEMP/sig.bin" > dist/launcher-update.json.sig
+          rm -f "$key"
+          dotnet run --project tools/release/verify -c Release -- \
+            dist/launcher-update.json dist/launcher-update.json.sig \
+            "dist/GIMZZY-Launcher-$version-win-x64.zip" "dist/GIMZZY-Launcher-$version-FULL-win-x64.zip" \
+            --public-key "$RUNNER_TEMP/prova.pub.pem"

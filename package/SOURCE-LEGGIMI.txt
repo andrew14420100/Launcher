@@ -1,16 +1,12 @@
 SORGENTE (GPL-3.0-or-later)
+
 gimzzy-larp-src.zip  sorgente completo di bin\larp.exe (larp, build GIMZZY, con le modifiche di
                      questo pacchetto: gimzzy-redistributable.diff, gimzzy-changes.diff e
                      gimzzy-fixes.diff, quest'ultima scritta dal sistema fix GIMZZY 2.0).
                      Compilazione: cargo build --release -p larp (toolchain in rust-toolchain.toml,
-                     MSVC e Windows SDK per rc.exe e dxc.exe).
-launcher\            sorgente di GIMZZY Launcher.exe e APPLICA-FIX.exe; updater\ contiene GIMZZY
-                     Updater.exe. build.ps1 li compila con il .NET SDK 8 (target .NET Framework
-                     4.8, nessun Visual Studio richiesto) ed esce in out\. Repository:
-                     https://github.com/andrew14420100/Launcher
-fixes\               definizioni dei fix (gimzzy-fixes.gfix) e file che i fix aggiungono al motore;
-                     incorporati nel launcher e in APPLICA-FIX.exe.
-tools\               icone del launcher e di APPLICA-FIX e gli script che le generano.
-harness\             programma di prova del modulo runtime dei fix (titolo, icone e identita' della
-                     finestra del gioco): cargo build --release, poi
-                     gimzzy-window-test.exe <file creato da "GIMZZY Launcher.exe --custom-dump">.
+                     MSVC e Windows SDK per rc.exe e dxc.exe). Il launcher lo usa anche per la
+                     gestione dei fix: non spostarlo.
+
+GIMZZY Launcher, GIMZZY Updater e APPLICA-FIX: il sorgente di ogni versione, con i fix, le
+icone, i test e gli script di compilazione e di rilascio, e' nel repository
+https://github.com/andrew14420100/Launcher (tag vX.Y.Z della versione installata).

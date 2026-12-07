@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Configurazione dell'artefatto per SignPath (da incollare nel progetto su app.signpath.io).
+     L'artefatto è lo ZIP che il job "build" di release.yml carica con i tre programmi.
+     Le restrizioni sui metadati sono richieste da SignPath Foundation: nome del prodotto fisso e
+     versione uguale per tutti i file, passata dal workflow come parametro "version". -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file-set product-name="GIMZZY Launcher" product-version="${version}">
+      <include path="GIMZZY Launcher.exe" />
+      <include path="GIMZZY Updater.exe" />
+      <include path="APPLICA-FIX.exe" />
+      <for-each>
+        <authenticode-sign description="GIMZZY Launcher" description-url="https://github.com/andrew14420100/Launcher" />
+      </for-each>
+    </pe-file-set>
+  </zip-file>
+</artifact-configuration>

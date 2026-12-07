@@ -34,10 +34,27 @@ sproporzionati e file di gioco; ogni file estratto è verificato con il suo CRC.
 dell'utente sono esclusi dall'aggiornamento e ogni installazione si annulla da sola in caso di
 errore.
 
+## Sostituire la chiave di firma
+
+Il launcher accetta un elenco di chiavi pubbliche (`UpdateSource.GitHub().Keys`), così una chiave
+si cambia senza costringere nessuno a reinstallare:
+
+1. Genera la nuova coppia fuori dal repository
+   (`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out nuova.pem`).
+2. Aggiungi la nuova chiave pubblica all'elenco, **lasciando quella attuale**, e pubblica una
+   versione firmata ancora con la chiave attuale. I launcher installati la ricevono normalmente
+   e da quel momento riconoscono entrambe le chiavi.
+3. Quando quella versione è stata distribuita, sostituisci il secret `LAUNCHER_SIGNING_KEY` con la
+   nuova chiave privata e `tools/launcher-signing-public.pem` con la nuova pubblica.
+4. In una versione successiva togli la vecchia chiave dall'elenco.
+
 ## Se la chiave di firma è compromessa
 
-1. Genera una nuova coppia di chiavi e sostituisci `tools/launcher-signing-public.pem` e la
-   chiave in `UpdateSource.GitHub()` (`launcher/SelfUpdate.cs`).
-2. Aggiorna il secret `LAUNCHER_SIGNING_KEY` e pubblica una nuova versione.
-3. I launcher già installati non accetteranno la nuova chiave: la nuova versione va installata a
-   mano una volta, come la prima installazione. Indicalo nelle note di rilascio.
+Chi possiede la chiave può firmare aggiornamenti accettati dai launcher installati, ma solo se
+riesce anche a pubblicarli nelle release di questo repository: il launcher scarica solo da lì.
+
+1. Revoca subito il secret `LAUNCHER_SIGNING_KEY` e controlla le release pubblicate.
+2. Pubblica, firmata con la chiave compromessa (l'unica che i launcher installati accettano), una
+   versione che contiene soltanto la nuova chiave pubblica; poi firma tutto con la nuova.
+3. Se anche il repository è compromesso, la nuova versione va installata a mano dal pacchetto
+   completo: indicalo nelle note di rilascio.

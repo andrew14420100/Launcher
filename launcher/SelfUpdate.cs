@@ -29,7 +29,9 @@ namespace GimzzyLauncher.SelfUpdate
     {
         public string ManifestUrl, SignatureUrl, AssetPrefix;
         public string[] Hosts;
-        public RSAParameters Key;
+        // Trusted signing keys. Normally one; during a key change the new one is added next to the old
+        // (see SECURITY.md), so launchers already installed move to it without a manual reinstall.
+        public RSAParameters[] Keys;
 
         // The one authorised source: https://github.com/andrew14420100/Launcher, stable releases only
         // ("latest" never points at a pre-release or a draft).
@@ -42,11 +44,14 @@ namespace GimzzyLauncher.SelfUpdate
                 SignatureUrl = releases + "latest/download/launcher-update.json.sig",
                 AssetPrefix = releases + "download/v",
                 Hosts = new[] { "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "github-releases.githubusercontent.com" },
-                Key = new RSAParameters
+                Keys = new[]
                 {
                     // tools/launcher-signing-public.pem (RSA 3072). The private half is the LAUNCHER_SIGNING_KEY secret.
+                    new RSAParameters
+                    {
                     Modulus = Convert.FromBase64String("3hWiD0793KK1TIM0UIjtdUOIN0ggmcV/xUfs5XaiSnTsq1o9zczdARmS++VU00oHDCgZzWjxJmIi1HpFiujcgsoFJ5+K9EuCFB3cjHwrtkcdQ3Hk2ICCud32mgSq+rMQITeh/FVywB8w5nFeH8VpCOsKqA3gbKQtWprOQM4p9PGtDg93LcYlmR3hnYHzhbpU/Leg9dDRo21vBi6VEuKrAqdaDoDB5GUk32R+8S9Qugm8FSGrYgzndjENA/8eG1ss3Bh6Uh9zndv4Ygncgby/tFqgdhR7R5MC6LgQNijlevE+OzuPal44G4NT8heowXRo8kO08FGivJ7H5erfJO0HRRY/4m9dO8xnHtej8k1kdOqpUH1LPx3iMXmcx7sxZIXykr2iAPJtq8eBxdCQ20BXxfzd5+1AZfv4GyFbGPany6s85mWUyuc8BuMuixEdX6xCL0OKFypkHgrmIWG4YOU+FSEEKnuY0gveSX7n6lDRt3V4Ij0Hc/XA4JLfrvZ9VKtt"),
                     Exponent = Convert.FromBase64String("AQAB"),
+                    },
                 },
             };
         }
@@ -116,7 +121,9 @@ namespace GimzzyLauncher.SelfUpdate
             try { sig = Convert.FromBase64String(Encoding.ASCII.GetString(signatureFile).Trim()); }
             catch (FormatException) { throw new UpdateException(UpdateProblem.Signature, "La firma dell'aggiornamento non è leggibile: aggiornamento ignorato."); }
             bool ok;
-            using (var rsa = RSA.Create()) { rsa.ImportParameters(src.Key); ok = rsa.VerifyData(json, sig, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1); }
+            ok = false;
+            foreach (var key in src.Keys ?? new RSAParameters[0])
+                using (var rsa = RSA.Create()) { rsa.ImportParameters(key); if (rsa.VerifyData(json, sig, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) { ok = true; break; } }
             if (!ok) throw new UpdateException(UpdateProblem.Signature, "La firma dell'aggiornamento non è valida: non proviene dal repository autorizzato o è stato alterato. Aggiornamento ignorato.");
             LauncherManifest m;
             try { m = LauncherManifest.Parse(json); }
