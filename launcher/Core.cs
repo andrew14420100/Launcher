@@ -170,7 +170,7 @@ namespace GimzzyLauncher
     {
         public readonly string Path_;
         public List<string> Lines = new List<string>();
-        static readonly Regex KeyLine = new Regex(@"^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$");
+        static readonly Regex KeyLine = new Regex(@"^\s*([A-Za-z0-9_-]+)\s*=\s*(.*?)\s*$");
         public IniFile(string path, string templateText = null)
         {
             Path_ = path;
@@ -179,7 +179,8 @@ namespace GimzzyLauncher
         }
         public string Get(string key, string def = null)
         {
-            foreach (var l in Lines)
+            // Older launchers could append duplicate fix switches. The last choice is the latest.
+            foreach (var l in key.Contains("-") ? Enumerable.Reverse(Lines) : Lines)
             {
                 if (l.TrimStart().StartsWith(";") || l.TrimStart().StartsWith("#")) continue;
                 var m = KeyLine.Match(l);
@@ -193,8 +194,10 @@ namespace GimzzyLauncher
         }
         public void Set(string key, string value, string section = null)
         {
-            for (int i = 0; i < Lines.Count; i++)
+            bool latestFirst = key.Contains("-");
+            for (int offset = 0; offset < Lines.Count; offset++)
             {
+                int i = latestFirst ? Lines.Count - 1 - offset : offset;
                 if (Lines[i].TrimStart().StartsWith(";")) continue;
                 var m = KeyLine.Match(Lines[i]);
                 if (m.Success && m.Groups[1].Value.Equals(key, StringComparison.OrdinalIgnoreCase)) { Lines[i] = key + " = " + value; return; }

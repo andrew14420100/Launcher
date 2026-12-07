@@ -38,6 +38,19 @@ class CheckV4
         File.WriteAllText(Path.Combine(source, "README.md"), "# GIMZZY larp V12.3\n");
         Check(FixSystem.SourceVersion(source) == "12.3.0", "source release heading takes precedence over Cargo version");
         if (args.Length > 2) Check(FixSystem.SourceVersion(args[2]) == "4.0.0", "verified V4 sources recognized as V4");
+        var cfg = new Config();
+        cfg.SetFlag("fix_ps5-prompts", true);
+        var prompts = new System.Collections.Generic.Dictionary<string, string>();
+        FixSwitches.AddEnv(cfg, prompts, "4.0.0");
+        Check(prompts["LARP_KEY_ICONS"] == "playstation" && !prompts.ContainsKey("LARP_PROMPTS"), "V4 PlayStation prompts use native startup setting");
+        cfg.SetFlag("fix_ps5-prompts", false);
+        prompts.Clear();
+        FixSwitches.AddEnv(cfg, prompts, "4.0.0");
+        Check(prompts["LARP_KEY_ICONS"] == "off", "V4 Xbox prompts available when PlayStation is disabled");
+        cfg.SetFlag("fix_ps5-prompts", true);
+        prompts.Clear();
+        FixSwitches.AddEnv(cfg, prompts, "3.0.0");
+        Check(prompts["LARP_PROMPTS"] == "playstation" && !prompts.ContainsKey("LARP_KEY_ICONS"), "legacy PlayStation prompts preserved");
         var layout = new InstallLayout(root);
         var keep = new[] { "UserData/Salvataggi/save", "UserData/data/settings.ini", "cache/shaders/file", "bin/bindings.ini", "bin/extra-env.txt", "bin/mfg/user-add-on", "Game/file", "UserData/launcher.ini" };
         foreach (var name in keep)

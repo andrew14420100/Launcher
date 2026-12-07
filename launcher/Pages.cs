@@ -38,11 +38,15 @@ namespace GimzzyLauncher
             }
         }
         public static bool On(Config cfg, string id) { return cfg.Flag("fix_" + id, true); }
-        public static void AddEnv(Config cfg, Dictionary<string, string> env)
+        public static void AddEnv(Config cfg, Dictionary<string, string> env, string engineVersion = null)
         {
             foreach (var m in Map) if (!On(cfg, m.id)) env[m.env] = "0";
-            // Builds from 2.0.0 choose the prompts themselves (LARP_PROMPTS): the same choice is passed to them.
-            env["LARP_PROMPTS"] = On(cfg, "ps5-prompts") ? "playstation" : "xbox";
+            bool playStation = On(cfg, "ps5-prompts");
+            // V4 reads its native F10 choice at startup, before installing the prompt hook.
+            if (Packaging.Semver.Compare(engineVersion ?? Updater.Installed().version, "4.0.0") >= 0)
+                env["LARP_KEY_ICONS"] = playStation ? "playstation" : "off";
+            else
+                env["LARP_PROMPTS"] = playStation ? "playstation" : "xbox";
         }
     }
 
@@ -199,7 +203,12 @@ namespace GimzzyLauncher
             if (engineInfo != null && fi.Exists && engineKey.mtime == fi.LastWriteTimeUtc && engineKey.size == fi.Length) return engineInfo;
             engineInfo = EngineInfo.Read(P.Larp);
             engineKey = (engineInfo.Sha256, fi.Exists ? fi.LastWriteTimeUtc : DateTime.MinValue, fi.Exists ? fi.Length : 0);
-            try { enginePrompts = File.Exists(P.Larp) && Encoding.ASCII.GetString(File.ReadAllBytes(P.Larp)).Contains("LARP_PROMPTS"); } catch { enginePrompts = false; }
+            try
+            {
+                var markers = File.Exists(P.Larp) ? Encoding.ASCII.GetString(File.ReadAllBytes(P.Larp)) : "";
+                enginePrompts = markers.Contains("LARP_PROMPTS") || markers.Contains("LARP_KEY_ICONS");
+            }
+            catch { enginePrompts = false; }
             return engineInfo;
         }
         static readonly Dictionary<string, string> FeatureOf = new Dictionary<string, string>
@@ -210,6 +219,15 @@ namespace GimzzyLauncher
         static List<FixReport> EngineReport()
         {
             var info = Engine(); var list = info.Report(Cat);
+            if (enginePrompts)
+            {
+                var prompts = list.FirstOrDefault(r => r.Def.Id == "ps5-prompts" && (r.State == FixState.Unknown || r.State == FixState.NotApplied));
+                if (prompts != null)
+                {
+                    prompts.State = FixState.Integrated;
+                    prompts.Detail = "Selezione delle icone disponibile nel motore.";
+                }
+            }
             if (info.Manifest == null)
             {
                 var feats = Updater.Installed().features;
