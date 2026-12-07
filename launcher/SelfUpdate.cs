@@ -339,7 +339,7 @@ namespace GimzzyLauncher.SelfUpdate
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
             try
             {
-                using (var z = ZipFile.OpenRead(zip))
+                using (var z = PackageInstaller.OpenZip(zip))
                 {
                     var scan = SafeZip.Scan(z);
                     var stray = scan.Files.FirstOrDefault(f => !LauncherFiles.Allowed(f.Path));

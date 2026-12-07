@@ -55,16 +55,33 @@ namespace Launcher.Tests
         public string Zip(string file, IEnumerable<(string name, object content)> entries, CompressionLevel level = CompressionLevel.Optimal, Action<ZipArchiveEntry> tweak = null)
         {
             var path = Path.Combine(Dir, file);
+            // .NET Framework refuses to write control characters in entry names: write a same-length
+            // stand-in and patch the raw bytes afterwards, as a hostile tool would have produced them.
+            var patches = new List<(byte[] from, byte[] to)>();
             using (var fs = new FileStream(path, FileMode.Create))
             using (var z = new ZipArchive(fs, ZipArchiveMode.Create))
-                foreach (var (name, content) in entries)
+                foreach (var (raw, content) in entries)
                 {
+                    var name = raw;
+                    if (raw.Any(char.IsControl))
+                    {
+                        name = new string(raw.Select(c => char.IsControl(c) ? '~' : c).ToArray());
+                        patches.Add((Encoding.UTF8.GetBytes(name), Encoding.UTF8.GetBytes(raw)));
+                    }
                     var e = z.CreateEntry(name, level);
                     tweak?.Invoke(e);
                     if (content == null) continue;
                     var bytes = content as byte[] ?? Encoding.UTF8.GetBytes((string)content);
                     using (var s = e.Open()) s.Write(bytes, 0, bytes.Length);
                 }
+            if (patches.Count > 0)
+            {
+                var data = File.ReadAllBytes(path);
+                foreach (var (from, to) in patches)
+                    for (int i = 0; i + from.Length <= data.Length; i++)
+                        if (data.Skip(i).Take(from.Length).SequenceEqual(from)) Buffer.BlockCopy(to, 0, data, i, to.Length);
+                File.WriteAllBytes(path, data);
+            }
             return path;
         }
         public static string Hash(string file) => Sha256Text.OfFile(file);

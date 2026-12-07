@@ -135,6 +135,8 @@ namespace GimzzyLauncher.Packaging
             IReadOnlyCollection<ZipArchiveEntry> entries;
             try { entries = z.Entries; }
             catch (InvalidDataException e) { throw new PackageException(ProblemKind.Integrity, "L'archivio ZIP è danneggiato o incompleto (" + e.Message + "). Scaricalo di nuovo.", e); }
+            // .NET Framework already refuses some illegal names (control characters, < > |) while reading the index.
+            catch (ArgumentException e) { throw new PackageException(ProblemKind.Security, "L'archivio contiene nomi di file non validi per Windows: rifiutato.", e); }
             if (entries.Count > MaxEntries) throw new PackageException(ProblemKind.Security, "L'archivio contiene troppi elementi (" + entries.Count.ToString("N0") + "): non è un pacchetto del motore.");
             foreach (var e in entries)
             {
@@ -571,6 +573,7 @@ namespace GimzzyLauncher.Packaging
         {
             try { return ZipFile.OpenRead(zip); }
             catch (InvalidDataException e) { throw new PackageException(ProblemKind.Integrity, "Il file non è un archivio ZIP valido o è incompleto (" + e.Message + ").", e); }
+            catch (ArgumentException e) { throw new PackageException(ProblemKind.Security, "L'archivio contiene nomi di file non validi per Windows: rifiutato.", e); }
         }
 
         static InstallResult Apply(PackagePlan plan, InstallLayout L, Action<InstallProgress> progress, Action<string> log, CancellationToken ct)
