@@ -556,6 +556,15 @@ namespace GimzzyFix
                 var m = Regex.Match(File.ReadAllText(p), @"GIMZZY v(\d+\.\d+(?:\.\d+)?)|""GIMZZY"",\s*""v(\d+\.\d+(?:\.\d+)?)""");
                 if (m.Success) return m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
             }
+            // The GIMZZY release and the Rust workspace package can have different versions.
+            var readme = Path.Combine(root, "README.md");
+            if (File.Exists(readme))
+            {
+                var heading = Regex.Match(File.ReadAllText(readme),
+                    @"(?im)^#[ \t]+GIMZZY[ \t]+larp[ \t]+v(?<major>[0-9]+)(?:\.(?<minor>[0-9]+))?(?:\.(?<patch>[0-9]+))?[ \t]*\r?$");
+                if (heading.Success)
+                    return string.Join(".", new[] { "major", "minor", "patch" }.Select(part => heading.Groups[part].Success ? heading.Groups[part].Value : "0"));
+            }
             var c = Path.Combine(root, "Cargo.toml");
             var vm = File.Exists(c) ? Regex.Match(File.ReadAllText(c), @"(?m)^version\s*=\s*""([^""]+)""") : Match.Empty;
             return vm.Success ? vm.Groups[1].Value : "?";

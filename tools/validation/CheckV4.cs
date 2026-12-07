@@ -31,6 +31,13 @@ class CheckV4
             Check(PackageInspector.EmbeddedVersion(future) == "12.7.11-beta.2", "future prerelease marker");
         using (var unknown = new MemoryStream(Encoding.ASCII.GetBytes("MZGIMZZY build0.1.0 DLC 4.0.0")))
             Check(PackageInspector.EmbeddedVersion(unknown) == null, "unrelated version strings rejected");
+        var source = Path.Combine(root, "source-version-fixture");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "Cargo.toml"), "version = \"0.1.0\"\n");
+        Check(FixSystem.SourceVersion(source) == "0.1.0", "legacy source package version");
+        File.WriteAllText(Path.Combine(source, "README.md"), "# GIMZZY larp V12.3\n");
+        Check(FixSystem.SourceVersion(source) == "12.3.0", "source release heading takes precedence over Cargo version");
+        if (args.Length > 2) Check(FixSystem.SourceVersion(args[2]) == "4.0.0", "verified V4 sources recognized as V4");
         var layout = new InstallLayout(root);
         var keep = new[] { "UserData/Salvataggi/save", "UserData/data/settings.ini", "cache/shaders/file", "bin/bindings.ini", "bin/extra-env.txt", "bin/mfg/user-add-on", "Game/file", "UserData/launcher.ini" };
         foreach (var name in keep)
