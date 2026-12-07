@@ -1,0 +1,49 @@
+# Misure del launcher su Windows, sempre nelle stesse condizioni, per confrontare le versioni: tempo al primo
+# fotogramma (avvio a freddo e a caldo), memoria dopo l'avvio, CPU consumata a riposo con la finestra aperta.
+# Su un runner senza GPU i numeri valgono per il confronto tra versioni, non come valori assoluti di un PC da gioco.
+param(
+    [Parameter(Mandatory)] [string]$Full,     # pacchetto completo da misurare
+    [Parameter(Mandatory)] [string]$Report,   # file dei risultati (testo, una riga per misura)
+    [int]$Runs = 5,
+    [int]$IdleSeconds = 30
+)
+$ErrorActionPreference = 'Stop'
+$name = [IO.Path]::GetFileNameWithoutExtension($Full)
+$dest = Join-Path $env:RUNNER_TEMP "benchmark\$name"
+if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
+Expand-Archive -Path $Full -DestinationPath $dest
+$root = Join-Path $dest 'GIMZZY Launcher'
+$exe = Join-Path $root 'GIMZZY Launcher.exe'
+$version = (Get-Item $exe).VersionInfo.ProductVersion
+
+function Measure-Start {
+    $out = Join-Path $env:RUNNER_TEMP "measure-$([guid]::NewGuid()).txt"
+    $p = Start-Process -FilePath $exe -ArgumentList @('--measure', "`"$out`"") -WorkingDirectory $root -PassThru
+    if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Il launcher $version non ha completato la misura entro 90 s" }
+    $m = @{}; foreach ($l in Get-Content $out) { $k, $v = $l -split '=', 2; $m[$k] = [double]$v }
+    Remove-Item $out; $m
+}
+function Median($xs) { $s = @($xs | Sort-Object); $s[[int][math]::Floor(($s.Count - 1) / 2)] }
+
+$lines = @("versione = $version")
+$first = Measure-Start   # the first start of a fresh folder also creates UserData and reads the hardware
+$lines += "avvio_a_freddo_primo_fotogramma_ms = $($first.first_frame_ms)"
+$runs = @(); for ($i = 0; $i -lt $Runs; $i++) { $runs += Measure-Start }
+$lines += "avvio_a_caldo_primo_fotogramma_ms_mediana = $(Median ($runs | ForEach-Object { $_.first_frame_ms }))"
+$lines += "avvio_a_caldo_primo_fotogramma_ms_valori = $(($runs | ForEach-Object { $_.first_frame_ms }) -join ', ')"
+$lines += "memoria_working_set_mb_mediana = $(Median ($runs | ForEach-Object { $_.working_set_mb }))"
+$lines += "memoria_privata_mb_mediana = $(Median ($runs | ForEach-Object { $_.private_mb }))"
+$lines += "cpu_prime_6_s_dopo_il_primo_fotogramma_ms_mediana = $(Median ($runs | ForEach-Object { $_.cpu_ms }))"
+
+# at rest: the window open on the Home, nobody touching it
+$p = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru
+Start-Sleep -Seconds 15
+$p.Refresh(); $c0 = $p.TotalProcessorTime.TotalMilliseconds
+Start-Sleep -Seconds $IdleSeconds
+$p.Refresh(); $c1 = $p.TotalProcessorTime.TotalMilliseconds
+$lines += "cpu_a_riposo_percento_di_un_core = $([math]::Round(($c1 - $c0) / ($IdleSeconds * 10), 2))"
+$lines += "memoria_a_riposo_working_set_mb = $($p.WorkingSet64 -shr 20)"
+[void]$p.CloseMainWindow(); if (-not $p.WaitForExit(20000)) { $p.Kill() }
+
+$lines | Set-Content -Encoding UTF8 $Report
+$lines | Write-Host
