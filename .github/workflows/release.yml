@@ -118,7 +118,7 @@ jobs:
     steps:
       - name: Firma con il certificato di SignPath Foundation
         if: needs.prepare.outputs.sign == 'true'
-        uses: signpath/github-action-submit-signing-request@v3
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
