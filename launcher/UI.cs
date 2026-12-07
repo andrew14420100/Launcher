@@ -654,7 +654,7 @@ namespace GimzzyLauncher
             var ini = EngineSettings.Open(SettingsFile);
             string from; var all = EngineSettings.Options(ini, out from).GroupBy(s => s.Key).ToDictionary(x => x.Key, x => x.First());
             Log.W("graphics: " + all.Count + " options from " + from + ", file " + SettingsFile);
-            if (all.Count == 0) return PageOf("Impostazioni grafiche", "Descrizione delle impostazioni del motore non trovata.", Card(Check(false, "Né settings.ini né il modello delle impostazioni descrivono opzioni", "File letto: " + SettingsFile + ". Estrai di nuovo il pacchetto completo (FULL) in una cartella tua e avvia il launcher da lì.")));
+            if (all.Count == 0) return PageOf("Impostazioni grafiche", "Descrizione delle impostazioni del motore non trovata.", Card(Check(false, "Né settings.ini né il modello delle impostazioni descrivono opzioni", "File letto: " + SettingsFile + ". Usa il menu F10 per configurare il motore.")));
             Func<string, UIElement> S = key =>
             {
                 EngineSetting s; if (!all.TryGetValue(key, out s)) return null;
@@ -675,10 +675,14 @@ namespace GimzzyLauncher
                     Info("Configurazione applicata", "• " + string.Join("\n• ", done)); Show("graphics");
                 }, true, "")));
 
+            var extendedFps = Options.SupportsExtendedFrameRates(Updater.Installed().version);
+            var frameRates = extendedFps
+                ? new[] { ("default", "Dal menu F10") }.Concat(Enumerable.Range(30, 115).Select(fps => (fps.ToString(), fps + " FPS")))
+                : new[] { ("30", "30 FPS"), ("40", "40 FPS"), ("60", "60 FPS") };
             var screen = Card("Schermo", "Risoluzione, modalità finestra e limite dei fotogrammi.",
                 Row("Risoluzione", "Usata all'avvio (prevale su quella del menu F10).", Combo(new[] { ("default", "Dal gioco / menu F10") }.Concat(Sizes.Select(x => (x, x.Replace("x", " × ")))), Resolution, v => Cfg["resolution"] = v)),
                 S("fullscreen"),
-                O("frame_rate", new[] { ("30", "30 FPS"), ("40", "40 FPS"), ("60", "60 FPS") }, "Limite FPS", "Fotogrammi al secondo che il gioco cerca di mantenere (prevale sul menu F10)."),
+                O("frame_rate", frameRates.ToArray(), "Limite FPS", "Fotogrammi al secondo che il gioco cerca di mantenere (prevale sul menu F10)."),
                 S("sync_interval"));
             var up = Card("Upscaling e generazione dei fotogrammi", "Le stesse opzioni del menu F10 nel gioco: le modifiche fatte lì compaiono anche qui.",
                 S("upscaler"), S("upscaler_mode"), S("upscaler_sharpening"),
