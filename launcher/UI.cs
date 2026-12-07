@@ -52,6 +52,8 @@ namespace GimzzyLauncher
             using (var s = typeof(Shell).Assembly.GetManifestResourceStream("MainWindow.xaml")) using (var r = new StreamReader(s)) xaml = r.ReadToEnd();
             try { xaml = Custom.ApplyColors(xaml); } catch (Exception e) { Log.W("colors: " + e.Message); }
             W = (Window)XamlReader.Parse(xaml);
+            // first of the window's handlers: nothing else at start may hold back the confirmation of an update
+            W.Loaded += (s, e) => { if (splash) ConfirmLauncherUpdate(); };
             pageHost = (Grid)W.FindName("PageHost"); nav = (StackPanel)W.FindName("Nav");
             statusText = (TextBlock)W.FindName("StatusText"); statusRight = (TextBlock)W.FindName("StatusRight");
             statusDot = (Ellipse)W.FindName("StatusDot"); topTitle = (TextBlock)W.FindName("TopTitle");
@@ -645,13 +647,14 @@ namespace GimzzyLauncher
                 default: return v;
             }
         }
-        string SettingsFile => (Game != null && Game.Ok) ? Game.SettingsPath : System.IO.Path.Combine(P.Data, "7952987A", "settings.ini");
+        string SettingsFile => EngineSettings.FileFor(Game);
 
         UIElement GraphicsPage()
         {
             var ini = EngineSettings.Open(SettingsFile);
-            var all = EngineSettings.Options(ini).ToDictionary(s => s.Key);
-            if (all.Count == 0) return PageOf("Impostazioni grafiche", "Modello delle impostazioni del motore non trovato.", Card(Check(false, "bin\\settings-template.ini mancante", "Cercato in " + P.SettingsTemplate + ". Estrai di nuovo il pacchetto completo (FULL) in una cartella tua e avvia il launcher da lì.")));
+            string from; var all = EngineSettings.Options(ini, out from).GroupBy(s => s.Key).ToDictionary(x => x.Key, x => x.First());
+            Log.W("graphics: " + all.Count + " options from " + from + ", file " + SettingsFile);
+            if (all.Count == 0) return PageOf("Impostazioni grafiche", "Descrizione delle impostazioni del motore non trovata.", Card(Check(false, "Né settings.ini né il modello delle impostazioni descrivono opzioni", "File letto: " + SettingsFile + ". Estrai di nuovo il pacchetto completo (FULL) in una cartella tua e avvia il launcher da lì.")));
             Func<string, UIElement> S = key =>
             {
                 EngineSetting s; if (!all.TryGetValue(key, out s)) return null;

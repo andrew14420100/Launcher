@@ -26,7 +26,7 @@ namespace GimzzyLauncher
             // this exe to a temporary folder, and saves made there would go with it: there it stops. Elsewhere it
             // warns and opens. Command-line modes and the updater's restart (which must confirm the new version,
             // or the previous one is put back) are never stopped.
-            bool cli = args.Length >= 1 && (args[0] == "--selftest" || args[0] == "--engine-icon" || args[0] == "--custom-dump");
+            bool cli = args.Length >= 1 && (args[0] == "--selftest" || args[0] == "--engine-icon" || args[0] == "--custom-dump" || args[0] == "--graphics-dump");
             bool fromUpdater = args.Contains(GimzzyLauncher.SelfUpdate.Swap.PostUpdateArg) || args.Contains(GimzzyLauncher.SelfUpdate.Swap.FailedArg);
             if (!cli && !fromUpdater && !File.Exists(P.Larp))
             {
@@ -38,7 +38,7 @@ namespace GimzzyLauncher
                     MessageBox.Show("Il launcher è stato aperto dall'interno dello ZIP.\n\n" + how, "GIMZZY Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
                     return 1;
                 }
-                MessageBox.Show("In questa cartella manca il motore (bin\\larp.exe):\n" + P.Root + "\n\nIl launcher si apre, ma il gioco non può partire e le impostazioni grafiche non sono disponibili.\n\n" + how, "GIMZZY Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show("In questa cartella manca il motore (bin\\larp.exe):\n" + P.Root + "\n\nIl launcher si apre, ma il gioco non può partire.\n\n" + how, "GIMZZY Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             try { P.EnsureDirs(); }
             catch (Exception e)
@@ -48,6 +48,7 @@ namespace GimzzyLauncher
             }
             if (args.Length >= 2 && args[0] == "--selftest") return SelfTest.Run(args[1], args.Skip(2).ToArray());
             if (args.Length >= 1 && args[0] == "--engine-icon") { try { var r = EngineIcon.SyncNow(); Console.WriteLine((r ?? "unchanged") + " | " + EngineIcon.State()); return 0; } catch (Exception e) { Console.WriteLine("error: " + e.Message); return 2; } }
+            if (args.Length >= 2 && args[0] == "--graphics-dump") { var text = SelfTest.GraphicsDump(args.Skip(2).ToArray()); File.WriteAllText(args[1], text, new UTF8Encoding(false)); return text.Contains("\nERRORE") ? 3 : 0; }
             if (args.Length >= 2 && args[0] == "--custom-dump") { Custom.StartupCheck(); File.WriteAllText(args[1], SelfTest.CustomDump(), new UTF8Encoding(false)); return 0; }
 
             // Started by GIMZZY Updater.exe: confirm that this new version works, or say why the previous one is back.

@@ -358,8 +358,24 @@ namespace GimzzyLauncher
     public static class EngineSettings
     {
         static readonly Regex ValuesRx = new Regex(@"Values:\s*(.*?)\.(?:\s+[A-Z]|\s*$)");
-        public static string TemplateText() { return File.Exists(P.SettingsTemplate) ? File.ReadAllText(P.SettingsTemplate) : null; }
+        // The engine's settings with their descriptions when there is no settings.ini yet (it is written at the game's first
+        // start): bin\settings-template.ini of the package, or, when an engine package without one replaced bin\, the copy
+        // built into the launcher (same engine settings, version 0.1.0).
+        public const string BuiltInTemplate = "modello incluso nel launcher";
+        public static string TemplateText() { string source; return TemplateText(out source); }
+        public static string TemplateText(out string source)
+        {
+            try { if (File.Exists(P.SettingsTemplate)) { source = "bin\\settings-template.ini"; return File.ReadAllText(P.SettingsTemplate); } }
+            catch (Exception e) { Log.W("settings template: " + e.Message); }
+            using (var s = typeof(EngineSettings).Assembly.GetManifestResourceStream("settings-template.ini"))
+            {
+                if (s != null) { source = BuiltInTemplate; using (var r = new StreamReader(s)) return r.ReadToEnd(); }
+            }
+            source = null; return null;
+        }
         public static IniFile Open(string path) { return new IniFile(path, TemplateText()); }
+        // Where the engine reads them when started by the launcher: <LARP_DATA_DIR>\<title id>\settings.ini.
+        public static string FileFor(GameInfo game) { return game != null && game.Ok ? game.SettingsPath : Path.Combine(P.Data, "7952987A", "settings.ini"); }
         public static List<EngineSetting> Parse(IniFile ini)
         {
             var list = new List<EngineSetting>(); string section = ""; var comments = new List<string>();
@@ -390,14 +406,22 @@ namespace GimzzyLauncher
         }
         // What the graphics page shows: the options described in the template, with the values from the file.
         // A settings.ini without the engine's comments (written by hand or by another tool) keeps every option.
-        public static List<EngineSetting> Options(IniFile ini)
+        public static List<EngineSetting> Options(IniFile ini) { string from; return Options(ini, out from); }
+        // from: where the options came from, for the diagnostics.
+        public static List<EngineSetting> Options(IniFile ini, out string from)
         {
             var list = Parse(ini);
-            var tpl = TemplateText();
-            if (tpl == null) return list;
-            var have = new HashSet<string>(list.Select(s => s.Key));
-            foreach (var s in Parse(new IniFile(null, tpl)))
-                if (!have.Contains(s.Key)) { s.Value = ini.Get(s.Key, s.Value); list.Add(s); }
+            string source; var tpl = TemplateText(out source);
+            int own = list.Count, added = 0;
+            if (tpl != null)
+            {
+                var have = new HashSet<string>(list.Select(s => s.Key));
+                foreach (var s in Parse(new IniFile(null, tpl)))
+                    if (!have.Contains(s.Key)) { s.Value = ini.Get(s.Key, s.Value); list.Add(s); added++; }
+            }
+            var file = File.Exists(ini.Path_) ? "settings.ini" : "settings.ini non ancora scritto dal motore";
+            from = own > 0 ? file + " (" + own + " opzioni)" + (added > 0 ? " + " + source + " (" + added + ")" : "")
+                 : tpl != null ? file + ", opzioni da " + source + " (" + added + ")" : "nessuna descrizione delle opzioni trovata";
             return list;
         }
     }
@@ -966,7 +990,14 @@ namespace GimzzyLauncher
             if (vram > 0 && vram < (8L << 30) && fit.Item1 > 1920) fit = (1920, 1080);
             string res = fit.Item1 + "x" + fit.Item2;
             cfg["resolution"] = res; done.Add("Risoluzione " + res + " (schermo " + hw.ScreenW + "x" + hw.ScreenH + ")");
-            Action<string, string, string> set = (k, v, what) => { if (settings.Get(k) != null) { settings.Set(k, v); done.Add(what); } };
+            // only values the installed engine declares for that setting (another engine version may lack one)
+            var known = EngineSettings.Options(settings).GroupBy(s => s.Key).ToDictionary(x => x.Key, x => x.First());
+            Action<string, string, string> set = (k, v, what) =>
+            {
+                EngineSetting def;
+                if (!known.TryGetValue(k, out def) || !def.Values.Contains(v)) { done.Add(what + ": non supportato da questo motore, lasciato com'era"); return; }
+                settings.Set(k, v, def.Section); done.Add(what);
+            };
             string mode = fit.Item1 >= 3840 ? "performance" : fit.Item1 >= 2560 ? "balanced" : "quality";
             if (vendor == "NVIDIA")
             {
