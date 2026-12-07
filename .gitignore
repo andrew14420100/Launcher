@@ -1,5 +1,6 @@
 # Build
 bin/
+!distribution/bin/
 obj/
 out/
 dist/
@@ -18,6 +19,7 @@ harness/target/
 UserData/
 cache/
 Game/
+!distribution/Game/
 *.rpf
 *.xvd
 *.xvc

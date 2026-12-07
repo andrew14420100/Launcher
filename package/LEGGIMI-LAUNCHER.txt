@@ -1,11 +1,15 @@
 ﻿GIMZZY Launcher - installazione e aggiornamenti
 
-Prima installazione (una sola volta)
-  1. Chiudi GIMZZY Launcher se è aperto.
-  2. Copia GIMZZY Launcher.exe, GIMZZY Updater.exe e APPLICA-FIX.exe nella cartella
-     dove si trova già il launcher (quella che contiene bin, Game e UserData) e
-     sostituisci i file esistenti.
-  3. Avvia GIMZZY Launcher.exe. Salvataggi, impostazioni e cache restano dove sono.
+Nuova installazione
+  Scarica GIMZZY-Launcher-X.Y.Z-FULL-win-x64.zip dalle release del progetto,
+  estrai tutto in una cartella tua (non in Programmi), su qualsiasi disco, e
+  avvia GIMZZY Launcher.exe. Non serve nessuna versione precedente.
+
+Passaggio dalla 1.2.0 (una sola volta)
+  Chiudi GIMZZY Launcher. Dal pacchetto leggero GIMZZY-Launcher-X.Y.Z-win-x64.zip
+  copia GIMZZY Launcher.exe, GIMZZY Updater.exe e APPLICA-FIX.exe nella cartella
+  che contiene bin, Game e UserData, sostituendo i file esistenti. Salvataggi,
+  impostazioni e cache restano dove sono.
 
 Da quel momento il launcher si aggiorna da solo: controlla le nuove versioni
 all'avvio e ogni sei ore, oppure da Aggiornamenti > Verifica aggiornamenti.

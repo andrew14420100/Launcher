@@ -1,11 +1,12 @@
 name: Release
 
-# Un tag vX.Y.Z pubblica una release stabile del launcher solo se compilazione,
-# test e analisi del codice passano e il manifesto risulta firmato correttamente.
+# Pubblica la versione dichiarata in Directory.Build.props appena arriva in main (o con un tag
+# vX.Y.Z, o a mano da Actions). Prima ricompila, ripete tutti i test e i collaudi, firma gli
+# eseguibili (se SignPath è configurato) e il manifesto; se un controllo fallisce non pubblica nulla.
 on:
   push:
+    branches: [main]
     tags: ["v*.*.*"]
-  # Per ripubblicare dopo una correzione: Run workflow scegliendo il tag in "Use workflow from".
   workflow_dispatch:
 
 permissions:
@@ -17,73 +18,81 @@ concurrency:
 
 jobs:
   prepare:
-    name: Controlla tag e versione
+    name: Versione da pubblicare
     runs-on: ubuntu-latest
     outputs:
+      publish: ${{ steps.v.outputs.publish }}
       version: ${{ steps.v.outputs.version }}
       tag: ${{ steps.v.outputs.tag }}
+      sign: ${{ steps.v.outputs.sign }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
-          fetch-depth: 0
       - id: v
         env:
-          TAG: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
           GH_TOKEN: ${{ github.token }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          SIGNPATH_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
         run: |
           set -euo pipefail
-          if [ "$REF_TYPE" != "tag" ]; then
-            echo "::error::Avvia il workflow da un tag vX.Y.Z, non da un branch"; exit 1
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Il canale stabile accetta solo versioni X.Y.Z (Directory.Build.props: $version)"; exit 1
           fi
-          if ! [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            echo "::error::Il canale stabile accetta solo tag vX.Y.Z (ricevuto: $TAG)"; exit 1
+          tag="v$version"
+          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "$tag" ]; then
+            echo "::error::Il tag è $REF_NAME ma Directory.Build.props dichiara $version"; exit 1
           fi
-          version="${BASH_REMATCH[1]}"
-          props=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
-          if [ "$props" != "$version" ]; then
-            echo "::error::Il tag è $TAG ma Directory.Build.props dichiara $props"; exit 1
+          if [ "$REF_TYPE" = branch ] && [ "$REF_NAME" != main ]; then
+            echo "::error::Le release partono solo da main o da un tag"; exit 1
           fi
-          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
-            echo "::error::CHANGELOG.md non ha la sezione [$version]"; exit 1
-          fi
-          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
-          if [ -n "$latest" ] && [ "$latest" != "$TAG" ]; then
-            newest=$(printf '%s\n%s\n' "${latest#v}" "$version" | sort -V | tail -n1)
-            if [ "$newest" != "$version" ]; then
-              echo "::error::$TAG non è successiva all'ultima release pubblicata ($latest)"; exit 1
+          publish=true
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft -q '.isDraft' 2>/dev/null | grep -qx false; then
+            if [ "$EVENT" = push ] && [ "$REF_TYPE" = branch ]; then
+              echo "La versione $version è già pubblicata: nessuna nuova release."
+              publish=false
             fi
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [ "$publish" = true ]; then
+            grep -q "^## \[$version\]" CHANGELOG.md || { echo "::error::CHANGELOG.md non ha la sezione [$version]"; exit 1; }
+            latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
+            if [ -n "$latest" ] && [ "$latest" != "$tag" ]; then
+              newest=$(printf '%s\n%s\n' "${latest#v}" "$version" | sort -V | tail -n1)
+              [ "$newest" = "$version" ] || { echo "::error::$version non è successiva all'ultima release ($latest)"; exit 1; }
+            fi
+          fi
+          sign=false; [ -n "${SIGNPATH_ORG:-}" ] && sign=true
+          { echo "publish=$publish"; echo "version=$version"; echo "tag=$tag"; echo "sign=$sign"; } >> "$GITHUB_OUTPUT"
 
   ci:
     needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
     uses: ./.github/workflows/ci.yml
 
   codeql:
     needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
     uses: ./.github/workflows/codeql.yml
     permissions:
       contents: read
       security-events: write
 
   build:
-    name: Pacchetto Windows x64
+    name: Compila (Windows x64)
     needs: [prepare, ci, codeql]
     runs-on: windows-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.tag }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
       - name: Compila
         shell: pwsh
         run: ./launcher/build.ps1 -OutDir out
-      - name: Controlla la versione degli eseguibili
+      - name: Versione degli eseguibili
         shell: pwsh
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -92,43 +101,104 @@ jobs:
             $v = (Get-Item "out/$exe").VersionInfo.ProductVersion
             if ($v -ne $env:VERSION) { throw "$exe riporta la versione $v invece di $env:VERSION" }
           }
-      - uses: actions/upload-artifact@v4
+      - id: upload
+        uses: actions/upload-artifact@v4
         with:
-          name: launcher-exe
+          name: launcher-exe-unsigned
           path: |
             out/GIMZZY Launcher.exe
             out/GIMZZY Updater.exe
             out/APPLICA-FIX.exe
           if-no-files-found: error
 
-  publish:
-    name: Firma e pubblica
+  sign:
+    name: Firma degli eseguibili (SignPath)
     needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Firma con il certificato di SignPath Foundation
+        if: needs.prepare.outputs.sign == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 86400
+          output-artifact-directory: exe
+          parameters: |
+            version: ${{ toJSON(needs.prepare.outputs.version) }}
+      - name: Senza firma Authenticode
+        if: needs.prepare.outputs.sign != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: launcher-exe-unsigned
+          path: exe
+      - if: needs.prepare.outputs.sign != 'true'
+        run: |
+          echo "::notice::SignPath non è configurato, gli eseguibili restano senza firma Authenticode (vedi docs/CODE-SIGNING.md)."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-exe
+          path: exe/*.exe
+          if-no-files-found: error
+
+  package:
+    name: Pacchetti e collaudo (Windows x64)
+    needs: [prepare, sign]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: launcher-exe
+          path: exe
+      - name: Crea il pacchetto leggero e quello completo
+        run: python tools/release/package.py ${{ needs.prepare.outputs.version }} exe dist
+      - name: Installazione da zero, firme e self-test
+        shell: pwsh
+        run: |
+          $signed = '${{ needs.prepare.outputs.sign }}' -eq 'true'
+          ./tools/release/collaudo.ps1 -Full (Get-Item dist/*-FULL-win-x64.zip).FullName -Report selftest.txt -ExpectSigned:$signed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collaudo-release
+          path: selftest.txt
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-zip
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Firma del manifesto e pubblicazione
+    needs: [prepare, package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.tag }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
       - uses: actions/download-artifact@v4
         with:
-          name: launcher-exe
-          path: exe
-      - name: ZIP, manifesto e SHA-256
+          name: launcher-zip
+          path: dist
+      - name: Manifesto e SHA-256
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          mkdir -p dist
-          zip="dist/GIMZZY-Launcher-$VERSION-win-x64.zip"
-          cp package/LEGGIMI-LAUNCHER.txt exe/
-          python3 tools/release/pack.py "$zip" exe/"GIMZZY Launcher.exe" exe/"GIMZZY Updater.exe" exe/APPLICA-FIX.exe exe/LEGGIMI-LAUNCHER.txt
-          python3 tools/release/manifest.py "$VERSION" "$zip" CHANGELOG.md dist/launcher-update.json \
-            --repo "$GITHUB_REPOSITORY" --notes-out notes.md
+          python3 tools/release/manifest.py "$VERSION" "dist/GIMZZY-Launcher-$VERSION-win-x64.zip" CHANGELOG.md \
+            dist/launcher-update.json --repo "$GITHUB_REPOSITORY" --notes-out notes.md
           (cd dist && sha256sum -- *.zip > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
       - name: Firma il manifesto
@@ -146,23 +216,28 @@ jobs:
           openssl dgst -sha256 -sign "$key" -out "$RUNNER_TEMP/sig.bin" dist/launcher-update.json
           openssl dgst -sha256 -verify tools/launcher-signing-public.pem -signature "$RUNNER_TEMP/sig.bin" dist/launcher-update.json
           base64 -w0 "$RUNNER_TEMP/sig.bin" > dist/launcher-update.json.sig
-      - name: Verifica la release con il codice del launcher
+      - name: Collaudo della release con il codice del launcher
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           dotnet run --project tools/release/verify -c Release -- \
-            dist/launcher-update.json dist/launcher-update.json.sig dist/GIMZZY-Launcher-*-win-x64.zip
-      - name: Crea la release
+            dist/launcher-update.json dist/launcher-update.json.sig \
+            "dist/GIMZZY-Launcher-$VERSION-win-x64.zip" "dist/GIMZZY-Launcher-$VERSION-FULL-win-x64.zip"
+      - name: Pubblica
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
+          files=(dist/GIMZZY-Launcher-*-FULL-win-x64.zip dist/GIMZZY-Launcher-"$VERSION"-win-x64.zip dist/SHA256SUMS.txt dist/launcher-update.json dist/launcher-update.json.sig)
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$TAG" --notes-file notes.md --draft=false --latest --repo "$GITHUB_REPOSITORY"
           else
             # Bozza finché tutti i file non sono caricati: il launcher non vede mai una release a metà.
-            gh release create "$TAG" dist/* --draft --verify-tag --title "GIMZZY Launcher $VERSION" \
+            gh release create "$TAG" "${files[@]}" --draft --target "$GITHUB_SHA" --title "GIMZZY Launcher $VERSION" \
               --notes-file notes.md --repo "$GITHUB_REPOSITORY"
             gh release edit "$TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
           fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name'

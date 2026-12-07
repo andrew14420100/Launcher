@@ -1,0 +1,3 @@
+# Il pacchetto completo deve contenere questi file byte per byte (bin\manifest.sha256 ne elenca
+# gli hash): nessuna conversione dei fine riga, nessun diff testuale per i binari.
+distribution/** -text -diff

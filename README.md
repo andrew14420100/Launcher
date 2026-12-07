@@ -7,13 +7,23 @@ gioco, chiavi o materiale di terze parti non redistribuibile.
 
 ## Scaricare
 
-L'ultima versione stabile è in [Releases](https://github.com/andrew14420100/Launcher/releases/latest):
-`GIMZZY-Launcher-<versione>-win-x64.zip` contiene `GIMZZY Launcher.exe`, `GIMZZY Updater.exe` e
-`APPLICA-FIX.exe`.
+Ogni [release](https://github.com/andrew14420100/Launcher/releases/latest) contiene due pacchetti:
 
-**Prima volta:** chiudi il launcher e copia i tre file nella cartella che già lo contiene (quella con
-`bin`, `Game` e `UserData`), sostituendo quelli presenti. Salvataggi, impostazioni e cache non
-vengono toccati. Dalla 1.3.0 in poi il launcher si aggiorna da solo.
+| File | Per chi | Contenuto |
+|---|---|---|
+| `GIMZZY-Launcher-X.Y.Z-FULL-win-x64.zip` | nuove installazioni | launcher, updater, APPLICA-FIX, motore `bin` con le librerie ridistribuibili, testi, sorgente GPL del motore |
+| `GIMZZY-Launcher-X.Y.Z-win-x64.zip` | aggiornamenti | solo i tre programmi (meno di 1 MB): è quello che scarica l'aggiornamento automatico |
+
+Accanto ci sono `SHA256SUMS.txt`, il manifesto `launcher-update.json` e la sua firma.
+
+**Nuova installazione:** estrai il pacchetto FULL in una cartella tua (non in Programmi), su
+qualsiasi disco, e avvia `GIMZZY Launcher.exe`. Non serve nessuna versione precedente.
+
+**Dalla 1.2.0:** chiudi il launcher e copia i tre programmi del pacchetto leggero nella cartella
+che lo contiene già, sostituendo quelli presenti. Dalla 1.3.0 in poi il launcher si aggiorna da solo.
+
+Salvataggi, cache degli shader e impostazioni non sono mai nei pacchetti e non vengono toccati
+dagli aggiornamenti.
 
 ## Due aggiornamenti distinti
 
@@ -36,7 +46,8 @@ launcher/   GIMZZY Launcher e APPLICA-FIX (WPF, .NET Framework 4.8)
 updater/    GIMZZY Updater (sostituisce il launcher e lo ripristina se non parte)
 fixes/      definizioni dei fix del motore, incorporate negli eseguibili
 tests/      test xUnit (pacchetti, hash, archivi malevoli, aggiornamenti, ripristino)
-tools/      icone, chiave pubblica di firma, script di release
+distribution/  motore e file del pacchetto completo (vedi distribution/README.md)
+tools/      icone, chiave pubblica di firma, script di pacchettizzazione e collaudo
 harness/    programma di prova del modulo runtime dei fix (Rust)
 package/    testi distribuiti con il pacchetto portatile
 docs/       procedura di rilascio
@@ -60,8 +71,22 @@ dotnet test tests/Launcher.Tests/Launcher.Tests.csproj
 
 ## Rilasciare
 
-Un tag `vX.Y.Z` avvia la pipeline che compila, esegue test e analisi del codice, firma il
-manifesto e pubblica la release. Dettagli in [docs/RELEASING.md](docs/RELEASING.md).
+Quando in `main` arriva una versione nuova di `Directory.Build.props`, la pipeline compila,
+ripete test, analisi del codice e collaudi su Windows, firma e pubblica da sola la release con
+entrambi i pacchetti. Dettagli in [docs/RELEASING.md](docs/RELEASING.md).
+
+## Code signing policy
+
+Gli eseguibili di questo repository sono compilati da GitHub Actions a partire dal codice
+pubblicato qui; la pipeline è predisposta per la firma Authenticode tramite SignPath Foundation
+([docs/CODE-SIGNING.md](docs/CODE-SIGNING.md)), attiva solo dopo l'approvazione del progetto.
+
+- Autori e revisori: i collaboratori con accesso in scrittura al repository.
+- Approvazione delle release: [@andrew14420100](https://github.com/andrew14420100).
+- Privacy: il programma non trasmette informazioni ad altri sistemi in rete, salvo il controllo
+  degli aggiornamenti verso `github.com` (attivo per impostazione predefinita, disattivabile in
+  Aggiornamenti), che scarica solo i file pubblici delle release, e la fonte degli aggiornamenti
+  del motore, solo se è l'utente a indicarla.
 
 ## Licenza
 

@@ -1,4 +1,4 @@
-GIMZZY LAUNCHER 1.3.0 - PACCHETTO PORTATILE (PROGETTO INDIPENDENTE, NON UFFICIALE)
+GIMZZY LAUNCHER - PACCHETTO PORTATILE (PROGETTO INDIPENDENTE, NON UFFICIALE)
 ==================================================================================
 
 AVVIO
@@ -21,7 +21,8 @@ bin\                 il motore larp, build GIMZZY modificata, con DLSS, FSR, Str
                      DirectX 12 Agility SDK, SDL3, Visual C++ runtime e shader correttivi
 Game\                vuota: i tuoi contenuti autorizzati
 options.ini          opzioni di avvio del motore (modificabili dal launcher)
-source\              sorgente completo del motore, del launcher e dei fix (GPL-3.0-or-later)
+source\              sorgente completo del motore (GPL-3.0-or-later); quello del launcher e dei
+                     fix e' su https://github.com/andrew14420100/Launcher
 UserData\            creata al primo avvio: impostazioni, log, report, Personalizzazione,
                      Salvataggi (profili e backup) e fix (copie del motore per il ripristino)
 cache\               creata al primo avvio: cache degli shader (spostabile dal launcher)

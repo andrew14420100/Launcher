@@ -71,7 +71,7 @@ namespace Launcher.Tests
         public Release()
         {
             var gh = UpdateSource.GitHub();
-            Source = new UpdateSource { ManifestUrl = gh.ManifestUrl, SignatureUrl = gh.SignatureUrl, AssetPrefix = gh.AssetPrefix, Hosts = gh.Hosts, Key = Key.ExportParameters(false) };
+            Source = new UpdateSource { ManifestUrl = gh.ManifestUrl, SignatureUrl = gh.SignatureUrl, AssetPrefix = gh.AssetPrefix, Hosts = gh.Hosts, Keys = new[] { Key.ExportParameters(false) } };
         }
 
         public static byte[] Exe(string version)
@@ -127,6 +127,22 @@ namespace Launcher.Tests
 
     public class ManifestTests
     {
+        [Fact]
+        public void During_a_key_change_both_keys_are_accepted_and_no_other()
+        {
+            using (var r = new Release())
+            using (var next = RSA.Create(2048))
+            using (var stranger = RSA.Create(2048))
+            {
+                var json = Encoding.UTF8.GetBytes("{\"schema\":1,\"product\":\"gimzzy-launcher\",\"channel\":\"stable\",\"version\":\"9.0.0\",\"published\":\"x\",\"notes\":\"\",\"asset\":{\"name\":\"a.zip\",\"url\":\"" + r.Source.AssetPrefix + "9.0.0/a.zip\",\"sha256\":\"" + new string('a', 64) + "\",\"size\":5000}}");
+                Func<RSA, byte[]> sign = k => Encoding.ASCII.GetBytes(Convert.ToBase64String(k.SignData(json, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)));
+                r.Source.Keys = new[] { r.Key.ExportParameters(false), next.ExportParameters(false) };
+                Assert.Equal("9.0.0", ManifestCheck.Verify(json, sign(r.Key), r.Source).Version);
+                Assert.Equal("9.0.0", ManifestCheck.Verify(json, sign(next), r.Source).Version);
+                Assert.Equal(UpdateProblem.Signature, Assert.Throws<UpdateException>(() => ManifestCheck.Verify(json, sign(stranger), r.Source)).Kind);
+            }
+        }
+
 #if NET
         [Fact]
         public void PublicKeyInRepositoryMatchesTheOneBuiltIntoTheLauncher()
@@ -138,7 +154,9 @@ namespace Launcher.Tests
             {
                 rsa.ImportFromPem(File.ReadAllText(Path.Combine(dir.FullName, "tools", "launcher-signing-public.pem")));
                 var pem = rsa.ExportParameters(false);
-                var built = UpdateSource.GitHub().Key;
+                var keys = UpdateSource.GitHub().Keys;
+                Assert.Single(keys);
+                var built = keys[0];
                 Assert.Equal(pem.Modulus, built.Modulus);
                 Assert.Equal(pem.Exponent, built.Exponent);
                 Assert.Equal(3072, pem.Modulus.Length * 8);

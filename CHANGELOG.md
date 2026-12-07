@@ -4,6 +4,17 @@ Versioni del **launcher** (GIMZZY Launcher, GIMZZY Updater, APPLICA-FIX). Le ver
 motore contenuto in `bin` sono indipendenti e compaiono nella pagina Aggiornamenti.
 Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazione [SemVer](https://semver.org/lang/it/).
 
+## [1.3.1] - 2026-12-07
+
+### Novità
+- Ogni release contiene anche il pacchetto completo `GIMZZY-Launcher-X.Y.Z-FULL-win-x64.zip`: programmi, motore con le librerie ridistribuibili, testi e sorgente del motore. Per una nuova installazione basta estrarlo, senza recuperare versioni precedenti.
+- L'aggiornamento automatico continua a scaricare solo il pacchetto leggero (meno di 1 MB).
+- Predisposizione per la firma digitale degli eseguibili tramite SignPath Foundation, attiva quando il progetto viene approvato.
+
+### Controlli di rilascio
+- Prima della pubblicazione la pipeline installa il pacchetto completo da zero, esegue il self-test del launcher su Windows, applica l'aggiornamento automatico e reimporta il motore su un'installazione con salvataggi, cache e impostazioni, verificando che restino identici.
+- Una nuova versione in `main` viene pubblicata da sola: non serve più creare il tag a mano.
+
 ## [1.3.0] - 2026-12-07
 
 ### Novità
