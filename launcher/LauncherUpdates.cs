@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -35,25 +36,42 @@ namespace GimzzyLauncher
 
         static readonly TimeSpan CheckEvery = TimeSpan.FromHours(6);
 
+        bool luConfirmed;
+
+        // Started by GIMZZY Updater.exe: the window is loaded and the start-up checks passed, so the new version is
+        // confirmed at once, before any other work can delay it (the updater waits two minutes, then puts the previous one back).
+        void ConfirmLauncherUpdate()
+        {
+            if (PostUpdateHealthFile == null || luConfirmed) return;
+            luConfirmed = true;
+            var err = Swap.ReportHealthy(PostUpdateHealthFile, AppInfo.LauncherVersion);
+            Log.W(err == null ? "launcher update: " + AppInfo.LauncherVersion + " confirmed to the updater" : "launcher update: confirmation not written (" + err + "): " + PostUpdateHealthFile);
+        }
+
         void LauncherUpdatesStartup()
         {
             lu = new SelfUpdater(P.Root, AppInfo.LauncherVersion);
-            Task.Run(() => lu.Cleanup());
             if (PostUpdateHealthFile != null)
             {
-                Swap.ReportHealthy(PostUpdateHealthFile, AppInfo.LauncherVersion);
+                ConfirmLauncherUpdate();
                 Cfg["launcher_update_trying"] = ""; Cfg["launcher_update_skip"] = "";
                 Cfg["launcher_update_latest"] = AppInfo.LauncherVersion;
                 luState = Lu.Done; luMessage = "Aggiornamento completato: " + Custom.LauncherName + " " + AppInfo.LauncherVersion + ".";
                 Toast("Aggiornamento completato: launcher " + AppInfo.LauncherVersion, "ok");
                 Log.W("launcher updated to " + AppInfo.LauncherVersion);
             }
-            else if (UpdateFailedReason != null)
+            else
             {
-                luState = Lu.Failed; luMessage = UpdateFailedReason;
-                // The version put back would download the same update at once: remember it, so it is installed only by hand.
-                Cfg["launcher_update_skip"] = Cfg["launcher_update_trying", ""]; Cfg["launcher_update_trying"] = "";
-                Error("Aggiornamento non riuscito: versione precedente ripristinata", "Il nuovo launcher non ha superato il controllo di avvio, quindi è stata rimessa la versione " + AppInfo.LauncherVersion + ". Impostazioni, salvataggi e personalizzazioni non sono stati toccati.\n\nDettaglio: " + UpdateFailedReason);
+                // never while an update is being confirmed: the files of the hand-over are still in use
+                Task.Run(() => lu.Cleanup());
+                if (UpdateFailedReason != null)
+                {
+                    luState = Lu.Failed; luMessage = UpdateFailedReason;
+                    // The version put back would download the same update at once: remember it, so it is installed only by hand.
+                    Cfg["launcher_update_skip"] = Cfg["launcher_update_trying", ""]; Cfg["launcher_update_trying"] = "";
+                    Log.W("launcher update failed, previous version back: " + UpdateFailedReason);
+                    Error("Aggiornamento non riuscito: versione precedente ripristinata", "Il nuovo launcher non ha superato il controllo di avvio, quindi è stata rimessa la versione " + AppInfo.LauncherVersion + ". Impostazioni, salvataggi e personalizzazioni non sono stati toccati.\n\nMotivo: " + UpdateFailedReason + "\n\nI dettagli sono in Aggiornamenti > Launcher > Registro aggiornamenti.");
+                }
             }
             // At start (after the window is up, so the first frame is not delayed), then every half hour a light check
             // of when the last one ran: a request every six hours at most.
@@ -185,7 +203,7 @@ namespace GimzzyLauncher
                 var psi = lu.HandOff(staged, m, Process.GetCurrentProcess().Id, Path.GetFileName(Custom.LauncherExe));
                 Cfg["launcher_update_trying"] = m.Version;
                 Process.Start(psi);
-                Log.W("launcher update " + m.Version + " handed to the updater; restarting");
+                Log.W("launcher update " + m.Version + " handed to the updater (" + psi.FileName + "); restarting");
                 SetLu(Lu.Restarting, "Riavvio del launcher");
                 var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
                 t.Tick += (s, e) => { t.Stop(); Application.Current.Shutdown(0); };
@@ -284,9 +302,60 @@ namespace GimzzyLauncher
                 status, luNotes,
                 Row("Aggiornamenti automatici", "Controlla all'avvio e ogni 6 ore; scarica e verifica da solo le nuove versioni e le installa riavviando il launcher, mai mentre giochi.",
                     Toggle(Cfg.Flag("launcher_update_auto", true), v => { Cfg.SetFlag("launcher_update_auto", v); if (v && luState == Lu.Idle) LauncherCheck(false); })),
-                Buttons(luCheck, luInstall));
+                Buttons(luCheck, luInstall, Btn("Registro aggiornamenti", ShowUpdateLog, false, "")));
             card.Loaded += (s, e) => UpdateLauncherCard();
             return card;
+        }
+
+        // What happened in the last launcher updates, step by step: the updater's own log, the outcome it recorded and what
+        // the launcher noted. Enough to tell why an update was undone, and to send on as it is.
+        void ShowUpdateLog()
+        {
+            var text = UpdateReport();
+            var box = new TextBox { Text = text, IsReadOnly = true, TextWrapping = TextWrapping.NoWrap, FontFamily = new FontFamily("Consolas"), FontSize = 12,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Height = Math.Max(220, Math.Min(520, W.ActualHeight - 320)), Background = new SolidColorBrush(Color.FromArgb(0x40, 0, 0, 0)), Foreground = Brushes.White, BorderThickness = new Thickness(0), Padding = new Thickness(10) };
+            box.Loaded += (s, e) => box.ScrollToEnd();
+            ShowDialog("Registro aggiornamenti", "Esito dell'ultimo aggiornamento del launcher e passaggi registrati da GIMZZY Updater.", box, 980,
+                ("Copia", "PrimaryButton", () => { try { Clipboard.SetText(text); Toast("Registro copiato"); } catch (Exception e) { Toast("Copia non riuscita: " + e.Message); } }),
+                ("Apri cartella dei registri", "BaseButton", () => { try { Process.Start("explorer.exe", "\"" + P.Logs + "\""); } catch (Exception e) { Toast(e.Message); } }),
+                ("Chiudi", "BaseButton", null));
+        }
+
+        static string UpdateReport()
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine(Custom.LauncherName + " " + AppInfo.LauncherVersion + " in " + P.Root);
+            var last = SelfUpdater.LastResult(P.Root);
+            if (last == null) sb.AppendLine("Nessun aggiornamento del launcher registrato in questa cartella.");
+            else
+            {
+                var ini = last.Replace("\r\n", "\n").Split('\n').Select(l => l.Split(new[] { '=' }, 2)).Where(kv => kv.Length == 2).ToDictionary(kv => kv[0].Trim(), kv => kv[1].Trim());
+                Func<string, string> g = k => { string v; return ini.TryGetValue(k, out v) ? v : ""; };
+                sb.AppendLine("Ultimo aggiornamento: " + g("from") + " → " + g("to") + ", " + g("date").Replace('T', ' ') + ": " + (g("result") == "ok" ? "riuscito" : "non riuscito, versione precedente ripristinata"));
+                if (g("reason").Length > 0) sb.AppendLine("Motivo: " + g("reason"));
+            }
+            sb.AppendLine();
+            sb.AppendLine("--- GIMZZY Updater (UserData\\logs\\updater.log) ---");
+            foreach (var l in Tail(Path.Combine(P.Logs, "updater.log"), 200)) sb.AppendLine(l);
+            sb.AppendLine();
+            sb.AppendLine("--- Launcher (UserData\\logs\\launcher.log, righe sugli aggiornamenti) ---");
+            foreach (var l in Tail(P.LauncherLog, 4000).Where(l => l.Contains("launcher update") || l.Contains("launcher updated") || l.Contains(" started from ")).Reverse().Take(60).Reverse()) sb.AppendLine(l);
+            return sb.ToString();
+        }
+
+        static IEnumerable<string> Tail(string file, int lines)
+        {
+            try
+            {
+                if (!File.Exists(file)) return new[] { "(registro assente)" };
+                using (var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    var all = new StreamReader(s, Encoding.UTF8).ReadToEnd().Replace("\r\n", "\n").Split('\n').Where(l => l.Length > 0).ToList();
+                    return all.Skip(Math.Max(0, all.Count - lines)).ToList();
+                }
+            }
+            catch (Exception e) { return new[] { "(non leggibile: " + e.Message + ")" }; }
         }
 
         // ---------- engine packages from the original ZIP ----------

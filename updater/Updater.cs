@@ -26,7 +26,8 @@ namespace GimzzyUpdater
                 }
                 catch { }
             };
-            try { return Swap.Run(a, new ProcessSwapHost(), log); }
+            log("GIMZZY Updater " + typeof(Program).Assembly.GetName().Version + " started from " + AppDomain.CurrentDomain.BaseDirectory);
+            try { var code = Swap.Run(a, new ProcessSwapHost(log), log); log("updater finished with code " + code); return code; }
             catch (Exception e) { log("updater error: " + e); return 1; }
         }
     }

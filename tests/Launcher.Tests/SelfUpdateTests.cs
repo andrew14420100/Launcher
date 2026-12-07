@@ -435,6 +435,54 @@ namespace Launcher.Tests
             }
         }
 
+        // The new launcher, at its start, confirms and also tidies UserData\launcher-update: the tidying must not take
+        // away the confirmation the updater is still waiting for (it did, and every update was undone after two minutes).
+        sealed class StartingLauncher : ISwapHost
+        {
+            public bool WaitForExit(int pid, TimeSpan t) => true;
+            public bool StartAndConfirm(string exe, string health, string v, TimeSpan t, out string why)
+            {
+                Swap.ReportHealthy(health, v);
+                new SelfUpdater(Path.GetDirectoryName(exe), v).Cleanup();
+                why = File.Exists(health) && File.ReadAllText(health) == "ok " + v ? null : "nessuna conferma";
+                return why == null;
+            }
+            public void Start(string exe, string args) { }
+        }
+
+        [Fact]
+        public async Task The_new_launchers_start_up_cleanup_keeps_the_confirmation_the_updater_waits_for()
+        {
+            var (r, a) = await Ready();
+            using (r)
+            {
+                Assert.Equal(0, Swap.Run(a, new StartingLauncher(), s => { }));
+                Assert.Contains("result = ok", SelfUpdater.LastResult(r.Fx.Root));
+            }
+        }
+
+        [Fact]
+        public void Cleanup_removes_only_leftovers_of_earlier_updates()
+        {
+            using (var fx = new Fixture())
+            {
+                var u = new SelfUpdater(fx.Root, "1.3.1");
+                fx.Write("UserData/launcher-update/health-old.txt", "ok 1.3.0");
+                fx.Write("UserData/launcher-update/staging-1.3.0/GIMZZY Launcher.exe", "x");
+                fx.Write("UserData/launcher-update/health-now.txt", "ok 1.3.1");
+                fx.Write("UserData/launcher-update/staging-1.3.1/GIMZZY Launcher.exe", "x");
+                var past = DateTime.UtcNow.AddHours(-2);
+                File.SetLastWriteTimeUtc(fx.P("UserData/launcher-update/health-old.txt"), past);
+                File.SetLastWriteTimeUtc(fx.P("UserData/launcher-update/staging-1.3.0/GIMZZY Launcher.exe"), past);
+                Directory.SetLastWriteTimeUtc(fx.P("UserData/launcher-update/staging-1.3.0"), past);
+                u.Cleanup();
+                Assert.False(File.Exists(fx.P("UserData/launcher-update/health-old.txt")));
+                Assert.False(Directory.Exists(fx.P("UserData/launcher-update/staging-1.3.0")));
+                Assert.True(File.Exists(fx.P("UserData/launcher-update/health-now.txt")));
+                Assert.True(Directory.Exists(fx.P("UserData/launcher-update/staging-1.3.1")));
+            }
+        }
+
         [Fact]
         public async Task Changes_nothing_if_the_launcher_does_not_close()
         {

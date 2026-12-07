@@ -4,6 +4,21 @@ Versioni del **launcher** (GIMZZY Launcher, GIMZZY Updater, APPLICA-FIX). Le ver
 motore contenuto in `bin` sono indipendenti e compaiono nella pagina Aggiornamenti.
 Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazione [SemVer](https://semver.org/lang/it/).
 
+## [1.3.4] - 2026-12-07
+
+### Correzioni
+- Aggiornamento automatico: ogni aggiornamento veniva annullato dopo circa due minuti e la versione precedente tornava al suo posto. All'avvio il nuovo launcher puliva la cartella `UserData\launcher-update` e cancellava anche il file con cui conferma all'updater di funzionare; l'updater non lo trovava, considerava l'avvio fallito e ripristinava i file precedenti. Ora la conferma viene scritta appena la finestra è aperta e la pulizia tocca solo i resti di aggiornamenti conclusi da più di un'ora. Gli aggiornamenti dalle versioni 1.3.1, 1.3.2 e 1.3.3 si installano con la 1.3.4, perché la conferma dipende dal launcher appena installato.
+- Impostazioni grafiche: con un motore importato senza `bin\settings-template.ini` (come il port 3.0.0) e prima del primo avvio del gioco, che scrive `settings.ini`, la pagina non aveva la descrizione delle opzioni e mostrava solo un avviso. Il launcher ora include il modello delle impostazioni del motore (le stesse 99 opzioni dichiarate dal sorgente del port 3.0.0) e lo usa quando `bin` non lo contiene: tutte le opzioni sono modificabili e vengono salvate nel `settings.ini` che il motore legge.
+- La configurazione automatica in base all'hardware imposta solo valori che il motore installato dichiara per quell'opzione; quelli non supportati vengono segnalati e lasciati com'erano.
+
+### Diagnostica
+- Aggiornamenti > Launcher > Registro aggiornamenti mostra l'esito dell'ultimo aggiornamento, il registro passo per passo di GIMZZY Updater (attesa della chiusura, file sostituiti, avvio e conferma della nuova versione, motivo di un eventuale ripristino) e le righe del launcher che lo riguardano, con Copia e Apri cartella dei registri.
+- Se la nuova versione non conferma l'avvio, il motivo indica se si è chiusa, con quale codice, o se la finestra si era aperta senza conferma, e il registro riporta le ultime righe del launcher.
+- `GIMZZY Launcher.exe --graphics-dump <file>` scrive da dove vengono le opzioni grafiche, quale `settings.ini` viene usato, CPU, GPU, RAM e memoria video rilevate.
+
+### Controlli di rilascio
+- Prima della pubblicazione la pipeline installa le versioni 1.3.1 e 1.3.3 dai loro pacchetti completi, con un profilo come quello di un utente (nome e icone personalizzati, salvataggi, impostazioni, cache shader), le aggiorna alla nuova attraverso GIMZZY Updater con i processi reali e verifica conferma, assenza di ripristino, dati identici, impostazioni grafiche e l'importazione di un motore con la struttura del port 3.0.0.
+
 ## [1.3.3] - 2026-12-07
 
 ### Correzioni

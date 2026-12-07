@@ -380,15 +380,19 @@ namespace GimzzyLauncher.SelfUpdate
             return new ProcessStartInfo(exe, args.ToCommandLine()) { UseShellExecute = false, WorkingDirectory = run, CreateNoWindow = true };
         }
 
-        // Leftovers of earlier updates: staging folders and the updater's copy, once nothing uses them.
-        public void Cleanup()
+        // Leftovers of earlier updates: staging folders, the updater's copy and its confirmation files. Anything touched
+        // in the last hour may belong to an update still being handed over (the new launcher runs this at its start
+        // while GIMZZY Updater.exe still waits for its confirmation), so it stays for a later start.
+        public void Cleanup() { Cleanup(DateTime.UtcNow - TimeSpan.FromHours(1)); }
+        public void Cleanup(DateTime olderThanUtc)
         {
             try
             {
                 if (!Directory.Exists(Work)) return;
-                foreach (var d in Directory.GetDirectories(Work, "staging-*")) try { Directory.Delete(d, true); } catch { }
-                var run = Path.Combine(Work, "run"); if (Directory.Exists(run)) try { Directory.Delete(run, true); } catch { }
-                foreach (var f in Directory.GetFiles(Work, "health-*")) try { File.Delete(f); } catch { }
+                Func<string, bool> old = path => Directory.GetLastWriteTimeUtc(path) < olderThanUtc && (!File.Exists(path) || File.GetLastWriteTimeUtc(path) < olderThanUtc);
+                foreach (var d in Directory.GetDirectories(Work, "staging-*").Where(old)) try { Directory.Delete(d, true); } catch { }
+                var run = Path.Combine(Work, "run"); if (Directory.Exists(run) && old(run)) try { Directory.Delete(run, true); } catch { }
+                foreach (var f in Directory.GetFiles(Work, "health-*").Where(old)) try { File.Delete(f); } catch { }
                 foreach (var f in Directory.GetFiles(Work, "launcher-*.zip")) { var v = Regex.Match(Path.GetFileName(f), @"launcher-(.+)\.zip$").Groups[1].Value; if (Semver.Compare(v, Current) <= 0) try { File.Delete(f); } catch { } }
             }
             catch { }
@@ -440,18 +444,26 @@ namespace GimzzyLauncher.SelfUpdate
             var work = Path.Combine(a.Root, "UserData", "launcher-update");
             Directory.CreateDirectory(work);
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-            log("update " + a.From + " -> " + a.To + " in " + a.Root);
-            if (a.Pid > 0 && !host.WaitForExit(a.Pid, TimeSpan.FromSeconds(90)))
+            var clock = Stopwatch.StartNew();
+            Action<string> step = m => log("[" + (clock.ElapsedMilliseconds / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s] " + m);
+            step("update " + a.From + " -> " + a.To + " in " + a.Root + " (launcher \"" + a.LauncherName + "\", staging " + a.Staging + ")");
+            if (a.Pid > 0)
             {
-                log("launcher did not close; nothing changed");
-                Result(work, "failed", a, "il launcher non si è chiuso");
-                return 3;
+                step("waiting for the launcher (pid " + a.Pid + ") to close");
+                if (!host.WaitForExit(a.Pid, TimeSpan.FromSeconds(90)))
+                {
+                    step("the launcher did not close within 90 s; nothing changed");
+                    Result(work, "failed", a, "il launcher non si è chiuso entro 90 secondi: nessun file è stato cambiato");
+                    return 3;
+                }
+                step("launcher closed");
             }
             InstallLock guard;
             try { guard = InstallLock.Take(a.Root, 120000); }
-            catch (PackageException e) { log(e.Message); Result(work, "failed", a, e.Message); host.Start(Path.Combine(a.Root, a.LauncherName), FailedArg + " \"" + e.Message + "\""); return 4; }
+            catch (PackageException e) { step("install lock not taken: " + e.Message); Result(work, "failed", a, e.Message); host.Start(Path.Combine(a.Root, a.LauncherName), FailedArg + " \"" + e.Message + "\""); return 4; }
             using (guard)
             {
+                step("install lock taken");
                 var backup = Path.Combine(a.Root, "UserData", "launcher-backups", Regex.Replace(a.From ?? "?", "[^0-9A-Za-z.-]", "_") + "_" + stamp);
                 var created = new List<string>(); var replaced = new List<string>();
                 var files = Directory.GetFiles(a.Staging).Select(Path.GetFileName).Where(LauncherFiles.Allowed).ToList();
@@ -461,22 +473,25 @@ namespace GimzzyLauncher.SelfUpdate
                     foreach (var name in files)
                     {
                         var target = Path.Combine(a.Root, Target(name, a));
-                        if (File.Exists(target)) { Retry(() => File.Copy(target, Path.Combine(backup, Path.GetFileName(target)), true)); replaced.Add(target); }
+                        if (File.Exists(target)) { Retry(() => File.Copy(target, Path.Combine(backup, Path.GetFileName(target)), true), "copiare " + target + " nel backup", step); replaced.Add(target); }
                         else created.Add(target);
                     }
+                    step("backup of " + replaced.Count + " files in " + backup);
                     foreach (var name in files)
                     {
                         var target = Path.Combine(a.Root, Target(name, a));
                         var tmp = target + ".nuovo";
                         File.Copy(Path.Combine(a.Staging, name), tmp, true);
-                        Retry(() => { if (File.Exists(target)) File.Delete(target); File.Move(tmp, target); });
+                        Retry(() => { if (File.Exists(target)) File.Delete(target); File.Move(tmp, target); }, "sostituire " + target, step);
                     }
-                    log("files replaced: " + string.Join(", ", files));
+                    step("files replaced: " + string.Join(", ", files));
                     var health = Path.Combine(work, "health-" + stamp + ".txt");
+                    var wait = confirm ?? TimeSpan.FromSeconds(120);
+                    step("starting the new launcher, waiting up to " + (int)wait.TotalSeconds + " s for its confirmation in " + health);
                     string why;
-                    if (!host.StartAndConfirm(Path.Combine(a.Root, a.LauncherName), health, a.To, confirm ?? TimeSpan.FromSeconds(120), out why))
-                        throw new UpdateException(UpdateProblem.Install, "il nuovo launcher non si è avviato correttamente (" + why + ")");
-                    log("new launcher confirmed " + a.To);
+                    if (!host.StartAndConfirm(Path.Combine(a.Root, a.LauncherName), health, a.To, wait, out why))
+                        throw new UpdateException(UpdateProblem.Install, "il nuovo launcher non ha confermato l'avvio (" + why + ")");
+                    step("new launcher " + a.To + " confirmed");
                     Result(work, "ok", a, null);
                     Prune(Path.GetDirectoryName(backup), 2);
                     try { Directory.Delete(a.Staging, true); } catch { }
@@ -484,15 +499,15 @@ namespace GimzzyLauncher.SelfUpdate
                 }
                 catch (Exception e)
                 {
-                    log("update failed, restoring: " + e);
+                    step("update failed, putting the previous launcher back: " + e);
                     try
                     {
-                        foreach (var t in replaced) Retry(() => File.Copy(Path.Combine(backup, Path.GetFileName(t)), t, true));
-                        foreach (var t in created) if (File.Exists(t)) Retry(() => File.Delete(t));
-                        log("previous launcher restored");
+                        foreach (var t in replaced) Retry(() => File.Copy(Path.Combine(backup, Path.GetFileName(t)), t, true), "ripristinare " + t, step);
+                        foreach (var t in created) if (File.Exists(t)) Retry(() => File.Delete(t), "togliere " + t, step);
+                        step("previous launcher " + a.From + " restored");
                     }
-                    catch (Exception r) { log("restore failed: " + r); }
-                    var reason = e is UpdateException ? e.Message : e.Message;
+                    catch (Exception r) { step("restore failed: " + r); }
+                    var reason = e.Message;
                     Result(work, "failed", a, reason);
                     host.Start(Path.Combine(a.Root, a.LauncherName), FailedArg + " \"" + reason.Replace("\"", "'") + "\"");
                     return 1;
@@ -521,19 +536,35 @@ namespace GimzzyLauncher.SelfUpdate
             try { foreach (var d in Directory.GetDirectories(dir).OrderByDescending(x => x, StringComparer.Ordinal).Skip(keep)) Directory.Delete(d, true); } catch { }
         }
 
-        static void Retry(Action a)
+        // A file held by another program (an antivirus scan, Explorer's preview) is tried again for about 25 seconds;
+        // the last error names the file and what held it up.
+        static void Retry(Action a, string what, Action<string> step)
         {
             for (int i = 0; ; i++)
             {
-                try { a(); return; }
-                catch (Exception e) when ((e is IOException || e is UnauthorizedAccessException) && i < 20) { Thread.Sleep(250 + i * 100); }
+                try { a(); if (i > 0) step(what + ": riuscito al tentativo " + (i + 1)); return; }
+                catch (Exception e) when ((e is IOException || e is UnauthorizedAccessException) && i < 20)
+                {
+                    if (i == 0 || i == 10) step(what + ": " + e.GetType().Name + " " + e.Message + ", nuovo tentativo");
+                    Thread.Sleep(250 + i * 100);
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { throw new IOException("Impossibile " + what + ": " + e.Message, e); }
             }
         }
 
         // The new launcher writes "ok <version>" here once its window is up and its checks pass.
-        public static void ReportHealthy(string healthFile, string version)
+        // Written whole under another name and then renamed, so the updater never reads half of it. Returns the error, if any.
+        public static string ReportHealthy(string healthFile, string version)
         {
-            try { File.WriteAllText(healthFile, "ok " + version); } catch { }
+            try
+            {
+                var tmp = healthFile + ".tmp";
+                File.WriteAllText(tmp, "ok " + version);
+                if (File.Exists(healthFile)) File.Delete(healthFile);
+                File.Move(tmp, healthFile);
+                return null;
+            }
+            catch (Exception e) { return e.Message; }
         }
     }
 
@@ -546,28 +577,60 @@ namespace GimzzyLauncher.SelfUpdate
             catch (ArgumentException) { return true; }   // already gone
         }
 
+        readonly Action<string> log;
+        public ProcessSwapHost(Action<string> log = null) { this.log = log ?? (m => { }); }
+
         public bool StartAndConfirm(string exe, string healthFile, string expectVersion, TimeSpan timeout, out string why)
         {
             why = null;
             if (File.Exists(healthFile)) File.Delete(healthFile);
+            var launcherLog = Path.Combine(Path.GetDirectoryName(exe), "UserData", "logs", "launcher.log");
+            long logFrom = File.Exists(launcherLog) ? new FileInfo(launcherLog).Length : 0;
+            var started = Stopwatch.StartNew();
             Process p;
             try { p = Process.Start(new ProcessStartInfo(exe, Swap.PostUpdateArg + " \"" + healthFile + "\"") { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) }); }
             catch (Exception e) { why = "avvio non riuscito: " + e.Message; return false; }
+            log("new launcher started (pid " + p.Id + ")");
+            bool windowSeen = false;
             var until = DateTime.UtcNow + timeout;
             while (DateTime.UtcNow < until)
             {
                 if (File.Exists(healthFile))
                 {
                     string t = null; try { t = File.ReadAllText(healthFile).Trim(); } catch { }
-                    if (t == "ok " + expectVersion) return true;
-                    if (t != null && t.Length > 0) { why = "risposta inattesa: " + t; break; }
+                    if (t == "ok " + expectVersion) { log("confirmation read after " + Seconds(started) + ": " + t); return true; }
+                    if (t != null && t.Length > 0) { why = "risposta inattesa \"" + t + "\" invece di \"ok " + expectVersion + "\""; break; }
                 }
-                if (p.HasExited) { why = "si è chiuso subito (codice " + p.ExitCode + ")"; return false; }
+                if (p.HasExited) { why = "si è chiuso dopo " + Seconds(started) + " con codice " + p.ExitCode + ", senza confermare"; break; }
+                if (!windowSeen) try { p.Refresh(); if (p.MainWindowHandle != IntPtr.Zero) { windowSeen = true; log("new launcher window open after " + Seconds(started)); } } catch { }
                 Thread.Sleep(300);
             }
-            why = why ?? "nessuna conferma entro " + (int)timeout.TotalSeconds + " secondi";
-            try { if (!p.HasExited) { p.Kill(); p.WaitForExit(10000); } } catch { }
+            if (why == null)
+                why = "nessuna conferma entro " + (int)timeout.TotalSeconds + " secondi" + (windowSeen ? " (la finestra era aperta)" : " (la finestra non si è aperta)")
+                    + (File.Exists(healthFile) ? "" : "; file di conferma assente");
+            log("not confirmed: " + why);
+            foreach (var l in NewLines(launcherLog, logFrom)) log("  launcher.log: " + l);
+            try { if (!p.HasExited) { p.Kill(); p.WaitForExit(10000); log("new launcher closed"); } } catch { }
             return false;
+        }
+
+        static string Seconds(Stopwatch w) { return (w.ElapsedMilliseconds / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s"; }
+
+        // What the new launcher wrote to its own log while it was being waited for (the last 40 lines).
+        static IEnumerable<string> NewLines(string file, long from)
+        {
+            try
+            {
+                if (!File.Exists(file)) return new[] { "(nessun registro)" };
+                using (var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    if (from > s.Length) from = 0;
+                    s.Seek(from, SeekOrigin.Begin);
+                    var lines = new StreamReader(s, Encoding.UTF8).ReadToEnd().Replace("\r\n", "\n").Split('\n').Where(l => l.Length > 0).ToList();
+                    return lines.Count == 0 ? new[] { "(nessuna riga nuova)" } : lines.Skip(Math.Max(0, lines.Count - 40));
+                }
+            }
+            catch (Exception e) { return new[] { "(non leggibile: " + e.Message + ")" }; }
         }
 
         public void Start(string exe, string args)
