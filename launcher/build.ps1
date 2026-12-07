@@ -1,0 +1,32 @@
+# Compila GIMZZY Launcher, GIMZZY Updater e APPLICA-FIX (Release, x64).
+# Requisiti: .NET SDK 8 o successivo. Non serve Visual Studio: i reference
+# assembly di .NET Framework 4.8 arrivano dal pacchetto NuGet.
+#   .\launcher\build.ps1                 -> out\
+#   .\launcher\build.ps1 -OutDir D:\tmp  -> cartella a scelta
+#   .\launcher\build.ps1 -Test           -> esegue anche i test
+param(
+    [string]$OutDir = (Join-Path $PSScriptRoot '..\out'),
+    [switch]$Test
+)
+$ErrorActionPreference = 'Stop'
+$root = Resolve-Path (Join-Path $PSScriptRoot '..')
+New-Item -ItemType Directory -Force $OutDir | Out-Null
+$OutDir = (Resolve-Path $OutDir).Path
+
+$projects = @(
+    'launcher\GimzzyLauncher.csproj',
+    'launcher\ApplicaFix.csproj',
+    'updater\GimzzyUpdater.csproj'
+)
+foreach ($p in $projects) {
+    dotnet build (Join-Path $root $p) -c Release --nologo -v:minimal "-p:OutDir=$OutDir\"
+    if ($LASTEXITCODE -ne 0) { throw "Compilazione non riuscita: $p" }
+}
+# I .config generati indicano solo il runtime 4.8: la cartella portatile non li ha mai avuti.
+Get-ChildItem $OutDir -File | Where-Object { $_.Name -like '*.pdb' -or $_.Name -like '*.exe.config' } | Remove-Item
+
+if ($Test) {
+    dotnet test (Join-Path $root 'tests\Launcher.Tests\Launcher.Tests.csproj') -c Release --nologo
+    if ($LASTEXITCODE -ne 0) { throw 'Test non superati' }
+}
+Get-ChildItem $OutDir -Filter *.exe | Select-Object Name, Length

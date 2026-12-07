@@ -1,0 +1,168 @@
+name: Release
+
+# Un tag vX.Y.Z pubblica una release stabile del launcher solo se compilazione,
+# test e analisi del codice passano e il manifesto risulta firmato correttamente.
+on:
+  push:
+    tags: ["v*.*.*"]
+  # Per ripubblicare dopo una correzione: Run workflow scegliendo il tag in "Use workflow from".
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Controlla tag e versione
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+      - id: v
+        env:
+          TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" != "tag" ]; then
+            echo "::error::Avvia il workflow da un tag vX.Y.Z, non da un branch"; exit 1
+          fi
+          if ! [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Il canale stabile accetta solo tag vX.Y.Z (ricevuto: $TAG)"; exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          props=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
+          if [ "$props" != "$version" ]; then
+            echo "::error::Il tag è $TAG ma Directory.Build.props dichiara $props"; exit 1
+          fi
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md non ha la sezione [$version]"; exit 1
+          fi
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
+          if [ -n "$latest" ] && [ "$latest" != "$TAG" ]; then
+            newest=$(printf '%s\n%s\n' "${latest#v}" "$version" | sort -V | tail -n1)
+            if [ "$newest" != "$version" ]; then
+              echo "::error::$TAG non è successiva all'ultima release pubblicata ($latest)"; exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+
+  codeql:
+    needs: prepare
+    uses: ./.github/workflows/codeql.yml
+    permissions:
+      contents: read
+      security-events: write
+
+  build:
+    name: Pacchetto Windows x64
+    needs: [prepare, ci, codeql]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Compila
+        shell: pwsh
+        run: ./launcher/build.ps1 -OutDir out
+      - name: Controlla la versione degli eseguibili
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          foreach ($exe in 'GIMZZY Launcher.exe','GIMZZY Updater.exe','APPLICA-FIX.exe') {
+            $v = (Get-Item "out/$exe").VersionInfo.ProductVersion
+            if ($v -ne $env:VERSION) { throw "$exe riporta la versione $v invece di $env:VERSION" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-exe
+          path: |
+            out/GIMZZY Launcher.exe
+            out/GIMZZY Updater.exe
+            out/APPLICA-FIX.exe
+          if-no-files-found: error
+
+  publish:
+    name: Firma e pubblica
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: launcher-exe
+          path: exe
+      - name: ZIP, manifesto e SHA-256
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          zip="dist/GIMZZY-Launcher-$VERSION-win-x64.zip"
+          cp package/LEGGIMI-LAUNCHER.txt exe/
+          python3 tools/release/pack.py "$zip" exe/"GIMZZY Launcher.exe" exe/"GIMZZY Updater.exe" exe/APPLICA-FIX.exe exe/LEGGIMI-LAUNCHER.txt
+          python3 tools/release/manifest.py "$VERSION" "$zip" CHANGELOG.md dist/launcher-update.json \
+            --repo "$GITHUB_REPOSITORY" --notes-out notes.md
+          (cd dist && sha256sum -- *.zip > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+      - name: Firma il manifesto
+        env:
+          LAUNCHER_SIGNING_KEY: ${{ secrets.LAUNCHER_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${LAUNCHER_SIGNING_KEY:-}" ]; then
+            echo "::error::Manca il secret LAUNCHER_SIGNING_KEY: senza firma il launcher rifiuterebbe l'aggiornamento."; exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/signing.pem"
+          printf '%s\n' "$LAUNCHER_SIGNING_KEY" > "$key"
+          trap 'rm -f "$key" "$RUNNER_TEMP/sig.bin"' EXIT
+          openssl dgst -sha256 -sign "$key" -out "$RUNNER_TEMP/sig.bin" dist/launcher-update.json
+          openssl dgst -sha256 -verify tools/launcher-signing-public.pem -signature "$RUNNER_TEMP/sig.bin" dist/launcher-update.json
+          base64 -w0 "$RUNNER_TEMP/sig.bin" > dist/launcher-update.json.sig
+      - name: Verifica la release con il codice del launcher
+        run: |
+          dotnet run --project tools/release/verify -c Release -- \
+            dist/launcher-update.json dist/launcher-update.json.sig dist/GIMZZY-Launcher-*-win-x64.zip
+      - name: Crea la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --notes-file notes.md --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          else
+            # Bozza finché tutti i file non sono caricati: il launcher non vede mai una release a metà.
+            gh release create "$TAG" dist/* --draft --verify-tag --title "GIMZZY Launcher $VERSION" \
+              --notes-file notes.md --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          fi

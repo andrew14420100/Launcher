@@ -1,0 +1,65 @@
+FORMATO DEGLI AGGIORNAMENTI (per chi mantiene la build GIMZZY)
+
+Ci sono due aggiornamenti indipendenti.
+
+1. LAUNCHER (GIMZZY Launcher.exe, GIMZZY Updater.exe, APPLICA-FIX.exe)
+   Arriva solo dalle release stabili di https://github.com/andrew14420100/Launcher.
+   La pubblicazione e' automatica: vedi docs/RELEASING.md nel repository.
+   Il launcher scarica releases/latest/download/launcher-update.json e la sua firma
+   (.sig, RSA-3072 SHA-256), controlla firma, canale "stable", versione successiva,
+   indirizzo del download nello stesso repository, SHA-256 e dimensione dello ZIP.
+
+2. MOTORE (cartella bin, larp.exe)
+   Si installa da Aggiornamenti > Installa pacchetto con lo ZIP originale e il suo
+   SHA-256. Formati accettati:
+
+   a) pacchetto completo, con o senza cartella contenitore (il nome non conta):
+        gizmmy-3.0.0/
+          bin/larp.exe            obbligatorio
+          bin/version.ini         consigliato: version=3.0.0, build=..., features=...
+          bin/...                 tutto il resto del motore, anche cartelle vuote
+          change-cache.cmd        file nella radice: aggiunti o aggiornati
+          options.ini             unito: si aggiungono solo le opzioni nuove
+          CHANGES.txt             mostrato come elenco delle novita'
+   b) solo cartella bin (formato dei pacchetti 0.x), oppure il contenuto di bin
+      senza la cartella.
+
+   Versione del pacchetto, in ordine: bin\version.ini, VERSION o version.txt, nome
+   della cartella contenitore, nome del file ZIP.
+
+   Sempre conservati: UserData (salvataggi, impostazioni, personalizzazioni), cache
+   (cache shader), Game, bin\mfg, bin\ultrawide, le configurazioni gia' presenti
+   nella radice, gli eseguibili del launcher. Le voci del pacchetto che li
+   toccherebbero vengono ignorate e mostrate prima dell'installazione.
+
+   Rifiutati: hash diverso dall'originale, percorsi assoluti o con .., collegamenti
+   simbolici, nomi riservati di Windows, voci duplicate, file di gioco (.rpf, .xvd,
+   .xvc, .msixvc, game_scarlett_master.exe, MicrosoftGame.Config), archivi
+   sproporzionati, piu' copie di larp.exe allo stesso livello.
+
+   Prima di installare il launcher salva bin e i file della radice in
+   UserData\backups; se l'installazione si interrompe ripristina tutto da solo, e da
+   Aggiornamenti si puo' tornare a un backup in qualunque momento.
+
+FONTE DI AGGIORNAMENTI DEL MOTORE (facoltativa)
+Il launcher puo' leggere un manifest JSON da un indirizzo https:// (o un file locale):
+
+{
+  "name": "GIMZZY",
+  "releases": [
+    {
+      "version": "3.0.1",
+      "date": "2027-01-20",
+      "notes": ["Novita' 1", "Novita' 2"],
+      "package": "gimzzy-3.0.1.zip",          (relativo al manifest oppure https://...)
+      "sha256": "<64 caratteri esadecimali del file ZIP>",
+      "size": 123456789,
+      "features": ["ps5-prompts", "dualsense-touchpad", "mouse-capture",
+                   "f2-mouse-release", "intro-option", "gimzzy-attribution"],
+      "launcher_min": "1.3.0"
+    }
+  ]
+}
+
+Il pacchetto segue le regole del punto 2; in piu' bin\version.ini deve dichiarare la
+stessa versione del manifest e tutte le features elencate.

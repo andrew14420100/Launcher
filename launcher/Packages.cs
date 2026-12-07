@@ -1,0 +1,899 @@
+// GIMZZY Launcher (unofficial) - engine packages: the original ZIP, checked and installed as it was downloaded.
+// GPL-3.0-or-later. Self-contained (no WPF, no launcher state) so the tests build it on any OS.
+//
+// A package is accepted in the shapes it is really published in:
+//   bin\...                              (the launcher's own update format)
+//   <any folder>\bin\... + files beside  (a full package, with or without a container folder)
+//   <any folder>\larp.exe ...            (the contents of bin\ zipped on their own)
+// Its SHA-256 is checked on the ZIP itself, before anything is read from it. Every entry is checked
+// before a byte is written (paths, links, duplicates, sizes), and the install is one transaction:
+// staging, backup, swap, verification, rollback on any failure.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace GimzzyLauncher.Packaging
+{
+    public enum ProblemKind { Integrity, Structure, Security, Space, Busy, Install }
+
+    // Errors the user can act on: what kind of problem, a title and a sentence that says what to do.
+    public class PackageException : Exception
+    {
+        public readonly ProblemKind Kind;
+        public PackageException(ProblemKind kind, string message, Exception inner = null) : base(message, inner) { Kind = kind; }
+        public string Title
+        {
+            get
+            {
+                switch (Kind)
+                {
+                    case ProblemKind.Integrity: return "Verifica di integrità non superata";
+                    case ProblemKind.Structure: return "Pacchetto non riconosciuto";
+                    case ProblemKind.Security: return "Pacchetto rifiutato per sicurezza";
+                    case ProblemKind.Space: return "Spazio su disco insufficiente";
+                    case ProblemKind.Busy: return "Operazione non possibile adesso";
+                    default: return "Aggiornamento non riuscito";
+                }
+            }
+        }
+    }
+
+    public static class Sha256Text
+    {
+        static readonly Regex Hex64 = new Regex("(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])");
+        static readonly Regex HexRun = new Regex("[0-9A-Fa-f]{32,}");
+
+        // The hash as people paste it: with spaces, line breaks, upper case, a "SHA256:" label,
+        // a "hash  file.zip" line or PowerShell's Get-FileHash table. Exactly one SHA-256 must be in it.
+        public static string Normalize(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) throw new PackageException(ProblemKind.Integrity, "Inserisci l'hash SHA-256 pubblicato da chi distribuisce il pacchetto.");
+            var found = Distinct(Hex64.Matches(text));
+            if (found.Count == 0)
+            {
+                // A hash broken over lines or grouped with spaces: join hex characters separated only by blanks.
+                var joined = Regex.Replace(text, @"(?<=[0-9A-Fa-f])[ \t\r\n]+(?=[0-9A-Fa-f])", "");
+                found = Distinct(Hex64.Matches(joined));
+                if (found.Count == 0)
+                {
+                    var run = HexRun.Match(joined);
+                    if (run.Success && run.Length == 32) throw new PackageException(ProblemKind.Integrity, "Il codice inserito è un hash MD5 (32 caratteri): serve l'hash SHA-256, di 64 caratteri.");
+                    if (run.Success && run.Length == 40) throw new PackageException(ProblemKind.Integrity, "Il codice inserito è un hash SHA-1 (40 caratteri): serve l'hash SHA-256, di 64 caratteri.");
+                    if (run.Success && run.Length > 64) throw new PackageException(ProblemKind.Integrity, "Il codice inserito è più lungo di un hash SHA-256 (" + run.Length + " caratteri invece di 64): controlla di averlo copiato una volta sola.");
+                    throw new PackageException(ProblemKind.Integrity, "Nel testo inserito non c'è un hash SHA-256: sono 64 caratteri tra 0-9 e a-f.");
+                }
+            }
+            if (found.Count > 1) throw new PackageException(ProblemKind.Integrity, "Il testo contiene " + found.Count + " hash SHA-256 diversi: incolla solo quello del file ZIP che stai installando.");
+            return found[0];
+        }
+
+        static List<string> Distinct(MatchCollection m) { return m.Cast<Match>().Select(x => x.Value.ToLowerInvariant()).Distinct().ToList(); }
+
+        public static string OfFile(string path, Action<long, long> progress = null, CancellationToken ct = default(CancellationToken))
+        {
+            using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan))
+            using (var h = SHA256.Create())
+            {
+                var buf = new byte[1 << 20]; long done = 0, total = s.Length; int n;
+                while ((n = s.Read(buf, 0, buf.Length)) > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    h.TransformBlock(buf, 0, n, null, 0); done += n;
+                    progress?.Invoke(done, total);
+                }
+                h.TransformFinalBlock(buf, 0, 0);
+                return ToHex(h.Hash);
+            }
+        }
+
+        public static string ToHex(byte[] b) { var sb = new StringBuilder(b.Length * 2); foreach (var x in b) sb.Append(x.ToString("x2")); return sb.ToString(); }
+
+        public static bool Same(string a, string b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            int d = 0; for (int i = 0; i < a.Length; i++) d |= char.ToLowerInvariant(a[i]) ^ char.ToLowerInvariant(b[i]);
+            return d == 0;
+        }
+    }
+
+    // One entry of the archive, under its checked, normalised name ("folder/sub/file", never a leading or trailing slash).
+    public sealed class ZipItem
+    {
+        public string Path; public bool IsDir; public long Length, Compressed; public ZipArchiveEntry Entry;
+        public string Name => Path.Substring(Path.LastIndexOf('/') + 1);
+        public string Parent => Path.Contains("/") ? Path.Substring(0, Path.LastIndexOf('/')) : "";
+    }
+
+    public sealed class ZipScan
+    {
+        public readonly List<ZipItem> Files = new List<ZipItem>();
+        public readonly HashSet<string> Dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // every folder, explicit or implied
+        public long TotalBytes;
+        public bool HasFilesUnder(string dir) { var p = dir + "/"; return Files.Any(f => f.Path.StartsWith(p, StringComparison.OrdinalIgnoreCase)); }
+    }
+
+    public static class SafeZip
+    {
+        public const int MaxEntries = 250000;
+        public const long MaxTotalBytes = 64L << 30;      // nothing the engine ships comes close
+        public const int MaxPathLength = 200;             // relative; leaves room for the install folder under MAX_PATH
+        static readonly Regex Reserved = new Regex(@"^(con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)(\..*)?$", RegexOptions.IgnoreCase);
+        static readonly char[] Bad = { '<', '>', ':', '"', '|', '?', '*' };
+
+        // Every entry checked before anything is extracted; the first unsafe one rejects the whole archive.
+        public static ZipScan Scan(ZipArchive z)
+        {
+            var scan = new ZipScan();
+            var seen = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);   // path -> is a folder
+            IReadOnlyCollection<ZipArchiveEntry> entries;
+            try { entries = z.Entries; }
+            catch (InvalidDataException e) { throw new PackageException(ProblemKind.Integrity, "L'archivio ZIP è danneggiato o incompleto (" + e.Message + "). Scaricalo di nuovo.", e); }
+            // .NET Framework already refuses some illegal names (control characters, < > |) while reading the index.
+            catch (ArgumentException e) { throw new PackageException(ProblemKind.Security, "L'archivio contiene nomi di file non validi per Windows: rifiutato.", e); }
+            if (entries.Count > MaxEntries) throw new PackageException(ProblemKind.Security, "L'archivio contiene troppi elementi (" + entries.Count.ToString("N0") + "): non è un pacchetto del motore.");
+            foreach (var e in entries)
+            {
+                string raw = e.FullName;
+                bool dir = raw.EndsWith("/") || raw.EndsWith("\\");
+                string path = Normalize(raw);
+                if (path.Length == 0) continue;   // "./" or "/" alone: nothing to place
+                if (IsLink(e)) throw Unsafe(raw, "è un collegamento simbolico o un punto di reparse");
+                if (!dir)
+                {
+                    if (e.Length < 0 || e.CompressedLength < 0) throw Unsafe(raw, "dimensione non valida");
+                    if (e.Length > (64L << 20) && e.Length / Math.Max(1, e.CompressedLength) > 1000) throw Unsafe(raw, "rapporto di compressione anomalo (possibile archivio malevolo)");
+                    scan.TotalBytes += e.Length;
+                    if (scan.TotalBytes > MaxTotalBytes) throw new PackageException(ProblemKind.Security, "L'archivio si espande oltre " + (MaxTotalBytes >> 30) + " GB: rifiutato.");
+                }
+                // Folders implied by the path: a file must never share its name with a folder.
+                var parts = path.Split('/');
+                for (int i = 1; i < parts.Length; i++)
+                {
+                    var d = string.Join("/", parts, 0, i);
+                    bool isDir;
+                    if (seen.TryGetValue(d, out isDir) && !isDir) throw Unsafe(raw, "\"" + d + "\" è sia un file sia una cartella");
+                    seen[d] = true; scan.Dirs.Add(d);
+                }
+                bool prev;
+                if (seen.TryGetValue(path, out prev))
+                {
+                    if (dir && prev) continue;   // a folder listed twice, or listed after its files: harmless
+                    throw Unsafe(raw, prev || dir ? "un file e una cartella con lo stesso nome" : "file duplicato (anche solo per maiuscole e minuscole)");
+                }
+                seen[path] = dir;
+                if (dir) scan.Dirs.Add(path);
+                else scan.Files.Add(new ZipItem { Path = path, Length = e.Length, Compressed = e.CompressedLength, Entry = e });
+            }
+            return scan;
+        }
+
+        public static string Normalize(string raw)
+        {
+            if (raw.Any(c => c < 32 || c == 127)) throw Unsafe(raw, "contiene caratteri di controllo");
+            var p = raw.Replace('\\', '/');
+            if (p.StartsWith("/") || Regex.IsMatch(p, @"^[A-Za-z]:")) throw Unsafe(raw, "è un percorso assoluto");
+            p = p.TrimEnd('/');
+            if (p.StartsWith("./")) p = p.Substring(2);
+            if (p.Length == 0 || p == ".") return "";
+            var parts = p.Split('/');
+            foreach (var s in parts)
+            {
+                if (s.Length == 0) throw Unsafe(raw, "contiene una cartella senza nome");
+                if (s == "." || s == "..") throw Unsafe(raw, "esce dalla cartella di destinazione (path traversal)");
+                if (s.IndexOfAny(Bad) >= 0) throw Unsafe(raw, "contiene caratteri non ammessi da Windows");
+                if (s.EndsWith(".") || s.EndsWith(" ")) throw Unsafe(raw, "termina con un punto o uno spazio");
+                if (Reserved.IsMatch(s)) throw Unsafe(raw, "usa un nome riservato di Windows");
+            }
+            if (p.Length > MaxPathLength) throw Unsafe(raw, "percorso troppo lungo");
+            return p;
+        }
+
+        // Unix symlink (mode 0xA000 in the high word) or Windows reparse point (attribute 0x400 in the low word).
+        static bool IsLink(ZipArchiveEntry e)
+        {
+            int a = e.ExternalAttributes;
+            return ((a >> 16) & 0xF000) == 0xA000 || (a & 0x400) != 0;
+        }
+
+        static PackageException Unsafe(string name, string why) { return new PackageException(ProblemKind.Security, "Elemento non sicuro nell'archivio: \"" + name + "\" " + why + ". Il pacchetto non viene installato."); }
+
+        // Writes one entry under root: the destination is checked again, the size may not exceed what the entry declares,
+        // and the CRC-32 stored in the archive must match what was read.
+        public static void Extract(ZipItem item, string root, string relative, Action<long> wrote, CancellationToken ct)
+        {
+            string rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string full = Path.GetFullPath(Path.Combine(rootFull, relative.Replace('/', Path.DirectorySeparatorChar)));
+            if (!full.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) throw Unsafe(item.Path, "verrebbe scritto fuori dalla cartella di destinazione");
+            Directory.CreateDirectory(Path.GetDirectoryName(full));
+            uint crc = 0xFFFFFFFFu; long total = 0;
+            try
+            {
+                using (var src = item.Entry.Open())
+                using (var dst = new FileStream(full, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20))
+                {
+                    var buf = new byte[1 << 20]; int n;
+                    while ((n = src.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        total += n;
+                        if (total > item.Length) throw new PackageException(ProblemKind.Security, "\"" + item.Path + "\" contiene più dati di quanti ne dichiara: archivio manomesso.");
+                        crc = Crc32.Update(crc, buf, n);
+                        dst.Write(buf, 0, n);
+                        wrote?.Invoke(n);
+                    }
+                }
+            }
+            catch (InvalidDataException e) { throw new PackageException(ProblemKind.Integrity, "\"" + item.Path + "\" è danneggiato nell'archivio (" + e.Message + "). Scarica di nuovo il pacchetto.", e); }
+            if (total != item.Length) throw new PackageException(ProblemKind.Integrity, "\"" + item.Path + "\" è incompleto nell'archivio. Scarica di nuovo il pacchetto.");
+            uint stored = Crc32.Of(item.Entry);
+            if (stored != 0 && (crc ^ 0xFFFFFFFFu) != stored)
+                throw new PackageException(ProblemKind.Integrity, "\"" + item.Path + "\" non supera il controllo CRC: l'archivio è danneggiato. Scarica di nuovo il pacchetto.");
+        }
+
+        // Whole archive into an empty folder, with every check of Scan and Extract (fix packages, source archives).
+        public static void ExtractAll(string zip, string dest, CancellationToken ct = default(CancellationToken))
+        {
+            using (var z = PackageInstaller.OpenZip(zip))
+            {
+                var scan = Scan(z);
+                Directory.CreateDirectory(dest);
+                foreach (var d in scan.Dirs) Directory.CreateDirectory(Path.Combine(dest, d.Replace('/', Path.DirectorySeparatorChar)));
+                foreach (var f in scan.Files) Extract(f, dest, f.Path, null, ct);
+            }
+        }
+
+        public static bool IsUnder(string path, string dir)
+        {
+            var sep = Path.DirectorySeparatorChar.ToString();
+            path = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar) + sep;
+            dir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar) + sep;
+            return path.StartsWith(dir, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    public static class Crc32
+    {
+        static readonly uint[] Table = Enumerable.Range(0, 256).Select(i =>
+        {
+            uint c = (uint)i; for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1; return c;
+        }).ToArray();
+        public static uint Update(uint crc, byte[] b, int n) { for (int i = 0; i < n; i++) crc = Table[(crc ^ b[i]) & 0xFF] ^ (crc >> 8); return crc; }
+
+        // ZipArchiveEntry keeps the stored CRC in a private field on .NET Framework and in a public property on .NET.
+        static readonly System.Reflection.PropertyInfo Prop = typeof(ZipArchiveEntry).GetProperty("Crc32");
+        static readonly System.Reflection.FieldInfo Field = typeof(ZipArchiveEntry).GetField("_crc32", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        public static uint Of(ZipArchiveEntry e)
+        {
+            try
+            {
+                if (Prop != null) return Convert.ToUInt32(Prop.GetValue(e, null));
+                if (Field != null) return Convert.ToUInt32(Field.GetValue(e));
+            }
+            catch { }
+            return 0;
+        }
+    }
+
+    // Where a package goes and what in that folder belongs to the user.
+    public sealed class InstallLayout
+    {
+        public readonly string Root;
+        public InstallLayout(string root) { Root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar); }
+        public string Bin => Path.Combine(Root, "bin");
+        public string UserData => Path.Combine(Root, "UserData");
+        public string Backups => Path.Combine(UserData, "backups");
+        public string Updates => Path.Combine(UserData, "updates");
+        public string OptionsIni => Path.Combine(Root, "options.ini");
+
+        // Folders of bin\ that hold third-party add-ons the user put there: carried over to the new engine.
+        public static readonly string[] KeepInBin = { "mfg", "ultrawide" };
+        // Top-level names a package never writes: the user's data and the launcher itself (updated from GitHub).
+        public static readonly string[] Protected = { "UserData", "cache", "Game", "GIMZZY Launcher.exe", "GIMZZY Updater.exe", "APPLICA-FIX.exe" };
+        // Settings files at the top: kept as the user left them (options.ini gets only the keys it lacks).
+        public static bool IsUserConfig(string rel)
+        {
+            if (rel.Contains("/")) return false;
+            var ext = Path.GetExtension(rel).ToLowerInvariant();
+            return ext == ".ini" || ext == ".cfg" || ext == ".json" || ext == ".toml" || rel.Equals("game-dir.txt", StringComparison.OrdinalIgnoreCase) || rel.Equals("cache-dir.txt", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    // What the archive is and what installing it would do: shown to the user before anything changes.
+    public sealed class PackagePlan
+    {
+        public string Zip, Sha256;
+        public string RootPrefix;          // folder of the archive that maps to the install folder ("" = the archive's top)
+        public string BinPrefix;           // folder whose contents become bin\
+        public bool BinOnly;               // only the engine's files, no package files beside them
+        public string Version, VersionSource, Build;
+        public bool HasVersionIni;
+        public List<string> Features = new List<string>();
+        public List<string> Notes = new List<string>();
+        public string NotesSource;
+        public List<(ZipItem item, string rel)> BinFiles = new List<(ZipItem, string)>();
+        public List<(ZipItem item, string rel)> RootFiles = new List<(ZipItem, string)>();
+        public List<string> EmptyDirs = new List<string>();
+        public List<(string path, string why)> Ignored = new List<(string, string)>();
+        public List<string> Warnings = new List<string>();
+        public long BinBytes, RootBytes;
+        public bool HasAttribution;
+        public string Container => string.IsNullOrEmpty(RootPrefix) ? null : RootPrefix.TrimEnd('/');
+    }
+
+    public static class PackageInspector
+    {
+        static readonly string[] Junk = { "__MACOSX", ".DS_Store", "Thumbs.db", "desktop.ini" };
+        static readonly string[] GameExt = { ".rpf", ".xvd", ".xvc", ".ttpf", ".msixvc" };
+        static readonly string[] GameNames = { "game_scarlett_master.exe", "MicrosoftGame.Config" };
+        static readonly string[] NoteFiles = { "CHANGES.txt", "CHANGELOG.md", "CHANGELOG.txt", "NOVITA.txt", "NOVITÀ.txt", "NEWS.txt", "RELEASE-NOTES.txt", "PACKAGE-README.txt" };
+        static readonly Regex VersionIn = new Regex(@"(?<![0-9])(\d{1,4})\.(\d{1,4})(?:\.(\d{1,6}))?(?:[-+][0-9A-Za-z.-]+)?(?![0-9])");
+
+        static bool IsJunk(string path) { return path.Split('/').Any(s => Junk.Contains(s, StringComparer.OrdinalIgnoreCase)); }
+
+        public static PackagePlan Inspect(string zipPath, ZipScan scan)
+        {
+            var plan = new PackagePlan { Zip = zipPath };
+            foreach (var f in scan.Files)
+            {
+                var ext = Path.GetExtension(f.Name).ToLowerInvariant();
+                if (GameExt.Contains(ext) || GameNames.Contains(f.Name, StringComparer.OrdinalIgnoreCase))
+                    throw new PackageException(ProblemKind.Security, "Il pacchetto contiene file di gioco (" + f.Path + "): il launcher installa solo il motore, mai contenuti di gioco.");
+            }
+
+            // The engine: larp.exe. In a folder named bin it marks a full package; anywhere else, the contents of bin\.
+            var engines = scan.Files.Where(f => !IsJunk(f.Path) && f.Name.Equals("larp.exe", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (engines.Count == 0)
+                throw new PackageException(ProblemKind.Structure, "Nell'archivio non c'è larp.exe: non è un pacchetto del motore GIMZZY. Controlla di aver scelto il file giusto (lo ZIP originale, non estratto né ricompresso).");
+            var inBin = engines.Where(f => Last(f.Parent).Equals("bin", StringComparison.OrdinalIgnoreCase)).ToList();
+            var pool = inBin.Count > 0 ? inBin : engines;
+            int depth = pool.Min(f => Depth(f.Path));
+            var top = pool.Where(f => Depth(f.Path) == depth).ToList();
+            if (top.Count > 1)
+                throw new PackageException(ProblemKind.Structure, "L'archivio contiene più copie del motore allo stesso livello (" + string.Join(", ", top.Select(f => f.Path)) + "): non è chiaro quale installare.");
+            var engine = top[0];
+            plan.BinPrefix = engine.Parent.Length == 0 ? "" : engine.Parent + "/";
+            if (inBin.Count > 0)
+            {
+                plan.RootPrefix = engine.Parent.Contains("/") ? engine.Parent.Substring(0, engine.Parent.LastIndexOf('/') + 1) : "";
+            }
+            else { plan.BinOnly = true; plan.RootPrefix = null; }
+            if (engines.Count > 1) plan.Warnings.Add("L'archivio contiene altre copie di larp.exe, che non vengono installate: " + string.Join(", ", engines.Where(e => e != engine).Select(e => e.Path)) + ".");
+
+            foreach (var f in scan.Files)
+            {
+                if (IsJunk(f.Path)) { plan.Ignored.Add((f.Path, "file di sistema di un altro computer")); continue; }
+                if (f.Path.StartsWith(plan.BinPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var rel = f.Path.Substring(plan.BinPrefix.Length);
+                    plan.BinFiles.Add((f, rel)); plan.BinBytes += f.Length; continue;
+                }
+                if (plan.RootPrefix == null) { plan.Ignored.Add((f.Path, "fuori dalla cartella del motore")); continue; }
+                if (!f.Path.StartsWith(plan.RootPrefix, StringComparison.OrdinalIgnoreCase)) { plan.Ignored.Add((f.Path, "fuori dalla cartella del pacchetto")); continue; }
+                var r = f.Path.Substring(plan.RootPrefix.Length);
+                var first = r.Split('/')[0];
+                if (LayoutProtected(first)) { plan.Ignored.Add((f.Path, ProtectedWhy(first))); continue; }
+                plan.RootFiles.Add((f, r)); plan.RootBytes += f.Length;
+            }
+            // Empty folders are part of the package's shape: created, never a reason to refuse it.
+            foreach (var d in scan.Dirs.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+            {
+                if (scan.HasFilesUnder(d) || IsJunk(d)) continue;
+                if (d.StartsWith(plan.BinPrefix, StringComparison.OrdinalIgnoreCase))
+                    plan.EmptyDirs.Add("bin/" + d.Substring(plan.BinPrefix.Length));
+                else if (plan.RootPrefix != null && d.StartsWith(plan.RootPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var rel = d.Substring(plan.RootPrefix.Length);
+                    if (!LayoutProtected(rel.Split('/')[0])) plan.EmptyDirs.Add(rel);
+                }
+                else plan.Ignored.Add((d, "cartella vuota fuori dalla cartella del pacchetto"));
+            }
+
+            ReadVersion(plan, scan);
+            ReadNotes(plan, scan);
+            CheckEngine(plan, engine);
+            return plan;
+        }
+
+        static bool LayoutProtected(string first) { return InstallLayout.Protected.Contains(first, StringComparer.OrdinalIgnoreCase); }
+        static string ProtectedWhy(string first)
+        {
+            if (first.Equals("UserData", StringComparison.OrdinalIgnoreCase)) return "dati dell'utente: mai sovrascritti da un pacchetto";
+            if (first.Equals("cache", StringComparison.OrdinalIgnoreCase)) return "cache degli shader dell'utente: conservata";
+            if (first.Equals("Game", StringComparison.OrdinalIgnoreCase)) return "cartella dei contenuti dell'utente: non toccata";
+            return "il launcher si aggiorna da solo da GitHub, non dai pacchetti del motore";
+        }
+        static string Last(string dir) { return dir.Contains("/") ? dir.Substring(dir.LastIndexOf('/') + 1) : dir; }
+        static int Depth(string p) { return p.Count(c => c == '/'); }
+
+        static string ReadText(ZipItem f, int max = 64 * 1024)
+        {
+            using (var s = f.Entry.Open()) using (var r = new StreamReader(s, Encoding.UTF8, true))
+            {
+                var buf = new char[max]; int n = r.ReadBlock(buf, 0, max); return new string(buf, 0, n);
+            }
+        }
+        static ZipItem Find(PackagePlan plan, ZipScan scan, string relToRoot, bool inBin)
+        {
+            string prefix = inBin ? plan.BinPrefix : plan.RootPrefix;
+            if (prefix == null) return null;
+            return scan.Files.FirstOrDefault(f => f.Path.Equals(prefix + relToRoot, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // The version from what the package says about itself first, its folder and file name last.
+        static void ReadVersion(PackagePlan plan, ZipScan scan)
+        {
+            var found = new List<(string v, string from)>();
+            var vi = Find(plan, scan, "version.ini", true);
+            if (vi != null)
+            {
+                plan.HasVersionIni = true;
+                var t = ReadText(vi);
+                var m = Regex.Match(t, @"(?m)^\s*version\s*=\s*([^\s;#]+)");
+                if (m.Success) found.Add((m.Groups[1].Value, "bin\\version.ini"));
+                var b = Regex.Match(t, @"(?m)^\s*build\s*=\s*(.+?)\s*$"); if (b.Success) plan.Build = b.Groups[1].Value;
+                var fm = Regex.Match(t, @"(?m)^\s*features\s*=\s*(.+?)\s*$");
+                if (fm.Success) plan.Features = fm.Groups[1].Value.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+            }
+            foreach (var name in new[] { "VERSION", "VERSION.txt", "version.txt" })
+            {
+                var f = Find(plan, scan, name, false) ?? Find(plan, scan, name, true);
+                if (f == null) continue;
+                var m = VersionIn.Match(ReadText(f, 256)); if (m.Success) { found.Add((m.Value, name)); break; }
+            }
+            if (!string.IsNullOrEmpty(plan.Container))
+            {
+                var m = VersionIn.Match(Last(plan.Container)); if (m.Success) found.Add((m.Value, "cartella \"" + Last(plan.Container) + "\""));
+            }
+            var zipName = Path.GetFileNameWithoutExtension(plan.Zip ?? "");
+            var zm = VersionIn.Match(zipName); if (zm.Success) found.Add((zm.Value, "nome del file"));
+            if (found.Count == 0) { plan.Warnings.Add("Il pacchetto non dichiara la sua versione: viene installato come \"sconosciuta\"."); return; }
+            plan.Version = found[0].v; plan.VersionSource = found[0].from;
+            var other = found.Skip(1).Where(f => Semver.Compare(f.v, plan.Version) != 0).ToList();
+            if (other.Count > 0) plan.Warnings.Add("La versione " + plan.Version + " (" + plan.VersionSource + ") non coincide con " + string.Join(", ", other.Select(o => o.v + " (" + o.from + ")")) + ": vale quella dichiarata dal pacchetto.");
+        }
+
+        static void ReadNotes(PackagePlan plan, ZipScan scan)
+        {
+            foreach (var n in NoteFiles)
+            {
+                var f = Find(plan, scan, n, false) ?? Find(plan, scan, n, true);
+                if (f == null) continue;
+                var lines = ReadText(f, 16 * 1024).Replace("\r\n", "\n").Split('\n').Select(l => l.TrimEnd()).ToList();
+                while (lines.Count > 0 && lines[lines.Count - 1].Length == 0) lines.RemoveAt(lines.Count - 1);
+                plan.Notes = lines.Take(60).ToList(); plan.NotesSource = n;
+                if (lines.Count > 60) plan.Notes.Add("…");
+                return;
+            }
+        }
+
+        static void CheckEngine(PackagePlan plan, ZipItem engine)
+        {
+            if (engine.Length < 1024 || engine.Length > (512L << 20)) throw new PackageException(ProblemKind.Structure, "larp.exe nel pacchetto ha una dimensione non valida (" + engine.Length + " byte).");
+            var head = new byte[2];
+            using (var s = engine.Entry.Open()) if (s.Read(head, 0, 2) != 2 || head[0] != 'M' || head[1] != 'Z')
+                throw new PackageException(ProblemKind.Structure, "larp.exe nel pacchetto non è un eseguibile Windows valido.");
+            plan.HasAttribution = Contains(engine, Encoding.ASCII.GetBytes("GIMZZY build"));
+            if (!plan.HasAttribution) plan.Warnings.Add("larp.exe non contiene l'attribuzione \"GIMZZY build\": potrebbe essere un'altra build del motore.");
+        }
+
+        static bool Contains(ZipItem f, byte[] needle)
+        {
+            using (var s = f.Entry.Open())
+            {
+                var buf = new byte[(1 << 20) + needle.Length]; int keep = 0, n;
+                while ((n = s.Read(buf, keep, buf.Length - keep)) > 0)
+                {
+                    int len = keep + n;
+                    for (int i = 0; i + needle.Length <= len; i++)
+                    {
+                        int j = 0; while (j < needle.Length && buf[i + j] == needle[j]) j++;
+                        if (j == needle.Length) return true;
+                    }
+                    keep = Math.Min(needle.Length - 1, len);
+                    Buffer.BlockCopy(buf, len - keep, buf, 0, keep);
+                }
+            }
+            return false;
+        }
+    }
+
+    // Versions as packages write them: 3, 3.0, 3.0.0, 3.0.0-beta; numbers compared as numbers, a pre-release before its release.
+    public static class Semver
+    {
+        public static int Compare(string a, string b)
+        {
+            Func<string, (int[] n, string pre)> parse = s =>
+            {
+                s = (s ?? "0").Trim().TrimStart('v', 'V');
+                int plus = s.IndexOf('+'); if (plus >= 0) s = s.Substring(0, plus);
+                int dash = s.IndexOf('-'); string pre = dash >= 0 ? s.Substring(dash + 1) : null; if (dash >= 0) s = s.Substring(0, dash);
+                var n = s.Split('.').Select(x => { int v; int.TryParse(x, NumberStyles.None, CultureInfo.InvariantCulture, out v); return v; }).ToArray();
+                return (n, pre);
+            };
+            var pa = parse(a); var pb = parse(b);
+            for (int i = 0; i < Math.Max(pa.n.Length, pb.n.Length); i++)
+            {
+                int x = i < pa.n.Length ? pa.n[i] : 0, y = i < pb.n.Length ? pb.n[i] : 0;
+                if (x != y) return x.CompareTo(y);
+            }
+            if (pa.pre == pb.pre) return 0;
+            if (pa.pre == null) return 1;
+            if (pb.pre == null) return -1;
+            return string.CompareOrdinal(pa.pre, pb.pre) < 0 ? -1 : 1;
+        }
+    }
+
+    public sealed class InstallProgress
+    {
+        public string Step; public long Done, Total;
+        public InstallProgress(string step, long done = 0, long total = 0) { Step = step; Done = done; Total = total; }
+    }
+
+    public sealed class InstallResult
+    {
+        public string BackupDir, Version, PreviousVersion;
+        public int BinFiles, RootFiles, EmptyDirs;
+        public List<string> KeptUserFiles = new List<string>();
+        public List<string> AddedOptions = new List<string>();
+    }
+
+    // The install itself: one transaction. Nothing in the install folder changes until the whole archive has been
+    // extracted and checked in a staging folder on the same drive; then bin\ is swapped by renaming, the package's other
+    // files are written with a copy of what they replace, and any failure puts everything back as it was.
+    public static class PackageInstaller
+    {
+        public static PackagePlan Prepare(string zip, ZipArchive z)
+        {
+            var scan = SafeZip.Scan(z);
+            return PackageInspector.Inspect(zip, scan);
+        }
+
+        public static InstallResult Install(string zip, string expectedSha256, InstallLayout L, Func<bool> engineRunning,
+            Action<InstallProgress> progress = null, Func<PackagePlan, string> veto = null, Action<string> log = null, CancellationToken ct = default(CancellationToken))
+        {
+            log = log ?? (s => { });
+            progress = progress ?? (p => { });
+            using (var guard = InstallLock.Take(L.Root))
+            {
+                if (!File.Exists(zip)) throw new PackageException(ProblemKind.Structure, "Il file " + Path.GetFileName(zip) + " non esiste più.");
+                // 1. Integrity of the archive exactly as downloaded, before reading anything from it.
+                var expected = Sha256Text.Normalize(expectedSha256);
+                progress(new InstallProgress("Verifica integrità"));
+                var actual = Sha256Text.OfFile(zip, (d, t) => progress(new InstallProgress("Verifica integrità", d, t)), ct);
+                if (!Sha256Text.Same(actual, expected))
+                    throw new PackageException(ProblemKind.Integrity, "L'hash SHA-256 del file non è quello pubblicato: il file è diverso dall'originale (scaricato male, modificato o ricompresso). Non è stato installato nulla.\n\nAtteso:    " + expected + "\nCalcolato: " + actual);
+                log("package hash ok " + actual + " " + Path.GetFileName(zip));
+
+                using (var z = OpenZip(zip))
+                {
+                    var plan = Prepare(zip, z); plan.Sha256 = actual;
+                    var no = veto?.Invoke(plan);
+                    if (no != null) throw new PackageException(ProblemKind.Structure, no);
+                    if (engineRunning != null && engineRunning()) throw new PackageException(ProblemKind.Busy, "Il gioco è in esecuzione: chiudilo, poi installa il pacchetto.");
+                    return Apply(plan, L, progress, log, ct);
+                }
+            }
+        }
+
+        public static ZipArchive OpenZip(string zip)
+        {
+            try { return ZipFile.OpenRead(zip); }
+            catch (InvalidDataException e) { throw new PackageException(ProblemKind.Integrity, "Il file non è un archivio ZIP valido o è incompleto (" + e.Message + ").", e); }
+            catch (ArgumentException e) { throw new PackageException(ProblemKind.Security, "L'archivio contiene nomi di file non validi per Windows: rifiutato.", e); }
+        }
+
+        static InstallResult Apply(PackagePlan plan, InstallLayout L, Action<InstallProgress> progress, Action<string> log, CancellationToken ct)
+        {
+            var result = new InstallResult { Version = plan.Version ?? "sconosciuta", PreviousVersion = InstalledVersion(L) };
+            Directory.CreateDirectory(L.Updates); Directory.CreateDirectory(L.Backups);
+            CheckWritable(L.Root);
+            long need = plan.BinBytes + plan.RootBytes + (256L << 20);
+            long free = FreeBytes(L.Root);
+            if (free >= 0 && free < need) throw new PackageException(ProblemKind.Space, "Servono " + Size(need) + " liberi sul disco del launcher, ce ne sono " + Size(free) + ". Libera spazio e riprova: non è stato modificato nulla.");
+
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            var staging = Path.Combine(L.Updates, "staging-" + stamp);
+            var backup = Path.Combine(L.Backups, Safe(result.PreviousVersion) + "_" + stamp);
+            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            try
+            {
+                // 2. Everything extracted and checked away from the install.
+                long total = plan.BinBytes + plan.RootBytes, done = 0;
+                Action<long> wrote = n => { done += n; progress(new InstallProgress("Estrazione", done, total)); };
+                foreach (var f in plan.BinFiles) SafeZip.Extract(f.item, Path.Combine(staging, "bin"), f.rel, wrote, ct);
+                foreach (var f in plan.RootFiles) SafeZip.Extract(f.item, Path.Combine(staging, "root"), f.rel, wrote, ct);
+                foreach (var d in plan.EmptyDirs) Directory.CreateDirectory(Path.Combine(staging, d.StartsWith("bin/") ? "bin" : "root", (d.StartsWith("bin/") ? d.Substring(4) : d).Replace('/', Path.DirectorySeparatorChar)));
+                var stagedBin = Path.Combine(staging, "bin");
+                var larpHash = Sha256Text.OfFile(Path.Combine(stagedBin, "larp.exe"));
+                if (!File.Exists(Path.Combine(stagedBin, "version.ini")))
+                    File.WriteAllText(Path.Combine(stagedBin, "version.ini"), "; Scritto dal launcher all'installazione: il pacchetto non ne conteneva uno.\r\nversion = " + result.Version +
+                        "\r\nbuild = " + Path.GetFileName(plan.Zip) + " (SHA-256 " + plan.Sha256.Substring(0, 16) + "…)\r\nfeatures = \r\n", new UTF8Encoding(false));
+                if (!File.Exists(Path.Combine(stagedBin, "manifest.sha256"))) WriteManifest(stagedBin);
+                ct.ThrowIfCancellationRequested();
+
+                // 3. Swap, with a backup of everything that changes.
+                progress(new InstallProgress("Backup della versione installata"));
+                Directory.CreateDirectory(backup);
+                var tx = new Transaction(L, backup, log);
+                try
+                {
+                    tx.SwapBin(stagedBin);
+                    progress(new InstallProgress("Installazione"));
+                    foreach (var d in plan.EmptyDirs.Where(x => !x.StartsWith("bin/"))) tx.EnsureDir(d);
+                    foreach (var f in plan.RootFiles)
+                    {
+                        var src = Path.Combine(staging, "root", f.rel.Replace('/', Path.DirectorySeparatorChar));
+                        if (f.rel.Equals("options.ini", StringComparison.OrdinalIgnoreCase)) { result.AddedOptions.AddRange(tx.MergeOptions(src)); continue; }
+                        if (InstallLayout.IsUserConfig(f.rel) && File.Exists(Path.Combine(L.Root, f.rel))) { result.KeptUserFiles.Add(f.rel); continue; }
+                        tx.PutFile(src, f.rel);
+                    }
+                    // 4. The installed engine must be the one that was checked.
+                    var installed = Path.Combine(L.Bin, "larp.exe");
+                    if (!File.Exists(installed) || Sha256Text.OfFile(installed) != larpHash) throw new IOException("bin\\larp.exe dopo l'installazione non corrisponde al pacchetto verificato.");
+                    tx.Commit(result.Version, plan, stamp);
+                }
+                catch (Exception e)
+                {
+                    log("install failed, rolling back: " + e);
+                    string rb;
+                    try { tx.Rollback(); rb = "La versione precedente è stata ripristinata."; }
+                    catch (Exception r) { log("rollback failed: " + r); rb = "Il ripristino automatico non è riuscito: usa Aggiornamenti > Backup e ripristino (copia in " + backup + ")."; }
+                    var why = e is PackageException pe ? pe.Message : e.Message;
+                    throw new PackageException(ProblemKind.Install, "Aggiornamento non riuscito: " + rb + "\n\nCausa: " + why, e);
+                }
+                result.BackupDir = backup;
+                result.BinFiles = plan.BinFiles.Count; result.RootFiles = plan.RootFiles.Count; result.EmptyDirs = plan.EmptyDirs.Count;
+                log("installed " + result.Version + " from " + Path.GetFileName(plan.Zip) + " (" + plan.BinFiles.Count + " file in bin, " + plan.RootFiles.Count + " accanto), backup " + Path.GetFileName(backup));
+                return result;
+            }
+            finally
+            {
+                try { if (Directory.Exists(staging)) Directory.Delete(staging, true); } catch (Exception e) { log("staging cleanup: " + e.Message); }
+                try { if (Directory.Exists(backup) && !Directory.EnumerateFileSystemEntries(backup).Any()) Directory.Delete(backup); } catch { }
+            }
+        }
+
+        public static string InstalledVersion(InstallLayout L)
+        {
+            var f = Path.Combine(L.Bin, "version.ini");
+            if (!File.Exists(f)) return "0.0.0";
+            var m = Regex.Match(File.ReadAllText(f), @"(?m)^\s*version\s*=\s*([^\s;#]+)");
+            return m.Success ? m.Groups[1].Value : "0.0.0";
+        }
+
+        public static void WriteManifest(string bin)
+        {
+            var lines = Directory.EnumerateFiles(bin, "*", SearchOption.AllDirectories)
+                .Where(f => !Path.GetFileName(f).Equals("manifest.sha256", StringComparison.OrdinalIgnoreCase))
+                .Select(f => Sha256Text.OfFile(f) + "  " + f.Substring(bin.TrimEnd(Path.DirectorySeparatorChar).Length + 1).Replace('/', '\\'))
+                .OrderBy(l => l.Substring(66), StringComparer.OrdinalIgnoreCase);
+            File.WriteAllLines(Path.Combine(bin, "manifest.sha256"), lines);
+        }
+
+        static void CheckWritable(string root)
+        {
+            var probe = Path.Combine(root, ".write-test-" + Guid.NewGuid().ToString("N"));
+            try { File.WriteAllText(probe, ""); File.Delete(probe); }
+            catch (Exception e) { throw new PackageException(ProblemKind.Busy, "La cartella del launcher non è scrivibile (" + e.Message + "). Spostala fuori da Programmi o da cartelle protette: il launcher non chiede privilegi di amministratore.", e); }
+        }
+
+        public static long FreeBytes(string path) { try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))).AvailableFreeSpace; } catch { return -1; } }
+        public static string Size(long b)
+        {
+            if (b < 1024) return b + " B";
+            double v = b; string[] u = { "KB", "MB", "GB", "TB" }; int i = -1;
+            do { v /= 1024; i++; } while (v >= 1024 && i < u.Length - 1);
+            return v.ToString(v >= 100 ? "0" : "0.0", CultureInfo.GetCultureInfo("it-IT")) + " " + u[i];
+        }
+        static string Safe(string v) { return Regex.Replace(v ?? "0", "[^0-9A-Za-z.-]", "_"); }
+
+        // A backup made by this installer (or by an earlier launcher: bin\ only) put back in place.
+        public static void Restore(string backupDir, InstallLayout L, Action<string> log = null)
+        {
+            log = log ?? (s => { });
+            if (!SafeZip.IsUnder(backupDir, L.Backups) || !File.Exists(Path.Combine(backupDir, "bin", "larp.exe"))) throw new PackageException(ProblemKind.Structure, "Backup non valido.");
+            using (InstallLock.Take(L.Root))
+            {
+                var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+                var safety = Path.Combine(L.Backups, Safe(InstalledVersion(L)) + "_" + stamp + "_prima-del-ripristino");
+                Directory.CreateDirectory(safety);
+                var tx = new Transaction(L, safety, log);
+                try
+                {
+                    var copy = Path.Combine(L.Updates, "restore-" + stamp);
+                    CopyDir(Path.Combine(backupDir, "bin"), copy);
+                    tx.SwapBin(copy);
+                    var created = Path.Combine(backupDir, "created.txt");
+                    if (File.Exists(created))
+                        foreach (var rel in File.ReadAllLines(created).Where(l => l.Length > 0)) tx.RemoveFile(rel);
+                    var saved = Path.Combine(backupDir, "root");
+                    if (Directory.Exists(saved))
+                        foreach (var f in Directory.EnumerateFiles(saved, "*", SearchOption.AllDirectories))
+                            tx.PutFile(f, f.Substring(saved.Length + 1).Replace(Path.DirectorySeparatorChar, '/'));
+                    tx.Commit(InstalledVersion(L), null, stamp);
+                    log("restored " + backupDir);
+                }
+                catch (Exception e)
+                {
+                    try { tx.Rollback(); } catch (Exception r) { log("restore rollback failed: " + r); }
+                    throw new PackageException(ProblemKind.Install, "Ripristino non riuscito, la versione installata non è cambiata: " + e.Message, e);
+                }
+            }
+        }
+
+        public static void CopyDir(string from, string to)
+        {
+            Directory.CreateDirectory(to);
+            foreach (var d in Directory.EnumerateDirectories(from, "*", SearchOption.AllDirectories)) Directory.CreateDirectory(Path.Combine(to, d.Substring(from.Length + 1)));
+            foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories)) File.Copy(f, Path.Combine(to, f.Substring(from.Length + 1)), true);
+        }
+
+        // Every change recorded so it can be undone: bin\ moved aside whole, other files copied before they are replaced.
+        sealed class Transaction
+        {
+            readonly InstallLayout L; readonly string backup; readonly Action<string> log;
+            readonly List<Action> undo = new List<Action>();
+            readonly List<string> created = new List<string>();
+            public Transaction(InstallLayout l, string backupDir, Action<string> lg) { L = l; backup = backupDir; log = lg; }
+
+            public void SwapBin(string newBin, bool keepAddOns = true)
+            {
+                var oldBin = Path.Combine(backup, "bin");
+                bool had = Directory.Exists(L.Bin);
+                if (had)
+                {
+                    Retry(() => Directory.Move(L.Bin, oldBin), "spostare bin\\ nel backup (un file del motore è in uso? chiudi il gioco e gli strumenti aperti su quella cartella)");
+                    undo.Add(() => { if (Directory.Exists(L.Bin)) Directory.Delete(L.Bin, true); Directory.Move(oldBin, L.Bin); });
+                }
+                else undo.Add(() => { if (Directory.Exists(L.Bin)) Directory.Delete(L.Bin, true); });
+                Retry(() => Directory.Move(newBin, L.Bin), "mettere al suo posto il nuovo bin\\");
+                if (had && keepAddOns)
+                    foreach (var keep in InstallLayout.KeepInBin)
+                    {
+                        var from = Path.Combine(oldBin, keep);
+                        if (Directory.Exists(from) && !Directory.Exists(Path.Combine(L.Bin, keep))) CopyDir(from, Path.Combine(L.Bin, keep));
+                    }
+            }
+
+            public void EnsureDir(string rel)
+            {
+                var full = Full(rel);
+                if (Directory.Exists(full)) return;
+                Directory.CreateDirectory(full);
+                undo.Add(() => { try { if (Directory.Exists(full) && !Directory.EnumerateFileSystemEntries(full).Any()) Directory.Delete(full); } catch { } });
+            }
+
+            public void PutFile(string src, string rel)
+            {
+                var dst = Full(rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                if (File.Exists(dst))
+                {
+                    var keep = Path.Combine(backup, "root", rel.Replace('/', Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(Path.GetDirectoryName(keep));
+                    File.Copy(dst, keep, true);
+                    undo.Add(() => File.Copy(keep, dst, true));
+                }
+                else { created.Add(rel); undo.Add(() => { if (File.Exists(dst)) File.Delete(dst); }); }
+                var tmp = dst + ".nuovo";
+                try
+                {
+                    File.Copy(src, tmp, true);
+                    Retry(() => { if (File.Exists(dst)) File.Delete(dst); File.Move(tmp, dst); }, "scrivere " + rel);
+                }
+                finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+            }
+
+            public void RemoveFile(string rel)
+            {
+                var dst = Full(rel);
+                if (!File.Exists(dst)) return;
+                var keep = Path.Combine(backup, "root", rel.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(keep));
+                File.Copy(dst, keep, true);
+                File.Delete(dst);
+                undo.Add(() => File.Copy(keep, dst, true));
+            }
+
+            // options.ini stays the user's: only keys the new package adds are appended, with their comments.
+            public List<string> MergeOptions(string src)
+            {
+                if (!File.Exists(L.OptionsIni)) { PutFile(src, "options.ini"); return new List<string>(); }
+                var mine = File.ReadAllLines(L.OptionsIni).ToList();
+                var keys = new HashSet<string>(mine.Select(KeyOf).Where(k => k != null), StringComparer.OrdinalIgnoreCase);
+                var add = new List<string>(); var added = new List<string>(); var comments = new List<string>();
+                foreach (var l in File.ReadAllLines(src))
+                {
+                    var t = l.TrimStart();
+                    if (t.StartsWith(";") || t.StartsWith("#")) { comments.Add(l); continue; }
+                    var k = KeyOf(l);
+                    if (k != null && !keys.Contains(k)) { add.AddRange(comments); add.Add(l); added.Add(k); keys.Add(k); }
+                    comments.Clear();
+                }
+                if (add.Count == 0) return added;
+                var tmp = Path.Combine(backup, "options.new.ini");
+                File.WriteAllLines(tmp, mine.Concat(new[] { "", "; Opzioni aggiunte dal pacchetto " + DateTime.Now.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) }).Concat(add), new UTF8Encoding(false));
+                PutFile(tmp, "options.ini");
+                File.Delete(tmp);
+                return added;
+            }
+            static string KeyOf(string line)
+            {
+                var m = Regex.Match(line, @"^\s*([A-Za-z0-9_]+)\s*="); return m.Success ? m.Groups[1].Value : null;
+            }
+
+            public void Commit(string version, PackagePlan plan, string stamp)
+            {
+                File.WriteAllLines(Path.Combine(backup, "created.txt"), created);
+                File.WriteAllLines(Path.Combine(backup, "backup.ini"), new[]
+                {
+                    "version = " + ReadVersion(Path.Combine(backup, "bin", "version.ini")),
+                    "date = " + DateTime.Now.ToString("s", CultureInfo.InvariantCulture),
+                    "reason = " + (plan != null ? "prima dell'installazione di " + version + " (" + Path.GetFileName(plan.Zip) + ")" : "prima del ripristino"),
+                });
+            }
+            static string ReadVersion(string ini)
+            {
+                if (!File.Exists(ini)) return "?";
+                var m = Regex.Match(File.ReadAllText(ini), @"(?m)^\s*version\s*=\s*([^\s;#]+)"); return m.Success ? m.Groups[1].Value : "?";
+            }
+
+            public void Rollback()
+            {
+                Exception first = null;
+                for (int i = undo.Count - 1; i >= 0; i--)
+                {
+                    try { undo[i](); } catch (Exception e) { first = first ?? e; log("undo: " + e.Message); }
+                }
+                if (first != null) throw first;
+                try { Directory.Delete(backup, true); } catch { }
+            }
+
+            string Full(string rel)
+            {
+                var full = Path.GetFullPath(Path.Combine(L.Root, rel.Replace('/', Path.DirectorySeparatorChar)));
+                if (!SafeZip.IsUnder(full, L.Root)) throw new PackageException(ProblemKind.Security, "Percorso fuori dalla cartella del launcher: " + rel);
+                return full;
+            }
+
+            // Antivirus scanners and Explorer briefly hold new files: a few short retries before giving up.
+            static void Retry(Action a, string what)
+            {
+                for (int i = 0; ; i++)
+                {
+                    try { a(); return; }
+                    catch (Exception e) when ((e is IOException || e is UnauthorizedAccessException) && i < 6) { Thread.Sleep(250 * (i + 1)); }
+                    catch (Exception e) { throw new IOException("Impossibile " + what + ": " + e.Message, e); }
+                }
+            }
+        }
+    }
+
+    // One install, restore or launcher update at a time for an install folder, across processes.
+    public sealed class InstallLock : IDisposable
+    {
+        readonly Mutex m;
+        InstallLock(Mutex mutex) { m = mutex; }
+        public static string NameFor(string root)
+        {
+            using (var h = SHA256.Create())
+                return "GimzzyLauncher-install-" + Sha256Text.ToHex(h.ComputeHash(Encoding.UTF8.GetBytes(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar).ToLowerInvariant()))).Substring(0, 24);
+        }
+        public static InstallLock Take(string root, int waitMs = 0)
+        {
+            var mutex = new Mutex(false, NameFor(root));
+            bool got;
+            try { got = mutex.WaitOne(waitMs); } catch (AbandonedMutexException) { got = true; }
+            if (!got) { mutex.Dispose(); throw new PackageException(ProblemKind.Busy, "È già in corso un'installazione o un aggiornamento: attendi che finisca."); }
+            return new InstallLock(mutex);
+        }
+        public void Dispose() { try { m.ReleaseMutex(); } catch { } m.Dispose(); }
+    }
+}

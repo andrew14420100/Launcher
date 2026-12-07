@@ -1,0 +1,15 @@
+<Project>
+  <!-- Single source of the launcher's version: the release workflow checks that the Git tag matches it. -->
+  <PropertyGroup>
+    <Version>1.3.0</Version>
+    <Company>GIMZZY Launcher (progetto indipendente, non ufficiale)</Company>
+    <Product>GIMZZY Launcher</Product>
+    <Copyright>GPL-3.0-or-later</Copyright>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+</Project>

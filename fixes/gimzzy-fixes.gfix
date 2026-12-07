@@ -1,0 +1,331 @@
+# GIMZZY - definizioni dei fix (formato .gfix, versione 1)
+# Un unico sistema al posto di APPLICA-FIX.cmd/.ps1, ANTEPRIMA.cmd e RIPRISTINA.cmd.
+# Ogni @op modifica solo un blocco riconosciuto di un file (mai l'intero file):
+#   @find     espressione regolare (.NET) che deve comparire una sola volta
+#   @findblock blocco letterale (rientri e fine riga liberi)
+#   @replace  testo nuovo (con $1, ${nome} per @find)
+#   @done     riconosce la modifica già presente (la rende idempotente)
+# Un @op "optional" si applica solo se compatibile; "needs=<fix>" richiede quel fix.
+# Le righe che iniziano con @ alla colonna 0 sono direttive.
+
+@package GIMZZY-FIX
+version: 2.0
+title: Correzioni GIMZZY (unificate)
+
+# ------------------------------------------------------------------
+@fix runtime-module
+version: 2
+name: Modulo runtime GIMZZY
+group: Sistema
+desc: Legge dalle impostazioni del launcher titolo, icone e interruttori dei fix: nessuna ricompilazione per cambiarli.
+@newfile crates/larp-gpu/src/gimzzy.rs managed from=gimzzy.rs
+@op crates/larp-gpu/src/lib.rs
+@find
+(?m)^(mod submitzones;)
+@replace
+pub mod gimzzy;
+$1
+@done
+(?m)^pub mod gimzzy;
+@op crates/larp-hle/src/lib.rs
+@find
+(?m)^(pub use larp_gpu::bvh;)
+@replace
+pub use larp_gpu::gimzzy;
+$1
+@done
+(?m)^pub use larp_gpu::gimzzy;
+
+# ------------------------------------------------------------------
+@fix ps5-prompts
+version: 2
+name: Icone PlayStation
+group: Controller
+desc: Simboli PlayStation nelle indicazioni dei comandi, anche con il controller attivo.
+runtime: env LARP_PS5_PROMPTS
+integrated: apps/larp/src/run.rs | LARP_PROMPTS
+@op apps/larp/src/run.rs
+@find
+(?m)^([ \t]*)if !larp_hle::modules::mouselook::enabled\(\)\s*\{\s*return;\s*\}
+@replace
+${1}let mouse_enabled = larp_hle::modules::mouselook::enabled();
+@done
+(?m)^\s*let mouse_enabled = larp_hle::modules::mouselook::enabled\(\);
+@op apps/larp/src/run.rs
+@find
+prompts::hook::install\(image, offsets, prompts::Style::KeyCaps\)
+@replace
+prompts::hook::install(image, offsets, prompts::Style::PlayStation)
+@done
+prompts::hook::install\(image, offsets, (?:prompts::Style::PlayStation|style)\)
+@op apps/larp/src/run.rs
+@find
+(?m)^([ \t]*)unsafe \{ larp_hle::modules::mouselook::install\(image\.base\(\)\) \};
+@replace
+${1}if mouse_enabled {
+${1}    unsafe { larp_hle::modules::mouselook::install(image.base()) };
+${1}}
+@done
+if mouse_enabled\s*\{\s*unsafe \{ larp_hle::modules::mouselook::install\(image\.base\(\)\) \};\s*\}
+@op crates/larp-game/src/prompts/hook.rs
+@find
+if super::controller_pictures\(\)\s*\{\s*return;\s*\}
+@replace
+if super::controller_pictures()
+        && STYLE.get().copied() != Some(Style::PlayStation)
+    {
+        return;
+    }
+@done
+if super::controller_pictures\(\)\s*&& STYLE\.get\(\)\.copied\(\) != Some\(Style::PlayStation\)\s*\{\s*return;\s*\}
+@op apps/larp/src/run.rs optional needs=runtime-module
+@findblock
+    match unsafe { prompts::hook::install(image, offsets, prompts::Style::PlayStation) } {
+        Ok(()) => println!("prompts        keyboard and mouse: hook placed"),
+        Err(refused) => println!("prompts        gamepad pictures: {refused}"),
+    }
+@replace
+    // GIMZZY-FIX:ps5-prompts switch (LARP_PS5_PROMPTS=0: the build's own prompts)
+    let ps5 = larp_hle::gimzzy::switch("LARP_PS5_PROMPTS");
+    if ps5 || mouse_enabled {
+        let style = if ps5 { prompts::Style::PlayStation } else { prompts::Style::KeyCaps };
+        match unsafe { prompts::hook::install(image, offsets, style) } {
+            Ok(()) => println!("prompts        keyboard and mouse: hook placed"),
+            Err(refused) => println!("prompts        gamepad pictures: {refused}"),
+        }
+    }
+@done
+larp_hle::gimzzy::switch\("LARP_PS5_PROMPTS"\)
+
+# ------------------------------------------------------------------
+@fix dualsense-touchpad
+version: 1
+name: Touchpad PS5
+group: Controller
+desc: Il clic del touchpad DualSense corrisponde a VIEW; il tasto Create resta separato.
+runtime: env LARP_TOUCHPAD_VIEW
+integrated: crates/larp-hle/src/modules/gameinput/sdl.rs | \(20, VIEW\)
+@op crates/larp-hle/src/modules/gameinput/sdl.rs
+@find
+(?ms)^(?<p>[ \t]*const BUTTONS: \[\(c_int, u32\); )14(?<m>\] = \[\r?\n)(?<b>(?:(?!^[ \t]*\];).)*?\(14, RIGHT\),[^\r\n]*\r?\n)(?<e>[ \t]*\];)
+@replace
+${p}15${m}${b}    (20, VIEW), // PS5 Touchpad
+${e}
+@done
+\(20, VIEW\), // PS5 Touchpad
+@op crates/larp-hle/src/modules/gameinput/sdl.rs optional needs=runtime-module
+@find
+\.filter\(\|&&\(button, _\)\| \(api\.get_gamepad_button\)\(gamepad, button\)\)
+@replace
+.filter(|&&(button, _)| (button != 20 || larp_gpu::gimzzy::switch("LARP_TOUCHPAD_VIEW")) && (api.get_gamepad_button)(gamepad, button))
+@done
+larp_gpu::gimzzy::switch\("LARP_TOUCHPAD_VIEW"\)
+
+# ------------------------------------------------------------------
+@fix f2-mouse-release
+version: 1
+name: F2: rilascio e cattura del mouse
+group: Mouse
+desc: F2 libera il puntatore e lo riprende; lo stato è condiviso con la cattura del mouse.
+runtime: env LARP_F2_RELEASE
+integrated: crates/larp-hle/src/modules/gameinput/mnk.rs | larp_gpu::cursor_free\(\)
+@op crates/larp-gpu/src/host.rs
+@find
+(?m)^(static FREE_CURSOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new\(false\);)(?!\s*pub fn cursor_is_free\()
+@replace
+$1
+
+pub fn cursor_is_free() -> bool {
+    FREE_CURSOR.load(Ordering::Acquire)
+}
+@done
+pub fn cursor_is_free\(\) -> bool\s*\{\s*FREE_CURSOR\.load\(Ordering::Acquire\)\s*\}
+@op crates/larp-gpu/src/lib.rs
+@find
+(?m)^(pub use host::\{alt_enter, ask_fullscreen, )(?!cursor_is_free, )
+@replace
+${1}cursor_is_free,
+@done
+pub use host::\{[^}]*\bcursor_is_free\b[^}]*\};
+@op crates/larp-hle/src/modules/mouselook.rs
+@find
+(?ms)^[ \t]*let mut released = false;\r?\n[ \t]*let mut f6 = false;\r?\n(?<mid>.*?)^(?<i>[ \t]*)let pressed = down\(0x71\);\s*if pressed && !f6 && our_window\(\)\.is_some\(\)\s*\{\s*released = !released;\s*\}\s*f6 = pressed;\s*let window = our_window\(\)\.filter\(\|_\| !released && !MENU_OPEN\.load\(Relaxed\)\);
+@replace
+${mid}${i}let window = our_window().filter(|_| !larp_gpu::cursor_is_free() && !MENU_OPEN.load(Relaxed));
+@done
+let window = our_window\(\)\.filter\(\|_\|\s*!larp_gpu::cursor_is_free\(\) && !MENU_OPEN\.load\(Relaxed\)\s*\);
+@op crates/larp-gpu/src/host.rs optional needs=runtime-module
+@find
+if message == WM_KEYDOWN && wparam == VK_F2 \{
+@replace
+if message == WM_KEYDOWN && wparam == VK_F2 && crate::gimzzy::switch("LARP_F2_RELEASE") {
+@done
+VK_F2 && crate::gimzzy::switch\("LARP_F2_RELEASE"\)
+
+# ------------------------------------------------------------------
+@fix mouse-capture
+version: 2
+name: Cattura del mouse
+group: Mouse
+desc: Il puntatore resta nella finestra anche giocando con il controller, sincronizzato con F2.
+runtime: env LARP_MOUSE_CAPTURE
+requires: ps5-prompts, f2-mouse-release
+@op crates/larp-hle/src/modules/mouselook.rs
+@find
+(?m)^(pub fn enabled\(\) -> bool\s*\{\s*\*ENABLED\s*\})(?!\s*pub fn start_capture_only\()
+@replace
+$1
+
+pub fn start_capture_only() {
+    if !enabled() {
+        std::thread::spawn(mouse_thread);
+    }
+}
+@done
+pub fn start_capture_only\(\)\s*\{\s*if !enabled\(\)\s*\{\s*std::thread::spawn\(mouse_thread\);\s*\}\s*\}
+@op crates/larp-hle/src/modules/mouselook.rs
+@find
+(?m)^(pub\(crate\) fn sample\(wheel_held: bool\) -> Mouse\s*\{\s*)if !captured\(\) \{
+@replace
+${1}if !enabled() || !captured() {
+@done
+pub\(crate\) fn sample\(wheel_held: bool\) -> Mouse\s*\{\s*if !enabled\(\) \|\| !captured\(\) \{
+@op crates/larp-hle/src/modules/mouselook.rs
+@find
+if message == wm::WM_INPUT && captured\(\) \{
+@replace
+if message == wm::WM_INPUT && enabled() && captured() {
+@done
+if message == wm::WM_INPUT && enabled\(\) && captured\(\) \{
+@op apps/larp/src/run.rs
+@find
+if mouse_enabled\s*\{\s*unsafe \{ larp_hle::modules::mouselook::install\(image\.base\(\)\) \};\s*\}(?!\s*else)
+@replace
+if mouse_enabled {
+        unsafe { larp_hle::modules::mouselook::install(image.base()) };
+    } else {
+        larp_hle::modules::mouselook::start_capture_only();
+    }
+@done
+if mouse_enabled\s*\{\s*unsafe \{ larp_hle::modules::mouselook::install\(image\.base\(\)\) \};\s*\}\s*else\s*(?:if [^{]*)?\{\s*larp_hle::modules::mouselook::start_capture_only\(\);\s*\}
+@op apps/larp/src/run.rs optional needs=runtime-module
+@find
+\}\s*else\s*\{\s*larp_hle::modules::mouselook::start_capture_only\(\);\s*\}
+@replace
+} else if larp_hle::gimzzy::switch("LARP_MOUSE_CAPTURE") {
+        larp_hle::modules::mouselook::start_capture_only();
+    }
+@done
+switch\("LARP_MOUSE_CAPTURE"\)
+
+# ------------------------------------------------------------------
+@fix window-title
+version: 1
+name: Titolo personalizzato della finestra
+group: Finestra
+desc: Sostituisce il titolo del motore (Americas, nome del motore, FPS) con quello scelto nel launcher, per tutta la sessione.
+runtime: launcher game_title
+requires: runtime-module
+@op crates/larp-gpu/src/host.rs|crates/larp-gpu/src/host/meter.rs
+@find
+let text = (?<e>format!\("Americas[^"]*"\)|"(?:Americas|Grand Theft)[^"]*"\.to_string\(\));
+@replace
+let text = crate::gimzzy::caption(${e});
+@done
+let text = crate::gimzzy::caption\(
+@op crates/larp-gpu/src/host.rs
+@find
+(?<a>CreateWindowExW\(\s*WINDOW_EX_STYLE\(0\),\s*CLASS,\s*)(?<t>w!\("[^"]*"\))
+@replace
+${a}crate::gimzzy::initial_title(${t})
+@done
+crate::gimzzy::initial_title\(
+
+# ------------------------------------------------------------------
+@fix window-icons
+version: 1
+name: Icone personalizzate della finestra
+group: Finestra
+desc: Icona della barra del titolo, di Alt+Tab e della barra delle applicazioni scelte nel launcher (file .ico, nessuna ricompilazione).
+runtime: launcher game_icons
+requires: window-title
+@op crates/larp-gpu/src/host.rs
+@find
+(?m)^([ \t]*)hCursor: LoadCursorW\(None, IDC_ARROW\)\?,\r?\n([ \t]*)\.\.Default::default\(\)
+@replace
+${1}hCursor: LoadCursorW(None, IDC_ARROW)?,
+${1}hIcon: LoadIconW(Some(instance.into()), PCWSTR(1usize as *const u16)).unwrap_or_default(),
+${1}hIconSm: LoadIconW(Some(instance.into()), PCWSTR(1usize as *const u16)).unwrap_or_default(),
+${2}..Default::default()
+@done
+hIcon: LoadIconW\(Some\(instance\.into\(\)\), PCWSTR\(1usize as \*const u16\)\)\.unwrap_or_default\(\),\s*hIconSm:
+
+# ------------------------------------------------------------------
+@fix engine-branding
+version: 1
+name: Icona e dati dell'eseguibile del motore
+group: Finestra
+desc: larp.exe con icona GIMZZY e descrizione "GIMZZY build (modified)" (attribuzione richiesta dalla licenza).
+requires: window-icons
+@newfile apps/larp/gimzzy.ico from=gimzzy.ico
+@newfile apps/larp/branding.rc from=branding.rc
+@op apps/larp/build.rs
+@find
+(?m)^([ \t]*)println!\("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA"\);[ \t]*(?=\r?$)
+@replace
+${1}println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
+${1}branding();
+@done
+(?m)^\s*branding\(\);\s*$
+@op apps/larp/build.rs
+@find
+\z
+@replace
+
+/// GIMZZY: the executable's icon and version text (`branding.rc`).
+fn branding() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let res = out.join("branding.res");
+    println!("cargo:rerun-if-changed=branding.rc");
+    println!("cargo:rerun-if-changed=gimzzy.ico");
+    let kits = std::path::Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
+    let rc = std::fs::read_dir(kits)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|v| v.path().join("x64").join("rc.exe"))
+        .filter(|p| p.is_file())
+        .max()
+        .unwrap_or_else(|| std::path::PathBuf::from("rc.exe"));
+    let status = std::process::Command::new(rc)
+        .current_dir(&dir)
+        .arg("/nologo")
+        .arg("/fo")
+        .arg(&res)
+        .arg("branding.rc")
+        .status()
+        .expect("Resource compiler failed");
+    assert!(status.success(), "Branding failed");
+    println!("cargo:rustc-link-arg-bins={}", res.display());
+}
+@done
+(?m)^fn branding\(\)
+
+# ------------------------------------------------------------------
+@fix intro
+version: 1
+name: Introduzione e animazione iniziale
+group: Avvio
+desc: Il filmato iniziale del gioco a ogni avvio (spento: si va subito al gioco con -skipToIIS).
+kind: launcher
+runtime: launcher intro
+
+@fix fullscreen
+version: 1
+name: Avvio a schermo intero
+group: Avvio
+desc: Finestra senza bordi sull'intero monitor all'avvio (Alt+Invio la alterna).
+kind: setting
+runtime: setting fullscreen
+integrated: crates/larp-hle/src/settings.rs|crates/larp-game/src/settings.rs | "fullscreen"

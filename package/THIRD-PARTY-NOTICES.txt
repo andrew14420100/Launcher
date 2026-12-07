@@ -1,0 +1,17 @@
+Third-party components (not covered by GIMZZY's copyright; each keeps its own license)
+
+In the source (source\gimzzy-larp-src.zip):
+- D3D12 Memory Allocator: crates/larp-gpu/d3d12ma/LICENSE.txt and NOTICES.txt
+- NVIDIA Image Scaling: crates/larp-gpu/src/nis/LICENSE.txt
+- Rust crates listed in Cargo.lock, under their own licenses
+
+Beside the program, in bin\:
+- NVIDIA Streamline, DLSS and Reflex: bin/streamline/*license.txt
+- AMD FidelityFX runtime (bin/fsr): AMD's license
+- SDL3 (bin/SDL3.dll): zlib license
+- Microsoft D3D12 Agility SDK (bin/D3D12) and Visual C++ runtime: Microsoft's terms
+- MFG Unlocker by dashdogy, if added by the user (not included): MIT for its own code; it also
+  holds Intel XeSS data under Intel's license. Ship its LICENSE and NOTICE.md with it.
+
+GIMZZY Launcher.exe uses only Microsoft .NET Framework 4.8, part of Windows.
+The launcher's artwork and icon are original, drawn for this package; no third-party images.
