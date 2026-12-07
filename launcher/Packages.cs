@@ -294,8 +294,12 @@ namespace GimzzyLauncher.Packaging
 
         // Folders of bin\ that hold third-party add-ons the user put there: carried over to the new engine.
         public static readonly string[] KeepInBin = { "mfg", "ultrawide" };
+        // Editable engine files live alongside its binaries.
+        internal static readonly string[] BinPreferences = {
+            "bindings.ini", "uw-options.ini", "extra-env.txt", "RTX40MFG-UI.ini", "RTX40MFG-UI-layout.ini"
+        };
         // Top-level names a package never writes: the user's data and the launcher itself (updated from GitHub).
-        public static readonly string[] Protected = { "UserData", "cache", "Game", "GIMZZY Launcher.exe", "GIMZZY Updater.exe", "APPLICA-FIX.exe" };
+        public static readonly string[] Protected = { "UserData", "cache", "Game", "data", "saves", "Salvataggi", "GIMZZY Launcher.exe", "GIMZZY Updater.exe", "APPLICA-FIX.exe" };
         // Settings files at the top: kept as the user left them (options.ini gets only the keys it lacks).
         public static bool IsUserConfig(string rel)
         {
@@ -325,6 +329,47 @@ namespace GimzzyLauncher.Packaging
         public long BinBytes, RootBytes;
         public bool HasAttribution;
         public string Container => string.IsNullOrEmpty(RootPrefix) ? null : RootPrefix.TrimEnd('/');
+    }
+
+    internal static class ReleaseNotes
+    {
+        internal const string V4ArchiveSha256 = "557515531dfead1b4f31aa9c9c2bbf890ce010276a8481dc8a60815eca576978";
+        internal const string V4 = @"GIMZZY larp V4.0.0 - changelog (since 3.0.0)
+
+NEW
+- New F10 look with Settings, Misc, Controls and Extras pages
+- Menu colour + your own background picture
+- FPS cap up to 144 (above 60 not tested), texture cache cap
+- Change every key in F10; right stick on I J K L
+- Restart button
+- F9 full / small / off
+- First person (F6), native ultrawide
+- Ray Reconstruction, HDR10, DLSS model choice
+- DualSense haptics and triggers, optional intro video
+- Settings export/import, send-logs, safe mode, save backups
+
+FIXES
+- Blocky shadows, reflections and lighting on NVIDIA
+- Black/flickering objects, cloud and fade flicker
+- Night outlines, water shaders, foam ring
+- Less DLSS frame gen ghosting; retries when stuck
+- Speckle filter is back
+- Shift only sprints while moving; new default keys
+- One bad line in bindings.ini no longer breaks the keyboard
+
+SPEED AND MEMORY
+- All shaders made first time; later starts only the ones you used
+- Fewer hitches, faster texture loading, less memory kept
+
+OTHER
+- Weather fix on by default. It can move your save's season FORWARD: back up saves!
+- Launcher explains crash codes and offers to zip the log
+- AMD/Intel detection with FSR (not tried on that hardware)
+
+KNOWN ISSUES
+- First start takes many minutes (shader compile)
+- Shop interiors can flicker (FIXED IN V5)
+- Frame gen can stop mid-session; no start at 3440x1440";
     }
 
     public static class PackageInspector
@@ -395,9 +440,15 @@ namespace GimzzyLauncher.Packaging
                 else plan.Ignored.Add((d, "cartella vuota fuori dalla cartella del pacchetto"));
             }
 
-            ReadVersion(plan, scan);
-            ReadNotes(plan, scan);
             CheckEngine(plan, engine);
+            using (var stream = engine.Entry.Open()) ReadVersion(plan, scan, EmbeddedVersion(stream));
+            ReadNotes(plan, scan);
+            if (plan.Notes.Count > 0 && plan.Version != null && plan.Notes[0].StartsWith("GIMZZY", StringComparison.OrdinalIgnoreCase))
+            {
+                var noteVersion = VersionIn.Match(plan.Notes[0]);
+                if (noteVersion.Success && Semver.Compare(noteVersion.Value, plan.Version) != 0)
+                    plan.Warnings.Add("Le note incluse nel pacchetto sono intestate alla versione " + noteVersion.Value + ".");
+            }
             return plan;
         }
 
@@ -427,7 +478,40 @@ namespace GimzzyLauncher.Packaging
         }
 
         // The version from what the package says about itself first, its folder and file name last.
-        static void ReadVersion(PackagePlan plan, ZipScan scan)
+        static readonly string ReleaseNumber = @"[0-9]{1,8}(?:\.[0-9]{1,8}){1,2}(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?";
+        static readonly Regex DeclaredVersion = new Regex(@"\Av?" + ReleaseNumber + @"\z", RegexOptions.IgnoreCase);
+
+        static readonly Regex[] EngineMarkers = {
+            new Regex(@"GIMZZY-FIXES/1;[ -~]{0,4000};END", RegexOptions.CultureInvariant),
+            new Regex(@"GIMZZY ?v(" + ReleaseNumber + @")(?![0-9.])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            new Regex(@"GimzzyLarpSrcV(" + ReleaseNumber + @")[\\/]crates[\\/]larp(?:-core)?(?=[\\/]|[^ -~])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+        };
+
+        // Read build markers as text. No executable is loaded or run.
+        public static string EmbeddedVersion(Stream stream)
+        {
+            var versions = EngineMarkers.Select(_ => new HashSet<string>(StringComparer.OrdinalIgnoreCase)).ToArray();
+            const int overlap = 8192;
+            var bytes = new byte[(1 << 20) + overlap];
+            int keep = 0, read;
+            while ((read = stream.Read(bytes, keep, bytes.Length - keep)) > 0)
+            {
+                int length = keep + read;
+                var text = Encoding.ASCII.GetString(bytes, 0, length);
+                for (int i = 0; i < EngineMarkers.Length; i++)
+                    foreach (Match match in EngineMarkers[i].Matches(text))
+                    {
+                        if (match.Index + match.Length == length) continue;
+                        var value = i == 0 ? Regex.Match(match.Value, @";ver=([^;]+);").Groups[1].Value : match.Groups[1].Value;
+                        if (DeclaredVersion.IsMatch(value)) versions[i].Add(value.TrimStart('v', 'V'));
+                    }
+                keep = Math.Min(overlap, length);
+                Buffer.BlockCopy(bytes, length - keep, bytes, 0, keep);
+            }
+            return versions.Where(set => set.Count == 1).Select(set => set.Single()).FirstOrDefault();
+        }
+
+        static void ReadVersion(PackagePlan plan, ZipScan scan, string engineVersion)
         {
             var found = new List<(string v, string from)>();
             var vi = Find(plan, scan, "version.ini", true);
@@ -436,7 +520,7 @@ namespace GimzzyLauncher.Packaging
                 plan.HasVersionIni = true;
                 var t = ReadText(vi);
                 var m = Regex.Match(t, @"(?m)^\s*version\s*=\s*([^\s;#]+)");
-                if (m.Success) found.Add((m.Groups[1].Value, "bin\\version.ini"));
+                if (m.Success && DeclaredVersion.IsMatch(m.Groups[1].Value)) found.Add((m.Groups[1].Value.TrimStart('v', 'V'), "bin\\version.ini"));
                 var b = Regex.Match(t, @"(?m)^\s*build\s*=\s*(.+?)\s*$"); if (b.Success) plan.Build = b.Groups[1].Value;
                 var fm = Regex.Match(t, @"(?m)^\s*features\s*=\s*(.+?)\s*$");
                 if (fm.Success) plan.Features = fm.Groups[1].Value.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
@@ -447,6 +531,7 @@ namespace GimzzyLauncher.Packaging
                 if (f == null) continue;
                 var m = VersionIn.Match(ReadText(f, 256)); if (m.Success) { found.Add((m.Value, name)); break; }
             }
+            if (engineVersion != null) found.Add((engineVersion, "metadati di bin\\larp.exe"));
             if (!string.IsNullOrEmpty(plan.Container))
             {
                 var m = VersionIn.Match(Last(plan.Container)); if (m.Success) found.Add((m.Value, "cartella \"" + Last(plan.Container) + "\""));
@@ -549,10 +634,17 @@ namespace GimzzyLauncher.Packaging
     // files are written with a copy of what they replace, and any failure puts everything back as it was.
     public static class PackageInstaller
     {
-        public static PackagePlan Prepare(string zip, ZipArchive z)
+        public static PackagePlan Prepare(string zip, ZipArchive z, string verifiedSha256 = null)
         {
-            var scan = SafeZip.Scan(z);
-            return PackageInspector.Inspect(zip, scan);
+            var plan = PackageInspector.Inspect(zip, SafeZip.Scan(z));
+            plan.Sha256 = verifiedSha256;
+            if (Sha256Text.Same(verifiedSha256, ReleaseNotes.V4ArchiveSha256))
+            {
+                plan.Notes = ReleaseNotes.V4.Split('\n').ToList();
+                plan.NotesSource = "changelog pubblicato con lo ZIP verificato";
+                plan.Warnings.RemoveAll(warning => warning.StartsWith("Le note incluse nel pacchetto", StringComparison.Ordinal));
+            }
+            return plan;
         }
 
         public static InstallResult Install(string zip, string expectedSha256, InstallLayout L, Func<bool> engineRunning,
@@ -573,7 +665,7 @@ namespace GimzzyLauncher.Packaging
 
                 using (var z = OpenZip(zip))
                 {
-                    var plan = Prepare(zip, z); plan.Sha256 = actual;
+                    var plan = Prepare(zip, z, actual);
                     var no = veto?.Invoke(plan);
                     if (no != null) throw new PackageException(ProblemKind.Structure, no);
                     if (engineRunning != null && engineRunning()) throw new PackageException(ProblemKind.Busy, "Il gioco è in esecuzione: chiudilo, poi installa il pacchetto.");
@@ -615,7 +707,20 @@ namespace GimzzyLauncher.Packaging
                 if (!File.Exists(Path.Combine(stagedBin, "version.ini")))
                     File.WriteAllText(Path.Combine(stagedBin, "version.ini"), "; Scritto dal launcher all'installazione: il pacchetto non ne conteneva uno.\r\nversion = " + result.Version +
                         "\r\nbuild = " + Path.GetFileName(plan.Zip) + " (SHA-256 " + plan.Sha256.Substring(0, 16) + "…)\r\nfeatures = \r\n", new UTF8Encoding(false));
+                foreach (var name in InstallLayout.BinPreferences)
+                {
+                    var existing = Path.Combine(L.Bin, name);
+                    if (!File.Exists(existing)) continue;
+                    File.Copy(existing, Path.Combine(stagedBin, name), true);
+                    result.KeptUserFiles.Add("bin/" + name);
+                }
                 if (!File.Exists(Path.Combine(stagedBin, "manifest.sha256"))) WriteManifest(stagedBin);
+                if (Sha256Text.Same(plan.Sha256, ReleaseNotes.V4ArchiveSha256))
+                {
+                    var docs = Path.Combine(staging, "root");
+                    Directory.CreateDirectory(docs);
+                    File.WriteAllText(Path.Combine(docs, "CHANGES.txt"), ReleaseNotes.V4, new UTF8Encoding(true));
+                }
                 ct.ThrowIfCancellationRequested();
 
                 // 3. Swap, with a backup of everything that changes.
@@ -663,8 +768,18 @@ namespace GimzzyLauncher.Packaging
         public static string InstalledVersion(InstallLayout L)
         {
             var f = Path.Combine(L.Bin, "version.ini");
-            if (!File.Exists(f)) return "0.0.0";
-            var m = Regex.Match(File.ReadAllText(f), @"(?m)^\s*version\s*=\s*([^\s;#]+)");
+            var m = Regex.Match(File.Exists(f) ? File.ReadAllText(f) : "", @"(?m)^\s*version\s*=\s*([^\s;#]+)");
+            if (m.Success && !new[] { "sconosciuta", "?", "0.0.0" }.Contains(m.Groups[1].Value, StringComparer.OrdinalIgnoreCase))
+                return m.Groups[1].Value;
+            var exe = Path.Combine(L.Bin, "larp.exe");
+            try
+            {
+                if (File.Exists(exe))
+                    using (var stream = File.OpenRead(exe))
+                        return PackageInspector.EmbeddedVersion(stream) ?? (m.Success ? m.Groups[1].Value : "0.0.0");
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             return m.Success ? m.Groups[1].Value : "0.0.0";
         }
 
@@ -728,11 +843,15 @@ namespace GimzzyLauncher.Packaging
             }
         }
 
-        public static void CopyDir(string from, string to)
+        public static void CopyDir(string from, string to, bool overwrite = true)
         {
             Directory.CreateDirectory(to);
             foreach (var d in Directory.EnumerateDirectories(from, "*", SearchOption.AllDirectories)) Directory.CreateDirectory(Path.Combine(to, d.Substring(from.Length + 1)));
-            foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories)) File.Copy(f, Path.Combine(to, f.Substring(from.Length + 1)), true);
+            foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+            {
+                var target = Path.Combine(to, f.Substring(from.Length + 1));
+                if (overwrite || !File.Exists(target)) File.Copy(f, target, overwrite);
+            }
         }
 
         // Every change recorded so it can be undone: bin\ moved aside whole, other files copied before they are replaced.
@@ -758,7 +877,7 @@ namespace GimzzyLauncher.Packaging
                     foreach (var keep in InstallLayout.KeepInBin)
                     {
                         var from = Path.Combine(oldBin, keep);
-                        if (Directory.Exists(from) && !Directory.Exists(Path.Combine(L.Bin, keep))) CopyDir(from, Path.Combine(L.Bin, keep));
+                        if (Directory.Exists(from)) CopyDir(from, Path.Combine(L.Bin, keep), overwrite: false);
                     }
             }
 

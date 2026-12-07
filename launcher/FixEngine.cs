@@ -414,7 +414,8 @@ namespace GimzzyFix
                 }
             }
             var vm = Regex.Match(ascii, @"GIMZZY v(\d+\.\d+(?:\.\d+)?)");
-            e.Version = e.ManifestVersion != null && e.ManifestVersion != "?" ? e.ManifestVersion : vm.Success ? vm.Groups[1].Value : (e.Gimzzy ? "0.1.0" : "?");
+            var buildPath = Regex.Match(ascii, @"GimzzyLarpSrcV([0-9]+\.[0-9]+(?:\.[0-9]+)?)(?:[\\/])crates[\\/]larp(?:-core)?(?=[\\/]|[^ -~])", RegexOptions.IgnoreCase);
+            e.Version = e.ManifestVersion != null && e.ManifestVersion != "?" ? e.ManifestVersion : vm.Success ? vm.Groups[1].Value : buildPath.Success ? buildPath.Groups[1].Value : (e.Gimzzy ? "0.1.0" : "?");
             return e;
         }
         // Fix states as the executable itself declares them; without a manifest, unknown.
@@ -725,6 +726,15 @@ namespace GimzzyFix
             }
         }
 
+        static void RequireCompatibleVersion(FixHome home, EngineInfo current, string candidate)
+        {
+            var ini = Path.Combine(home.Bin, "version.ini");
+            var declared = File.Exists(ini) ? Regex.Match(File.ReadAllText(ini), @"(?m)^\s*version\s*=\s*([0-9]+(?:\.[0-9]+)+)").Groups[1].Value : "";
+            var required = Compare(declared, current.Version) > 0 ? declared : current.Version;
+            if (Compare(candidate, required) < 0)
+                throw new InvalidOperationException("La versione " + candidate + " dei fix è precedente al motore installato (" + required + "). Serve il sorgente della build installata.");
+        }
+
         // Installs a built engine. Refuses an older build than the one installed and anything not GIMZZY.
         public static string Install(FixHome home, string builtExe, string sourceVersion, string reason)
         {
@@ -733,7 +743,8 @@ namespace GimzzyFix
             var neu = EngineInfo.Read(builtExe);
             if (!neu.Gimzzy) throw new InvalidDataException("L'eseguibile compilato non contiene l'attribuzione GIMZZY: non installato.");
             if (neu.Manifest == null) throw new InvalidDataException("L'eseguibile compilato non dichiara i fix: non installato.");
-            if (Compare(sourceVersion, cur.Version) < 0) throw new InvalidOperationException("Il sorgente è della versione " + sourceVersion + ", più vecchia del motore installato (" + cur.Version + "): il motore nuovo non viene sostituito con uno vecchio.");
+            RequireCompatibleVersion(home, cur, sourceVersion);
+            RequireCompatibleVersion(home, cur, neu.Version);
             if (neu.Sha256 == cur.Sha256) return null;
             var backup = Backup(home, reason);
             try
@@ -864,6 +875,7 @@ namespace GimzzyFix
             if (!IsSource(source)) throw new InvalidOperationException("Cartella del sorgente non valida: serve la cartella con Cargo.toml e apps\\larp\\src\\run.rs.");
             say?.Invoke("Analisi del sorgente…");
             var idx = Index(source); r.Fingerprint = Fingerprint(idx); r.Version = SourceVersion(source);
+            if (build && install) RequireCompatibleVersion(home, EngineInfo.Read(home.Larp), r.Version);
             r.Comparison = CompareWithPrevious(home, r.Fingerprint, idx, cat);
             r.Before = FixAnalyzer.Analyze(cat, new SourceTree(source));
             var key = Regex.Replace(r.Version, "[^0-9A-Za-z.]", "") + "-" + r.Fingerprint.Substring(0, 8);

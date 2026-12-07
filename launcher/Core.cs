@@ -245,10 +245,17 @@ namespace GimzzyLauncher
         public static IniFile Load() { return new IniFile(P.OptionsIni, "; Opzioni di avvio del motore GIMZZY, lette a ogni avvio.\n"); }
         public static string Get(string key) { return Load().Get(key, Defaults.ContainsKey(key) ? Defaults[key] : "default"); }
         public static void Set(string key, string value) { var i = Load(); i.Set(key, value); i.Save(); }
-        public static string Validate(IniFile i)
+        public static bool SupportsExtendedFrameRates(string version) { return Semver.Compare(version, "4.0.0") >= 0; }
+        public static string Validate(IniFile i, string engineVersion = null)
         {
             Func<string, string> g = k => (i.Get(k, Defaults[k]) ?? Defaults[k]).ToLowerInvariant();
-            if (!new[] { "30", "40", "60" }.Contains(g("frame_rate"))) return "frame_rate deve essere 30, 40 o 60";
+            var fps = g("frame_rate");
+            if (SupportsExtendedFrameRates(engineVersion ?? Updater.Installed().version))
+            {
+                if (fps != "default" && (!Regex.IsMatch(fps, @"^[0-9]{2,3}$") || !int.TryParse(fps, out int limit) || limit < 30 || limit > 144))
+                    return "frame_rate deve essere default o un numero intero da 30 a 144";
+            }
+            else if (!new[] { "30", "40", "60" }.Contains(fps)) return "frame_rate deve essere 30, 40 o 60";
             if (!Regex.IsMatch(g("stream_budget"), @"^(default|[1-9][0-9]{0,6})$")) return "stream_budget deve essere default o un numero di MB";
             if (!Regex.IsMatch(g("recording_threads"), @"^(default|[5-8])$")) return "recording_threads deve essere default o da 5 a 8";
             if (!Regex.IsMatch(g("audio_gain"), @"^(default|[0-4](\.[0-9]+)?)$")) return "audio_gain deve essere default o da 0 a 4.9";
@@ -528,7 +535,7 @@ namespace GimzzyLauncher
             var env = new Dictionary<string, string>();
             env["LARP_CACHE_DIR"] = cfg.CacheDir;
             env["LARP_DATA_DIR"] = P.Data;
-            env["LARP_FRAME_RATE"] = o("frame_rate");
+            if (o("frame_rate") != "default") env["LARP_FRAME_RATE"] = o("frame_rate");
             if (o("audio_reverb") == "off") env["LARP_DSP_CONVOLVE"] = "0";
             if (o("audio_gain") != "default") env["LARP_DSP_GAIN"] = o("audio_gain");
             if (o("recording_threads") != "default") env["LARP_SUBRENDER_WORKERS"] = o("recording_threads");
@@ -723,7 +730,7 @@ namespace GimzzyLauncher
         public static (string version, string build, List<string> features) Installed()
         {
             var i = new IniFile(P.VersionIni);
-            return (i.Get("version", "0.0.0"), i.Get("build", "?"), (i.Get("features", "") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToList());
+            return (PackageInstaller.InstalledVersion(Layout), i.Get("build", "?"), (i.Get("features", "") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToList());
         }
 
         static void CheckUrl(string url)
