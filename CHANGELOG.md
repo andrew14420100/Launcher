@@ -4,6 +4,13 @@ Versioni del **launcher** (GIMZZY Launcher, GIMZZY Updater, APPLICA-FIX). Le ver
 motore contenuto in `bin` sono indipendenti e compaiono nella pagina Aggiornamenti.
 Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazione [SemVer](https://semver.org/lang/it/).
 
+## [1.3.3] - 2026-12-07
+
+### Correzioni
+- Aggiornamento automatico: in una cartella senza il motore (`bin\larp.exe`) la 1.3.2 si chiudeva al riavvio dopo l'aggiornamento, l'updater rimetteva la versione precedente e questa riscaricava subito la 1.3.2, in un ciclo continuo. Il riavvio dell'updater ora non viene mai fermato.
+- Se una nuova versione non supera il controllo di avvio e viene tolta, il launcher se lo ricorda e non la reinstalla da solo: resta installabile a mano da Aggiornamenti.
+- Senza il motore accanto il launcher si ferma solo se è stato aperto dall'interno dello ZIP. In ogni altra cartella avvisa, indica la cartella e come estrarre il pacchetto completo, poi si apre.
+
 ## [1.3.2] - 2026-12-07
 
 ### Correzioni
