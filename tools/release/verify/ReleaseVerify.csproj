@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Controlla una release con lo stesso codice che il launcher usa sul PC dell'utente. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);SYSLIB0014</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\..\launcher\Packages.cs" Link="Packages.cs" />
+    <Compile Include="..\..\..\launcher\SelfUpdate.cs" Link="SelfUpdate.cs" />
+  </ItemGroup>
+</Project>

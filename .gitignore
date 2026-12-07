@@ -1,0 +1,24 @@
+# Build
+bin/
+obj/
+out/
+dist/
+TestResults/
+*.user
+.vs/
+harness/target/
+
+# Mai nel repository: chiavi, dati utente, file di gioco
+*.pem
+!tools/launcher-signing-public.pem
+*.key
+*.pfx
+*.snk
+.env
+UserData/
+cache/
+Game/
+*.rpf
+*.xvd
+*.xvc
+*.msixvc

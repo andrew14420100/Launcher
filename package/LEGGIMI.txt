@@ -1,4 +1,4 @@
-GIMZZY LAUNCHER 1.2.0 - PACCHETTO PORTATILE (PROGETTO INDIPENDENTE, NON UFFICIALE)
+GIMZZY LAUNCHER 1.3.0 - PACCHETTO PORTATILE (PROGETTO INDIPENDENTE, NON UFFICIALE)
 ==================================================================================
 
 AVVIO
@@ -14,6 +14,7 @@ esterni scelti da te, ad esempio contenuti su un altro disco, sono ricordati com
 
 COSA C'E'
 GIMZZY Launcher.exe  il launcher (WPF, .NET Framework 4.8 incluso in Windows 10/11)
+GIMZZY Updater.exe   installa gli aggiornamenti del launcher quando il launcher si chiude
 APPLICA-FIX.exe      gestione dei fix GIMZZY senza launcher (verifica, applica, ripristina);
                      sostituisce i vecchi file CMD e PS1
 bin\                 il motore larp, build GIMZZY modificata, con DLSS, FSR, Streamline,
@@ -24,6 +25,18 @@ source\              sorgente completo del motore, del launcher e dei fix (GPL-3
 UserData\            creata al primo avvio: impostazioni, log, report, Personalizzazione,
                      Salvataggi (profili e backup) e fix (copie del motore per il ripristino)
 cache\               creata al primo avvio: cache degli shader (spostabile dal launcher)
+
+NOVITA' DELLA 1.3.0
+- Il launcher si aggiorna da solo dalle release di https://github.com/andrew14420100/Launcher:
+  controllo all'avvio, ogni sei ore e con "Verifica aggiornamenti"; download con percentuale e
+  velocita', ripresa dopo un'interruzione, installazione al riavvio, ripristino automatico della
+  versione precedente se la nuova non parte. Disattivabile in Aggiornamenti.
+- Pacchetti del motore: si sceglie lo ZIP cosi' come e' stato scaricato, senza estrarlo. Sono
+  accettati cartelle contenitore con qualunque nome, file nella radice (change-cache.cmd,
+  options.ini, testi) e cartelle vuote. Prima di installare il launcher mostra versione
+  installata e nuova, novita', avvisi e cosa viene conservato.
+- L'hash SHA-256 si puo' incollare con spazi, a capo, maiuscole o il nome del file accanto;
+  integrita', struttura, spazio e sicurezza hanno messaggi d'errore distinti.
 
 NOVITA' DELLA 1.2.0
 - Interfaccia ridisegnata in ogni schermata: Home, barra laterale, barra del titolo, tutte le

@@ -15,12 +15,15 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Xml.Linq;
 using Microsoft.Win32;
+using GimzzyLauncher.Packaging;
 
 namespace GimzzyLauncher
 {
     public static class AppInfo
     {
-        public const string LauncherVersion = "1.2.0";
+        // From Directory.Build.props, the one place the version is written (the release workflow checks the tag against it).
+        public static readonly string LauncherVersion =
+            ((System.Reflection.AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(typeof(AppInfo).Assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute)))?.InformationalVersion ?? "0.0.0";
         public const string Product = "GIMZZY Launcher";
         // The changes of ours an engine update must keep (checked against the update's manifest).
         public static readonly string[] RequiredFeatures =
@@ -749,34 +752,31 @@ namespace GimzzyLauncher
             return file;
         }
 
-        // A package: bin\ with larp.exe and version.ini; nothing outside bin\, no game files.
+        public static InstallLayout Layout => new InstallLayout(P.Root);
+
+        // Why an archive may not be installed for a manifest release; null when it may. The archive itself is read by
+        // PackageInspector, which accepts the shapes packages are really published in.
         public static string ValidatePackage(string zip, Release expect)
         {
-            using (var z = ZipFile.OpenRead(zip))
-            {
-                foreach (var e in z.Entries)
-                {
-                    var n = e.FullName.Replace('/', '\\');
-                    if (n.StartsWith("\\") || n.Contains("..") || n.Contains(":")) return "Percorso non sicuro nel pacchetto: " + e.FullName;
-                    if (!n.StartsWith("bin\\", StringComparison.OrdinalIgnoreCase)) return "Il pacchetto contiene file fuori da bin\\: " + e.FullName;
-                    var ext = Path.GetExtension(n).ToLowerInvariant();
-                    if (ext == ".rpf" || ext == ".xvd" || ext == ".ttpf" || n.EndsWith("game_scarlett_master.exe", StringComparison.OrdinalIgnoreCase)) return "Il pacchetto contiene file di gioco: rifiutato.";
-                }
-                Func<string, ZipArchiveEntry> entry = n => z.Entries.FirstOrDefault(e => e.FullName.Replace('\\', '/').Equals(n, StringComparison.OrdinalIgnoreCase));
-                var larp = entry("bin/larp.exe"); var ver = entry("bin/version.ini");
-                if (larp == null || ver == null) return "Il pacchetto non contiene bin/larp.exe e bin/version.ini.";
-                string vtext; using (var r = new StreamReader(ver.Open())) vtext = r.ReadToEnd();
-                var vm = Regex.Match(vtext, @"(?m)^\s*version\s*=\s*(\S+)");
-                if (expect != null && (!vm.Success || vm.Groups[1].Value != expect.version)) return "La versione nel pacchetto non corrisponde al manifest.";
-                var fm = Regex.Match(vtext, @"(?m)^\s*features\s*=\s*(.+)$");
-                var feats = fm.Success ? fm.Groups[1].Value.Split(',').Select(s => s.Trim()).ToList() : new List<string>();
-                var miss = AppInfo.RequiredFeatures.Where(f => !feats.Contains(f)).ToList();
-                if (miss.Count > 0) return "Il pacchetto non mantiene le nostre modifiche: " + string.Join(", ", miss);
-                byte[] exe; using (var s = larp.Open()) using (var ms = new MemoryStream()) { s.CopyTo(ms); exe = ms.ToArray(); }
-                if (exe.Length < 2 || exe[0] != 'M' || exe[1] != 'Z') return "bin/larp.exe non è un eseguibile valido.";
-                if (Encoding.ASCII.GetString(exe).IndexOf("GIMZZY build", StringComparison.Ordinal) < 0) return "bin/larp.exe non è una build GIMZZY (manca l'attribuzione richiesta).";
-            }
+            try { using (var z = PackageInstaller.OpenZip(zip)) return Veto(PackageInstaller.Prepare(zip, z), expect); }
+            catch (PackageException e) { return e.Message; }
+        }
+
+        // A release announced by a manifest must be the version it claims and keep our changes.
+        static string Veto(PackagePlan plan, Release expect)
+        {
+            if (expect == null) return null;
+            if (plan.Version == null || Semver.Compare(plan.Version, expect.version) != 0)
+                return "La versione nel pacchetto (" + (plan.Version ?? "non dichiarata") + ") non corrisponde a quella annunciata dal manifest (" + expect.version + ").";
+            var miss = AppInfo.RequiredFeatures.Where(f => !plan.Features.Contains(f)).ToList();
+            if (miss.Count > 0) return "Il pacchetto non mantiene le nostre modifiche: " + string.Join(", ", miss) + ".";
             return null;
+        }
+
+        // The original ZIP, its SHA-256 as published, then a transactional install (staging, backup, swap, rollback).
+        public static InstallResult Install(string zip, string sha256, Release expect, Action<InstallProgress> progress = null)
+        {
+            return PackageInstaller.Install(zip, sha256, Layout, Runner.EngineAlreadyRunning, progress, plan => Veto(plan, expect), Log.W);
         }
 
         public static string Backup(string reason)
@@ -789,36 +789,6 @@ namespace GimzzyLauncher
             File.WriteAllLines(Path.Combine(dir, "backup.ini"), new[] { "version = " + inst.version, "build = " + inst.build, "date = " + DateTime.Now.ToString("s"), "reason = " + reason });
             Log.W("backup " + dir);
             return dir;
-        }
-
-        static readonly string[] KeepInBin = { "mfg", "ultrawide" };
-        static void ReplaceBin(string newBin)
-        {
-            foreach (var f in Directory.GetFiles(P.Bin)) File.Delete(f);
-            foreach (var d in Directory.GetDirectories(P.Bin))
-                if (!KeepInBin.Contains(Path.GetFileName(d), StringComparer.OrdinalIgnoreCase)) Directory.Delete(d, true);
-            Util.CopyDir(newBin, P.Bin, false, null, CancellationToken.None);
-        }
-
-        public static string Install(string zip, Release expect)
-        {
-            if (Runner.EngineAlreadyRunning()) throw new InvalidOperationException("Chiudi il gioco prima di aggiornare.");
-            var bad = ValidatePackage(zip, expect);
-            if (bad != null) throw new InvalidDataException(bad);
-            var staging = Path.Combine(P.Updates, "staging");
-            if (Directory.Exists(staging)) Directory.Delete(staging, true);
-            ZipFile.ExtractToDirectory(zip, staging);
-            var backup = Backup("prima dell'aggiornamento a " + (expect != null ? expect.version : Path.GetFileName(zip)));
-            try { ReplaceBin(Path.Combine(staging, "bin")); }
-            catch (Exception e)
-            {
-                Log.W("install failed, restoring: " + e.Message);
-                ReplaceBin(Path.Combine(backup, "bin"));
-                throw new IOException("Installazione non riuscita, ripristinata la versione precedente: " + e.Message);
-            }
-            finally { try { Directory.Delete(staging, true); } catch { } }
-            Log.W("installed " + zip);
-            return backup;
         }
 
         public static List<(string dir, string version, string date, string reason)> Backups()
@@ -837,10 +807,7 @@ namespace GimzzyLauncher
         public static void Restore(string backupDir)
         {
             if (Runner.EngineAlreadyRunning()) throw new InvalidOperationException("Chiudi il gioco prima di ripristinare.");
-            if (!Util.IsUnder(backupDir, P.Backups) || !File.Exists(Path.Combine(backupDir, "bin", "larp.exe"))) throw new InvalidOperationException("Backup non valido.");
-            Backup("prima del ripristino");
-            ReplaceBin(Path.Combine(backupDir, "bin"));
-            Log.W("restored " + backupDir);
+            PackageInstaller.Restore(backupDir, Layout, Log.W);
         }
     }
 

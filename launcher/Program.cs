@@ -32,6 +32,12 @@ namespace GimzzyLauncher
             if (args.Length >= 1 && args[0] == "--engine-icon") { try { var r = EngineIcon.SyncNow(); Console.WriteLine((r ?? "unchanged") + " | " + EngineIcon.State()); return 0; } catch (Exception e) { Console.WriteLine("error: " + e.Message); return 2; } }
             if (args.Length >= 2 && args[0] == "--custom-dump") { Custom.StartupCheck(); File.WriteAllText(args[1], SelfTest.CustomDump(), new UTF8Encoding(false)); return 0; }
 
+            // Started by GIMZZY Updater.exe: confirm that this new version works, or say why the previous one is back.
+            int pu = Array.IndexOf(args, GimzzyLauncher.SelfUpdate.Swap.PostUpdateArg);
+            if (pu >= 0 && pu + 1 < args.Length) Shell.PostUpdateHealthFile = args[pu + 1];
+            int uf = Array.IndexOf(args, GimzzyLauncher.SelfUpdate.Swap.FailedArg);
+            if (uf >= 0 && uf + 1 < args.Length) Shell.UpdateFailedReason = args[uf + 1];
+
             // One launcher per package folder.
             string name = "GimzzyLauncher-" + P.Root.ToLowerInvariant().GetHashCode().ToString("x");
             bool first;
@@ -324,7 +330,7 @@ namespace GimzzyLauncher
             var t0 = DateTime.Now;
             var dl = Updater.Download(r, url, null, CancellationToken.None);
             Ok(File.Exists(dl), "download verificato con SHA-256", Util.Size(new FileInfo(dl).Length));
-            var backup = Updater.Install(dl, r);
+            var backup = Updater.Install(dl, r.sha256, r).BackupDir;
             Ok(Updater.Installed().version == newVer && File.Exists(Path.Combine(backup, "bin", "larp.exe")), "installazione con backup automatico", newVer + ", backup " + Path.GetFileName(backup) + ", " + (DateTime.Now - t0).TotalSeconds.ToString("0") + " s");
             Ok(Runner.MissingEngineFiles().Count == 0 && Runner.RunTool(new[] { "--version" }, new Dictionary<string, string>(), 30000).code == 0, "motore funzionante dopo l'aggiornamento");
             Updater.Restore(backup);

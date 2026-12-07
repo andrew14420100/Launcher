@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Build e test (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Compila launcher, updater e APPLICA-FIX
+        shell: pwsh
+        run: ./launcher/build.ps1 -OutDir out
+      - name: Test (.NET Framework 4.8 e .NET 8)
+        run: dotnet test tests/Launcher.Tests/Launcher.Tests.csproj -c Release --nologo --logger "trx;LogFileName=results.trx"
+      - name: Controlla versione degli eseguibili
+        shell: pwsh
+        run: |
+          [xml]$p = Get-Content Directory.Build.props
+          $want = $p.Project.PropertyGroup.Version
+          foreach ($exe in 'GIMZZY Launcher.exe','GIMZZY Updater.exe','APPLICA-FIX.exe') {
+            $v = (Get-Item "out/$exe").VersionInfo.ProductVersion
+            if ($v -ne $want) { throw "$exe riporta $v, atteso $want" }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-windows
+          path: tests/**/TestResults/*.trx
+          if-no-files-found: ignore
+
+  linux:
+    name: Test (.NET 8, Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Compila (reference assembly net48)
+        run: |
+          dotnet build launcher/GimzzyLauncher.csproj -c Release --nologo
+          dotnet build launcher/ApplicaFix.csproj -c Release --nologo
+          dotnet build updater/GimzzyUpdater.csproj -c Release --nologo
+      - name: Test
+        run: dotnet test tests/Launcher.Tests/Launcher.Tests.csproj -c Release --nologo
+      - name: Script di release
+        run: python3 -m py_compile tools/release/manifest.py

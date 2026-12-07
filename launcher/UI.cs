@@ -110,7 +110,7 @@ namespace GimzzyLauncher
             navButtons["home"].IsChecked = true;
             if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in File di gioco", Game.Ok ? "ok" : "warn");
             Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "home" || current == "diag" || current == "graphics" || current == "input") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
-            W.ContentRendered += (s, e) => { if (!splash) return; Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms"); AutoUpdateCheck(); FixStartup(); };
+            W.ContentRendered += (s, e) => { if (!splash) return; Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms"); LauncherUpdatesStartup(); AutoUpdateCheck(); FixStartup(); };
         }
 
         // ---------- background art (drawn here; no third-party images) ----------
@@ -975,13 +975,6 @@ namespace GimzzyLauncher
         UIElement UpdatesPage()
         {
             var inst = Updater.Installed();
-            var feats = new WrapPanel();
-            foreach (var f in AppInfo.RequiredFeatures) feats.Children.Add(Chip(f, inst.features.Contains(f) ? Ok : Err));
-            var ver = Card("Versione installata", null,
-                Row("Motore GIMZZY", inst.build, T(inst.version, "H2")),
-                Row("Launcher", Custom.LauncherName, T(AppInfo.LauncherVersion, "H2")),
-                T("Modifiche personalizzate richieste a ogni aggiornamento:", "Muted"), feats);
-
             var url = new TextBox { Text = Cfg["update_url", ""], Width = 520 };
             var result = new StackPanel();
             var prog = new ProgressBar { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 4) };
@@ -1000,27 +993,29 @@ namespace GimzzyLauncher
                     result.Children.Add(Buttons(Btn("Scarica e installa " + r.version, () =>
                     {
                         if (Run.Running) { Error("Gioco in esecuzione", "Chiudi il gioco prima di aggiornare."); return; }
-                        prog.Visibility = Visibility.Visible; prog.Value = 0; prog.Maximum = 100;
-                        Bg(() => { var f = Updater.Download(r, src, p => prog.Dispatcher.BeginInvoke(new Action(() => prog.Value = p)), CancellationToken.None); return Updater.Install(f, r); },
-                            b => { prog.Visibility = Visibility.Collapsed; Info("Aggiornamento installato", "GIMZZY " + r.version + " è installato. Backup della versione precedente: " + System.IO.Path.GetFileName(b) + ".\nSalvataggi, impostazioni, shader, cache e personalizzazioni non sono stati toccati."); Show("updates"); FixAfterUpdate(); },
-                            ex => { prog.Visibility = Visibility.Collapsed; Error("Aggiornamento non installato", ex.Message); });
-                    }, true, "")));
+                        if (pkgBusy || luBusy) { Toast("Un'installazione è già in corso", "info"); return; }
+                        prog.Visibility = Visibility.Visible; prog.Value = 0; prog.Maximum = 100; pkgBusy = true;
+                        var report = PkgReporter();
+                        Bg(() => { var f = Updater.Download(r, src, p => prog.Dispatcher.BeginInvoke(new Action(() => prog.Value = p)), CancellationToken.None); return Updater.Install(f, r.sha256, r, report); },
+                            b => { pkgBusy = false; PkgDone(); prog.Visibility = Visibility.Collapsed; Info("Aggiornamento completato", "GIMZZY " + r.version + " è installato. Backup della versione precedente: " + System.IO.Path.GetFileName(b.BackupDir) + ".\nSalvataggi, impostazioni, shader, cache e personalizzazioni non sono stati toccati."); Show("updates"); FixAfterUpdate(); },
+                            ex => { pkgBusy = false; PkgDone(); prog.Visibility = Visibility.Collapsed; PackageError(ex); });
+                    }, true, "")));
             };
             if (PendingUpdate != null) showRelease(PendingUpdate, PendingUpdateUrl);
             long lastTicks; long.TryParse(Cfg["update_last", "0"], out lastTicks);
-            var src = Card("Fonte degli aggiornamenti", "Nel sorgente di GIMZZY non è indicata una fonte ufficiale: inserisci l'indirizzo https del manifest pubblicato da chi mantiene la build (formato in UPDATES-FORMAT.txt). Si installano solo versioni con hash SHA-256 corretto e con tutte le nostre modifiche.",
-                Row("Indirizzo del manifest", null, url),
-                Row("Controlla automaticamente", "Una volta al giorno, all'apertura del launcher." + (lastTicks > 0 ? " Ultimo controllo: " + new DateTime(lastTicks, DateTimeKind.Utc).ToLocalTime().ToString("dd/MM/yyyy HH:mm") + "." : ""), Toggle(Cfg.Flag("update_auto", true), v => Cfg.SetFlag("update_auto", v))),
-                Buttons(Btn("Salva e controlla ora", () =>
-                {
-                    var u = url.Text.Trim(); Cfg["update_url"] = u;
-                    if (u.Length == 0) { Toast("Indirizzo rimosso"); return; }
-                    result.Children.Clear(); result.Children.Add(T("Controllo in corso…", "Muted"));
-                    Bg(() => Updater.Fetch(u), m => { Cfg["update_last"] = DateTime.UtcNow.Ticks.ToString(); var r = Updater.Latest(m); PendingUpdate = r; PendingUpdateUrl = u; showRelease(r, u); },
-                        ex => { result.Children.Clear(); result.Children.Add(Check(false, "Controllo non riuscito", ex.Message)); });
-                }, true, ""),
-                Btn("Installa da file ZIP…", () => InstallFromFile(), false, "")),
-                prog, result);
+            var source = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
+            var st = T("Fonte degli aggiornamenti del motore (facoltativa)", "Body"); st.FontWeight = FontWeights.SemiBold; source.Children.Add(st);
+            source.Children.Add(T("Nel sorgente di GIMZZY non è indicata una fonte ufficiale: se chi mantiene la build pubblica un manifest https (formato in UPDATES-FORMAT.txt), inseriscilo qui. Si installano solo versioni con hash SHA-256 corretto e con tutte le modifiche GIMZZY.", "Muted"));
+            source.Children.Add(Row("Indirizzo del manifest", null, url));
+            source.Children.Add(Row("Controlla automaticamente", "Una volta al giorno, all'apertura del launcher." + (lastTicks > 0 ? " Ultimo controllo: " + new DateTime(lastTicks, DateTimeKind.Utc).ToLocalTime().ToString("dd/MM/yyyy HH:mm") + "." : ""), Toggle(Cfg.Flag("update_auto", true), v => Cfg.SetFlag("update_auto", v))));
+            source.Children.Add(Buttons(Btn("Salva e controlla ora", () =>
+            {
+                var u = url.Text.Trim(); Cfg["update_url"] = u;
+                if (u.Length == 0) { Toast("Indirizzo rimosso"); return; }
+                result.Children.Clear(); result.Children.Add(T("Controllo in corso…", "Muted"));
+                Bg(() => Updater.Fetch(u), m => { Cfg["update_last"] = DateTime.UtcNow.Ticks.ToString(); var r = Updater.Latest(m); PendingUpdate = r; PendingUpdateUrl = u; showRelease(r, u); },
+                    ex => { result.Children.Clear(); result.Children.Add(Check(false, "Controllo non riuscito", ex.Message)); });
+            }, false, "")));
 
             var bl = new StackPanel();
             var backups = Updater.Backups();
@@ -1030,31 +1025,11 @@ namespace GimzzyLauncher
                 var bb = b;
                 bl.Children.Add(Row("Versione " + b.version, (DateTime.TryParse(b.date, out var d) ? d.ToString("dd/MM/yyyy HH:mm") : b.date) + " · " + b.reason,
                     Btn("Ripristina", () => Ask("Ripristinare la versione " + bb.version + "?", "La versione attuale viene salvata in un nuovo backup prima del ripristino. Salvataggi, cache e impostazioni non vengono toccati.",
-                        ("Ripristina", true, () => Bg(() => { Updater.Restore(bb.dir); return true; }, _ => { Info("Ripristino completato", "È di nuovo installata la versione " + bb.version + "."); Show("updates"); })), ("Annulla", false, null)), false, "")));
+                        ("Ripristina", true, () => Bg(() => { Updater.Restore(bb.dir); return true; }, _ => { Info("Ripristino completato", "È di nuovo installata la versione " + bb.version + "."); Show("updates"); FixAfterUpdate(); }, ex => PackageError(ex))), ("Annulla", false, null)), false, "")));
             }
-            var back = Card("Backup e ripristino", "Copie della cartella bin\\ del motore.", bl,
-                Buttons(Btn("Crea backup ora", () => Bg(() => Updater.Backup("manuale"), d => { Toast("Backup creato"); Show("updates"); }), false, ""), Btn("Apri cartella backup", () => Open(P.Backups), false, "")));
-            return PageOf("Aggiornamenti", "Aggiornamenti del motore GIMZZY verificati, con backup e ripristino.", ver, src, back);
-        }
-        void InstallFromFile()
-        {
-            if (Run.Running) { Error("Gioco in esecuzione", "Chiudi il gioco prima di aggiornare."); return; }
-            string file;
-            using (var d = new WinForms.OpenFileDialog { Title = "Pacchetto di aggiornamento GIMZZY", Filter = "Archivio ZIP (*.zip)|*.zip" })
-            { if (d.ShowDialog() != WinForms.DialogResult.OK) return; file = d.FileName; }
-            var box = new TextBox { MaxWidth = 600, Margin = new Thickness(0, 10, 0, 0) };
-            var sp = new StackPanel(); sp.Children.Add(T("Incolla l'hash SHA-256 pubblicato dalla fonte ufficiale del pacchetto: senza corrispondenza esatta non viene installato.", "Body")); sp.Children.Add(box);
-            ShowDialog("Verifica del pacchetto", System.IO.Path.GetFileName(file), sp, 680,
-                ("Verifica e installa", "PrimaryButton", () =>
-                {
-                    var expected = box.Text.Trim().ToLowerInvariant();
-                    Bg(() =>
-                    {
-                        var h = Util.Sha256(file);
-                        if (h != expected) throw new InvalidDataException("Hash non corrispondente: pacchetto non installato.\nAtteso " + expected + "\nCalcolato " + h);
-                        return Updater.Install(file, null);
-                    }, b => { Info("Aggiornamento installato", "Backup della versione precedente: " + System.IO.Path.GetFileName(b)); Show("updates"); FixAfterUpdate(); });
-                }), ("Annulla", "GhostButton", null));
+            var back = Card("Backup e ripristino del motore", "Copie di bin\\ e dei file del pacchetto che un aggiornamento ha sostituito.", bl,
+                Buttons(Btn("Crea backup ora", () => Bg(() => Updater.Backup("manuale"), d => { Toast("Backup creato"); Show("updates"); }), false, ""), Btn("Apri cartella backup", () => Open(P.Backups), false, "")));
+            return PageOf("Aggiornamenti", "Due aggiornamenti indipendenti: il launcher, da GitHub e automatico, e il motore GIMZZY, dal pacchetto ZIP originale.", LauncherCard(), EngineCard(source, prog, result), back);
         }
 
         // ---------- DIAGNOSTICA ----------
