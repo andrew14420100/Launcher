@@ -42,6 +42,7 @@ namespace GimzzyLauncher
             if (PostUpdateHealthFile != null)
             {
                 Swap.ReportHealthy(PostUpdateHealthFile, AppInfo.LauncherVersion);
+                Cfg["launcher_update_trying"] = ""; Cfg["launcher_update_skip"] = "";
                 Cfg["launcher_update_latest"] = AppInfo.LauncherVersion;
                 luState = Lu.Done; luMessage = "Aggiornamento completato: " + Custom.LauncherName + " " + AppInfo.LauncherVersion + ".";
                 Toast("Aggiornamento completato: launcher " + AppInfo.LauncherVersion, "ok");
@@ -50,6 +51,8 @@ namespace GimzzyLauncher
             else if (UpdateFailedReason != null)
             {
                 luState = Lu.Failed; luMessage = UpdateFailedReason;
+                // The version put back would download the same update at once: remember it, so it is installed only by hand.
+                Cfg["launcher_update_skip"] = Cfg["launcher_update_trying", ""]; Cfg["launcher_update_trying"] = "";
                 Error("Aggiornamento non riuscito: versione precedente ripristinata", "Il nuovo launcher non ha superato il controllo di avvio, quindi è stata rimessa la versione " + AppInfo.LauncherVersion + ". Impostazioni, salvataggi e personalizzazioni non sono stati toccati.\n\nDettaglio: " + UpdateFailedReason);
             }
             // At start (after the window is up, so the first frame is not delayed), then every half hour a light check
@@ -64,7 +67,7 @@ namespace GimzzyLauncher
             luTimer.Tick += (s, e) =>
             {
                 if (!Cfg.Flag("launcher_update_auto", true)) return;
-                if (luAvail != null && luState == Lu.Available) { LauncherInstall(true); return; }
+                if (luAvail != null && luState == Lu.Available && !FailedBefore(luAvail)) { LauncherInstall(true); return; }
                 long last; long.TryParse(Cfg["launcher_update_last", "0"], out last);
                 if (DateTime.UtcNow - new DateTime(Math.Max(0, last), DateTimeKind.Utc) >= CheckEvery) LauncherCheck(false);
             };
@@ -85,7 +88,8 @@ namespace GimzzyLauncher
                 if (m == null) { SetLu(Lu.UpToDate, "Il launcher è aggiornato."); if (manual) Toast("Il launcher è aggiornato"); return; }
                 SetLu(Lu.Available, "Nuovo aggiornamento disponibile: versione " + m.Version + ".");
                 Log.W("launcher update available " + m.Version);
-                if (auto) LauncherInstall(true);
+                if (auto && FailedBefore(m)) SetLu(Lu.Available, "La versione " + m.Version + " non ha superato il controllo di avvio ed è stata tolta, quindi non si installa da sola. Puoi installarla con Aggiorna launcher.");
+                else if (auto) LauncherInstall(true);
                 else if (!manual) Toast("Nuovo aggiornamento del launcher: " + m.Version, "info");
             }, ex =>
             {
@@ -97,6 +101,8 @@ namespace GimzzyLauncher
                 if (manual) Error("Verifica degli aggiornamenti non riuscita", ex.Message);
             });
         }
+
+        bool FailedBefore(LauncherManifest m) { return m.Version == Cfg["launcher_update_skip", ""]; }
 
         // Download, verification, waiting for the game to close, then the hand-over to GIMZZY Updater.exe and a restart.
         void LauncherInstall(bool auto)
@@ -177,6 +183,7 @@ namespace GimzzyLauncher
             {
                 SetLu(Lu.Installing, "Installazione aggiornamento");
                 var psi = lu.HandOff(staged, m, Process.GetCurrentProcess().Id, Path.GetFileName(Custom.LauncherExe));
+                Cfg["launcher_update_trying"] = m.Version;
                 Process.Start(psi);
                 Log.W("launcher update " + m.Version + " handed to the updater; restarting");
                 SetLu(Lu.Restarting, "Riavvio del launcher");

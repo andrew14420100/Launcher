@@ -22,18 +22,23 @@ namespace GimzzyLauncher
         public static int Main(string[] args)
         {
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.W("unhandled: " + e.ExceptionObject);
-            // Opened from inside the ZIP, Windows copies only this exe to a temporary folder: without the engine
-            // beside it nothing works, and saves made there would be deleted with that folder.
-            // Command-line modes (self-test, tools) run copies of this exe on purpose and stay as they are.
+            // Without the engine beside it the launcher can do little. Opened from inside the ZIP, Windows copies only
+            // this exe to a temporary folder, and saves made there would go with it: there it stops. Elsewhere it
+            // warns and opens. Command-line modes and the updater's restart (which must confirm the new version,
+            // or the previous one is put back) are never stopped.
             bool cli = args.Length >= 1 && (args[0] == "--selftest" || args[0] == "--engine-icon" || args[0] == "--custom-dump");
-            if (!cli && !File.Exists(P.Larp))
+            bool fromUpdater = args.Contains(GimzzyLauncher.SelfUpdate.Swap.PostUpdateArg) || args.Contains(GimzzyLauncher.SelfUpdate.Swap.FailedArg);
+            if (!cli && !fromUpdater && !File.Exists(P.Larp))
             {
                 bool inTemp = P.Root.StartsWith(Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
-                MessageBox.Show((inTemp ? "Il launcher è stato aperto dall'interno dello ZIP.\n\n" : "Accanto al launcher manca il motore (bin\\larp.exe):\n" + P.Root + "\n\n")
-                    + "Estrai tutto il pacchetto completo (GIMZZY-Launcher-…-FULL-win-x64.zip) in una cartella tua, poi avvia \"GIMZZY Launcher.exe\" dalla cartella estratta.\n\n"
-                    + "Il pacchetto senza FULL contiene solo l'aggiornamento: va estratto sopra un'installazione esistente.",
-                    "GIMZZY Launcher", MessageBoxButton.OK, inTemp ? MessageBoxImage.Information : MessageBoxImage.Warning);
-                return 1;
+                const string how = "Estrai tutto il pacchetto completo (GIMZZY-Launcher-…-FULL-win-x64.zip) in una cartella tua, poi avvia \"GIMZZY Launcher.exe\" dalla cartella estratta: accanto devono esserci le cartelle bin, Game e source.\n\n"
+                    + "Il pacchetto senza FULL contiene solo l'aggiornamento: va estratto sopra un'installazione esistente.";
+                if (inTemp)
+                {
+                    MessageBox.Show("Il launcher è stato aperto dall'interno dello ZIP.\n\n" + how, "GIMZZY Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return 1;
+                }
+                MessageBox.Show("In questa cartella manca il motore (bin\\larp.exe):\n" + P.Root + "\n\nIl launcher si apre, ma il gioco non può partire e le impostazioni grafiche non sono disponibili.\n\n" + how, "GIMZZY Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             try { P.EnsureDirs(); }
             catch (Exception e)

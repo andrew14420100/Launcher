@@ -38,4 +38,19 @@ if (Test-Path (Join-Path $root 'UserData\Salvataggi')) {
     $left = Get-ChildItem (Join-Path $root 'UserData\Salvataggi') -Recurse -File
     if ($left) { throw "Il self-test ha lasciato salvataggi di prova: $($left.Count) file" }
 }
+# The updater's restart after an update must confirm the new version even where the engine is missing:
+# otherwise the previous version is put back and downloads the same update again, round and round.
+$bare = Join-Path $env:RUNNER_TEMP 'Cartella senza motore'
+if (Test-Path $bare) { Remove-Item $bare -Recurse -Force }
+New-Item -ItemType Directory $bare | Out-Null
+$exes | ForEach-Object { Copy-Item $_ $bare }
+$health = Join-Path $bare 'health.txt'
+$p = Start-Process -FilePath (Join-Path $bare 'GIMZZY Launcher.exe') -ArgumentList '--post-update', "`"$health`"" -WorkingDirectory $bare -PassThru
+$until = (Get-Date).AddSeconds(120)
+while (-not (Test-Path $health) -and -not $p.HasExited -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 300 }
+$answer = if (Test-Path $health) { (Get-Content $health -Raw).Trim() } else { $null }
+if (-not $p.HasExited) { $p.Kill() }
+if ($answer -ne "ok $versions") { throw "Riavvio dopo l'aggiornamento senza motore non confermato (risposta: '$answer', uscita: $(if ($p.HasExited) { $p.ExitCode }))" }
+Write-Host "Riavvio dopo l'aggiornamento confermato anche senza motore: $answer"
+
 Write-Host 'Collaudo superato.'
