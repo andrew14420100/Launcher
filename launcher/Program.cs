@@ -24,7 +24,9 @@ namespace GimzzyLauncher
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.W("unhandled: " + e.ExceptionObject);
             // Opened from inside the ZIP, Windows copies only this exe to a temporary folder: without the engine
             // beside it nothing works, and saves made there would be deleted with that folder.
-            if (!File.Exists(P.Larp))
+            // Command-line modes (self-test, tools) run copies of this exe on purpose and stay as they are.
+            bool cli = args.Length >= 1 && (args[0] == "--selftest" || args[0] == "--engine-icon" || args[0] == "--custom-dump");
+            if (!cli && !File.Exists(P.Larp))
             {
                 bool inTemp = P.Root.StartsWith(Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
                 MessageBox.Show((inTemp ? "Il launcher è stato aperto dall'interno dello ZIP.\n\n" : "Accanto al launcher manca il motore (bin\\larp.exe):\n" + P.Root + "\n\n")
