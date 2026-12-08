@@ -209,6 +209,7 @@ namespace GimzzyLauncher.Packaging
 
         // Writes one entry under root: the destination is checked again, the size may not exceed what the entry declares,
         // and the CRC-32 stored in the archive must match what was read.
+        [ThreadStatic] static byte[] copyBuffer;
         public static void Extract(ZipItem item, string root, string relative, Action<long> wrote, CancellationToken ct)
         {
             string rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -218,19 +219,24 @@ namespace GimzzyLauncher.Packaging
             uint crc = 0xFFFFFFFFu; long total = 0;
             try
             {
+                // one buffer per thread for the whole archive, and no second one inside the FileStream: the writes are already
+                // large, and a package of thousands of small files would otherwise allocate two megabytes for each of them
+                var buf = copyBuffer ?? (copyBuffer = new byte[1 << 20]); int n;
                 using (var src = item.Entry.Open())
-                using (var dst = new FileStream(full, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20))
+                using (var dst = new FileStream(full, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, item.Length > (4 << 20) ? FileOptions.SequentialScan : FileOptions.None))
                 {
-                    var buf = new byte[1 << 20]; int n;
+                    if (item.Length > (4 << 20)) dst.SetLength(item.Length);   // the whole file reserved at once: less fragmentation for large files
+                    long written = 0;
                     while ((n = src.Read(buf, 0, buf.Length)) > 0)
                     {
                         ct.ThrowIfCancellationRequested();
                         total += n;
                         if (total > item.Length) throw new PackageException(ProblemKind.Security, "\"" + item.Path + "\" contiene più dati di quanti ne dichiara: archivio manomesso.");
                         crc = Crc32.Update(crc, buf, n);
-                        dst.Write(buf, 0, n);
+                        dst.Write(buf, 0, n); written += n;
                         wrote?.Invoke(n);
                     }
+                    if (dst.Length != written) dst.SetLength(written);
                 }
             }
             catch (InvalidDataException e) { throw new PackageException(ProblemKind.Integrity, "\"" + item.Path + "\" è danneggiato nell'archivio (" + e.Message + "). Scarica di nuovo il pacchetto.", e); }

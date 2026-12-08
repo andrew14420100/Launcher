@@ -629,7 +629,7 @@ namespace GimzzyLauncher
             var fi = new FileInfo(f); (long len, long time, string sha) c;
             lock (shaCache) if (shaCache.TryGetValue(f, out c) && c.len == fi.Length && c.time == fi.LastWriteTimeUtc.Ticks) return c.sha;
             string sha;
-            using (var s = File.OpenRead(f)) using (var h = System.Security.Cryptography.SHA256.Create()) sha = BitConverter.ToString(h.ComputeHash(s)).Replace("-", "").ToLowerInvariant();
+            sha = Util.Sha256(f);
             lock (shaCache) shaCache[f] = (fi.Length, fi.LastWriteTimeUtc.Ticks, sha);
             return sha;
         }

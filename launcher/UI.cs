@@ -365,6 +365,7 @@ namespace GimzzyLauncher
         public void Launch()
         {
             if (Run.Running) { Toast("Il gioco è già in esecuzione"); return; }
+            if (preparingLaunch) return;
             // the engine's files may be half-replaced while an install, a fix or an update works on them
             if (pkgBusy || luBusy || fixBusy || GimzzyLauncher.Packaging.InstallLock.Busy(P.EngineRoot))
             {
@@ -393,21 +394,42 @@ namespace GimzzyLauncher
             }
             DoLaunch();
         }
+        // The saves backup and the engine icon can take seconds (large saves, a large executable): they run off the window's
+        // thread, in order, and the game starts when both are done. A second press meanwhile does nothing.
+        bool preparingLaunch;
         void DoLaunch()
         {
-            try
+            if (preparingLaunch) return;
+            try { pipelinesAtStart = -1; EnsureEngineSettings(); }
+            catch (Exception e) { Log.W("launch: " + e); Error("Avvio non riuscito", e.Message); SetStatus("Avvio non riuscito", "err"); return; }
+            preparingLaunch = true;
+            Toast("Avvio del gioco…", "info");
+            var title = Saves.TitleOf(Game);
+            Bg(() =>
             {
-                pipelinesAtStart = -1;
-                EnsureEngineSettings();
-                try { var b = Saves.AutoBackup(Saves.TitleOf(Game)); lastLaunchBackup = b; if (b != null) Log.W("saves auto backup before launch: " + System.IO.Path.GetFileName(b.File)); }
+                SaveBackup b = null;
+                try { b = Saves.AutoBackup(title); if (b != null) Log.W("saves auto backup before launch: " + System.IO.Path.GetFileName(b.File)); }
                 catch (Exception e) { Log.W("saves auto backup: " + e.Message); }
                 // the chosen game icons go into the engine's executable first (only when something changed)
                 try { var ir = EngineIcon.SyncNow(); if (ir != null) Log.W("engine icon before launch: " + ir); } catch (Exception e) { Log.W("engine icon: " + e.Message); }
+                return b;
+            }, b =>
+            {
+                preparingLaunch = false;
+                lastLaunchBackup = b;
+                StartGame();
+            }, e => { preparingLaunch = false; Error("Avvio non riuscito", e.Message); });
+        }
+        void StartGame()
+        {
+            try
+            {
+                // something may have started on the engine's files while the backup ran
+                if (Run.Running || pkgBusy || luBusy || fixBusy || Runner.EngineAlreadyRunning()) { Toast("Avvio annullato: un'altra operazione è partita sul motore", "warn"); return; }
                 Run.Start(Game, Cfg, Resolution);
                 boostedPids = false;
                 var boost = Booster.Begin(Cfg, Cfg["after_launch", "minimize"] != "close");
                 if (boost.Length > 0) Log.W("game booster: " + boost);
-                Toast("Avvio del gioco…", "info");
                 Gaming(true);
                 var after = Cfg["after_launch", "minimize"];
                 if (after == "minimize") W.WindowState = WindowState.Minimized;

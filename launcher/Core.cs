@@ -163,8 +163,7 @@ namespace GimzzyLauncher
         }
         public static string Sha256(string file)
         {
-            using (var s = File.OpenRead(file)) using (var h = SHA256.Create())
-                return BitConverter.ToString(h.ComputeHash(s)).Replace("-", "").ToLowerInvariant();
+            return GimzzyLauncher.Packaging.Sha256Text.OfFile(file);   // 1 MB sequential reads, not the stream's 4 KB
         }
         public static int CompareVersions(string a, string b)
         {
