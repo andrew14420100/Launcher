@@ -35,6 +35,10 @@ $lines += "avvio_a_caldo_primo_fotogramma_ms_valori = $(($warm | ForEach-Object 
 $lines += "memoria_working_set_mb_mediana = $(Median ($warm | ForEach-Object { $_.working_set_mb }))"
 $lines += "memoria_privata_mb_mediana = $(Median ($warm | ForEach-Object { $_.private_mb }))"
 $lines += "cpu_prime_6_s_dopo_il_primo_fotogramma_ms_mediana = $(Median ($warm | ForEach-Object { $_.cpu_ms }))"
+# where the start goes, part by part (versions that log their start parts)
+foreach ($k in @($warm[0].Keys | Where-Object { $_ -like 'parte_*' } | Sort-Object)) {
+    $lines += "avvio_a_caldo_$($k)_mediana = $(Median ($warm | ForEach-Object { $_[$k] }))"
+}
 
 # where the time and memory go: the same starts with each effects quality forced, to attribute the cost of the glass;
 # the version itself is measured above with its settings as they come (Automatica)

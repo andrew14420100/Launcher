@@ -52,7 +52,7 @@ namespace GimzzyLauncher
                     Btn("Scegli il file…", () => InstallFromFile(), false)));
             };
             fillAvail();
-            var availCard = Card("Pacchetti disponibili", "Si scarica e si installa solo ciò che è cambiato", avail);
+            var availCard = Card("Pacchetti disponibili", "Il launcher arriva firmato; di ogni ZIP vedi contenuto e SHA-256 prima di installarlo", avail);
 
             bool hadLauncherUpdate = luAvail != null; var lastPending = PendingUpdate;
             Action refresh = () =>
@@ -86,7 +86,7 @@ namespace GimzzyLauncher
                     Combo(new[] { ("0", "Senza limite"), ("50", "50 MB/s"), ("20", "20 MB/s"), ("5", "5 MB/s") }, Cfg["download_limit_mb", "0"], v => { Cfg["download_limit_mb"] = v; ReadDownloadOptions(); })),
                 Row("Metti in pausa mentre giochi", "Riprende da dove era rimasto quando chiudi il gioco.",
                     Toggle(Cfg.Flag("download_pause_in_game", true), v => { Cfg.SetFlag("download_pause_in_game", v); ReadDownloadOptions(); })));
-            var page = PageOf("Download", "Pacchetti da scaricare e installare. Si scarica solo ciò che è cambiato, e puoi continuare a usare il launcher.", actPane, availCard, opts);
+            var page = PageOf("Download", "Pacchetti da scaricare e installare. Mentre scarica e installa puoi continuare a usare il launcher.", actPane, availCard, opts);
             if (page is FrameworkElement fe) { fe.Loaded += (s, e) => timer.Start(); fe.Unloaded += (s, e) => timer.Stop(); }
             return page;
         }

@@ -48,6 +48,11 @@ namespace GimzzyLauncher
         // how long each part of the start took, written to the log with the first frame
         readonly Stopwatch startClock = Stopwatch.StartNew(); readonly List<string> startParts = new List<string>();
         void StartPart(string what) { startParts.Add(what + " " + startClock.ElapsedMilliseconds); startClock.Restart(); }
+        // "window 669" -> "parte_window_ms=669", one per line, for the benchmark's per-part medians
+        internal string StartPartsForMeasure()
+        {
+            return string.Concat(startParts.Select(sp => { int i = sp.LastIndexOf(' '); return "parte_" + sp.Substring(0, i).Replace(' ', '_') + "_ms=" + sp.Substring(i + 1) + "\n"; }));
+        }
 
         public Shell(Runner run = null, bool splash = true)
         {

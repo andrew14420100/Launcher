@@ -134,8 +134,10 @@ namespace GimzzyLauncher
             if (b < 1024) return b + " B";
             double v = b; string[] u = { "KB", "MB", "GB", "TB" }; int i = -1;
             do { v /= 1024; i++; } while (v >= 1024 && i < u.Length - 1);
-            return v.ToString(v >= 100 ? "0" : "0.0") + " " + u[i];
+            return v.ToString(v >= 100 ? "0" : "0.0", Italian) + " " + u[i];
         }
+        // sizes are read by people in an Italian interface: 3,4 GB whatever the language of Windows
+        static readonly System.Globalization.CultureInfo Italian = System.Globalization.CultureInfo.GetCultureInfo("it-IT");
         public static long FreeBytes(string path)
         {
             try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))).AvailableFreeSpace; } catch { return -1; }

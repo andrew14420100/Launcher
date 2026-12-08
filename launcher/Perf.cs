@@ -80,16 +80,17 @@ namespace GimzzyLauncher
                     Refresh(engines, "GPU Engine", "Utilization Percentage", n => n.EndsWith("engtype_3D", StringComparison.OrdinalIgnoreCase));
                     if (PerformanceCounterCategory.Exists("GPU Adapter Memory")) Refresh(memory, "GPU Adapter Memory", "Dedicated Usage", n => true);
                 }
-                var perAdapter = new Dictionary<string, double>();
+                // as Task Manager counts it: each engine is the sum of what every process uses on it, the GPU is its busiest engine
+                var perEngine = new Dictionary<string, double>();
                 foreach (var kv in engines.ToList())
                 {
                     float v;
                     try { v = kv.Value.NextValue(); } catch (InvalidOperationException) { kv.Value.Dispose(); engines.Remove(kv.Key); continue; }
-                    var luid = Luid(kv.Key);
-                    perAdapter[luid] = (perAdapter.TryGetValue(luid, out var sum) ? sum : 0) + v;
+                    var engine = Engine(kv.Key);
+                    perEngine[engine] = (perEngine.TryGetValue(engine, out var sum) ? sum : 0) + v;
                 }
                 // no 3D engine in use is a reading too: nothing draws right now
-                s.Gpu = perAdapter.Count == 0 ? 0 : Math.Max(0, Math.Min(1, perAdapter.Values.Max() / 100));
+                s.Gpu = perEngine.Count == 0 ? 0 : Math.Max(0, Math.Min(1, perEngine.Values.Max() / 100));
                 long used = -1;
                 foreach (var kv in memory.ToList())
                 {
@@ -116,12 +117,11 @@ namespace GimzzyLauncher
                 into[n] = pc;
             }
         }
-        // pid_1234_luid_0x00000000_0x0000D1E4_phys_0_eng_0_engtype_3D -> luid_0x00000000_0x0000D1E4
-        static string Luid(string instance)
+        // pid_1234_luid_0x00000000_0x0000D1E4_phys_0_eng_0_engtype_3D -> luid_0x00000000_0x0000D1E4_phys_0_eng_0_engtype_3D
+        internal static string Engine(string instance)
         {
-            int i = instance.IndexOf("luid_", StringComparison.OrdinalIgnoreCase); if (i < 0) return instance;
-            int j = instance.IndexOf("_phys", i, StringComparison.OrdinalIgnoreCase);
-            return j < 0 ? instance.Substring(i) : instance.Substring(i, j - i);
+            int i = instance.IndexOf("luid_", StringComparison.OrdinalIgnoreCase);
+            return i < 0 ? instance : instance.Substring(i);
         }
 
         public void Dispose()
@@ -219,7 +219,7 @@ namespace GimzzyLauncher
             return page;
         }
 
-        static string Gb(long bytes) { return (bytes / 1073741824.0).ToString(bytes >= 10L * 1073741824 ? "0" : "0.0", new System.Globalization.CultureInfo("it-IT")); }
+        static string Gb(long bytes) { return (bytes / 1073741824.0).ToString(bytes >= 10L * 1073741824 ? "0" : "0.0", System.Globalization.CultureInfo.GetCultureInfo("it-IT")); }
 
         // .ring: 78 px, a 6 px track and the reading as an arc from the top, the value in the middle, name and part beside it
         (FrameworkElement root, Action<double, string> set, TextBlock part) PerfRing(string name, string part)

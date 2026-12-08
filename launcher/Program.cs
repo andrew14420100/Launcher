@@ -138,7 +138,7 @@ namespace GimzzyLauncher
                         {
                             t.Stop();
                             var pr = Process.GetCurrentProcess(); pr.Refresh();
-                            File.WriteAllText(outFile, "first_frame_ms=" + ms.ToString("0") + "\nworking_set_mb=" + (pr.WorkingSet64 >> 20) + "\nprivate_mb=" + (pr.PrivateMemorySize64 >> 20) + "\ncpu_ms=" + pr.TotalProcessorTime.TotalMilliseconds.ToString("0") + "\n");
+                            File.WriteAllText(outFile, "first_frame_ms=" + ms.ToString("0") + "\nworking_set_mb=" + (pr.WorkingSet64 >> 20) + "\nprivate_mb=" + (pr.PrivateMemorySize64 >> 20) + "\ncpu_ms=" + pr.TotalProcessorTime.TotalMilliseconds.ToString("0") + "\n" + shell.StartPartsForMeasure());
                             app.Shutdown(0);
                         };
                         t.Start();
