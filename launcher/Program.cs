@@ -370,10 +370,9 @@ namespace GimzzyLauncher
 
         internal static IntPtr LiftSizeCap(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg == 0x0024) // WM_GETMINMAXINFO: ptMaxSize at offset 8, ptMaxTrackSize at offset 24
+            if (msg == 0x0024) // WM_GETMINMAXINFO: ptMaxTrackSize is the fifth POINT, at offset 32
             {
-                System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 8, 8000); System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 12, 8000);
-                System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 24, 8000); System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 28, 8000);
+                System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 32, 8000); System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 36, 8000);
                 handled = true;
             }
             return IntPtr.Zero;
