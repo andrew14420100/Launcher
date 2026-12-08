@@ -742,16 +742,28 @@ namespace GimzzyLauncher
         UIElement FilesPage()
         {
             Game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe);
-            var info = new StackPanel();
-            info.Children.Add(Row("Cartella del gioco", Cfg["game_dir", "Game"] == "Game" ? "Cartella Game del pacchetto (percorso relativo)" : (System.IO.Path.IsPathRooted(Cfg["game_dir", "Game"]) ? "Percorso assoluto (altro disco o cartella esterna)" : "Percorso relativo al pacchetto"),
-                new TextBlock { Text = Game.Dir, Foreground = Brushes.White, FontSize = 13, MaxWidth = 520, TextWrapping = TextWrapping.Wrap }));
-            if (Game.Ok)
-            {
-                info.Children.Add(Check(true, (Game.Title ?? "Titolo") + (Game.Publisher != null ? " · " + Game.Publisher : ""), "Eseguibile " + Game.ExeName + " · TitleId " + Game.TitleId + " · versione " + Game.Version));
-            }
-            else info.Children.Add(Check(false, "Gioco non pronto", Game.Problem));
-            info.Children.Add(Buttons(
-                Btn("Cartella del gioco…", () => { ChooseGameDir(); Show("files"); }, true, "\ue8b7"),
+
+            // Motore installato: what the game starts with, its package checked against its own fingerprints, and a new one from a ZIP
+            var integ = new StackPanel();
+            var engineCard = Card("Motore installato", "Il motore con cui parte il gioco e i file del suo pacchetto.", EngineRow(),
+                Row("Integrità del pacchetto", "Motore, librerie e shader confrontati con le impronte SHA-256 del pacchetto.", Btn("Verifica integrità", () =>
+                {
+                    integ.Children.Clear(); var pb = new ProgressBar { Maximum = 1, Margin = new Thickness(0, 6, 0, 6) }; integ.Children.Add(pb);
+                    Bg(() => Integrity.CheckBin((i, n) => pb.Dispatcher.BeginInvoke(new Action(() => { pb.Maximum = n; pb.Value = i; }))), r =>
+                    {
+                        integ.Children.Clear();
+                        integ.Children.Add(r.bad.Count == 0 ? Check(true, "Integri: " + r.ok + " file su " + r.total, null) : Check(false, r.bad.Count + " problemi su " + r.total + " file", string.Join("\n", r.bad.Take(20)) + "\nEstrai di nuovo il pacchetto o ripristina un backup del motore."));
+                    });
+                })), integ,
+                Row("Importa un port o un motore", "Da un file ZIP. Il launcher ne controlla il contenuto prima di sostituire qualcosa.", Btn("Scegli file ZIP…", () => InstallFromFile(null), true)));
+
+            // File del gioco: the folder, its state, the other ways to point at it, then the checks on its files
+            var where = Cfg["game_dir", "Game"] == "Game" ? "cartella Game del pacchetto" : (System.IO.Path.IsPathRooted(Cfg["game_dir", "Game"]) ? "percorso assoluto" : "percorso relativo al pacchetto");
+            var folder = Row("Cartella del gioco", Game.Dir + " · " + where, Btn("Cambia…", () => { ChooseGameDir(); Show("files"); }));
+            var state = Game.Ok
+                ? Check(true, (Game.Title ?? "Titolo") + (Game.Publisher != null ? " · " + Game.Publisher : ""), "Eseguibile " + Game.ExeName + " · TitleId " + Game.TitleId + " · versione " + Game.Version)
+                : Check(false, "Gioco non pronto", Game.Problem);
+            var ways = Buttons(
                 Btn("Seleziona eseguibile", () =>
                 {
                     using (var d = new WinForms.OpenFileDialog { Title = "Seleziona l'eseguibile compatibile della tua copia autorizzata", Filter = "Eseguibili (*.exe)|*.exe", InitialDirectory = Directory.Exists(Game.Dir) ? Game.Dir : P.Root })
@@ -762,58 +774,42 @@ namespace GimzzyLauncher
                         { Error("Eseguibile non compatibile", "Il file scelto non è indicato in MicrosoftGame.Config accanto a esso come eseguibile per Xbox Series." + (g.Problem != null ? "\n\n" + g.Problem : "")); return; }
                         Cfg.GameDir = dir; Cfg.GameExe = g.ExeName; Game = g; Toast("Eseguibile memorizzato"); Show("files");
                     }
-                }, false, ""),
+                }, false, ""),
                 Btn("Usa la cartella Game del pacchetto", () => { Cfg["game_dir"] = "Game"; Cfg.GameExe = ""; Directory.CreateDirectory(System.IO.Path.Combine(P.Root, "Game")); Show("files"); }),
-                Btn("Apri", () => Open(Game.Dir), false, "")));
-            var contentCard = Card("Gestione contenuti", "La cartella del gioco e il suo eseguibile, memorizzati automaticamente.", info);
-
+                Btn("Apri", () => Open(Game.Dir), false, ""));
             var verifyOut = new StackPanel();
-            var verify = Card("Verifica file", "Controlli eseguiti sui file presenti, senza modificarli.", verifyOut,
-                Buttons(Btn("Verifica file", () =>
+            var verify = Row("Verifica file", "Controlla che i file elencati dal layout del gioco ci siano tutti, senza modificarli.", Btn("Verifica", () =>
+            {
+                if (!Game.Ok) { Error("Gioco non pronto", Game.Problem); return; }
+                verifyOut.Children.Clear(); verifyOut.Children.Add(T("Verifica in corso…", "Muted"));
+                var g = Game;
+                Bg(() => g.CheckLayout(), r =>
                 {
-                    if (!Game.Ok) { Error("Gioco non pronto", Game.Problem); return; }
-                    verifyOut.Children.Clear(); verifyOut.Children.Add(T("Verifica in corso…", "Muted"));
-                    var g = Game;
-                    Bg(() => g.CheckLayout(), r =>
-                    {
-                        verifyOut.Children.Clear();
-                        if (r.layout == null) verifyOut.Children.Add(Check(false, "File di layout assente", "Il contenuto non include un file layout*.xml: verificati solo configurazione ed eseguibile.", true));
-                        else if (r.missing.Count == 0) verifyOut.Children.Add(Check(true, "Tutti i " + r.listed + " file elencati sono presenti", r.layout));
-                        else verifyOut.Children.Add(Check(false, r.missing.Count + " file mancanti su " + r.listed, string.Join("\n", r.missing.Take(30)) + (r.missing.Count > 30 ? "\n…" : "")));
-                    });
-                }, true, ""),
-                Btn("Verifica compatibilità con il motore", () =>
+                    verifyOut.Children.Clear();
+                    if (r.layout == null) verifyOut.Children.Add(Check(false, "File di layout assente", "Il contenuto non include un file layout*.xml: verificati solo configurazione ed eseguibile.", true));
+                    else if (r.missing.Count == 0) verifyOut.Children.Add(Check(true, "Tutti i " + r.listed + " file elencati sono presenti", r.layout));
+                    else verifyOut.Children.Add(Check(false, r.missing.Count + " file mancanti su " + r.listed, string.Join("\n", r.missing.Take(30)) + (r.missing.Count > 30 ? "\n…" : "")));
+                });
+            }));
+            var compat = Row("Compatibilità con il motore", "Il motore prepara e collega l'eseguibile senza avviare il gioco.", Btn("Verifica", () =>
+            {
+                if (!Game.Ok) { Error("Gioco non pronto", Game.Problem); return; }
+                if (Run.Running) { Toast("Chiudi prima il gioco"); return; }
+                verifyOut.Children.Clear(); verifyOut.Children.Add(T("Il motore prepara e collega l'eseguibile senza avviarlo (può richiedere un minuto)…", "Muted"));
+                var g = Game; var env = Runner.BuildEnv(Cfg, Options.Load(), null); var args = Runner.BuildArgs(g.Exe, Cfg, Options.Load(), false);
+                Bg(() => Runner.RunTool(args, env, 180000), r =>
                 {
-                    if (!Game.Ok) { Error("Gioco non pronto", Game.Problem); return; }
-                    if (Run.Running) { Toast("Chiudi prima il gioco"); return; }
-                    verifyOut.Children.Clear(); verifyOut.Children.Add(T("Il motore prepara e collega l'eseguibile senza avviarlo (può richiedere un minuto)…", "Muted"));
-                    var g = Game; var env = Runner.BuildEnv(Cfg, Options.Load(), null); var args = Runner.BuildArgs(g.Exe, Cfg, Options.Load(), false);
-                    Bg(() => Runner.RunTool(args, env, 180000), r =>
-                    {
-                        verifyOut.Children.Clear();
-                        var lines = r.output.Split('\n').Where(l => l.Trim().Length > 0).ToList();
-                        var tips = Runner.Diagnose(r.output);
-                        bool ok = r.code == 0 && tips.Count == 0;
-                        verifyOut.Children.Add(Check(ok, ok ? "Compatibile: il motore ha preparato e collegato l'eseguibile" : "Non compatibile con questa build del motore (codice " + r.code + ")",
-                            ok ? string.Join("\n", lines.Where(x => x.StartsWith("bound") || x.StartsWith("title") || x.StartsWith("console"))) : string.Join("\n", tips.Select(x => "• " + x))));
-                    });
-                }, false, "")));
+                    verifyOut.Children.Clear();
+                    var lines = r.output.Split('\n').Where(l => l.Trim().Length > 0).ToList();
+                    var tips = Runner.Diagnose(r.output);
+                    bool ok = r.code == 0 && tips.Count == 0;
+                    verifyOut.Children.Add(Check(ok, ok ? "Compatibile: il motore ha preparato e collegato l'eseguibile" : "Non compatibile con questa build del motore (codice " + r.code + ")",
+                        ok ? string.Join("\n", lines.Where(x => x.StartsWith("bound") || x.StartsWith("title") || x.StartsWith("console"))) : string.Join("\n", tips.Select(x => "• " + x))));
+                });
+            }));
+            var gameCard = Card("File del gioco", "La cartella del gioco e il suo eseguibile, memorizzati automaticamente.", folder, state, ways, verify, compat, verifyOut);
 
-            var integ = new StackPanel();
-            var engineCard = Card("Componenti del pacchetto", "Motore, librerie NVIDIA/AMD/Microsoft/SDL e shader GIMZZY confrontati con le impronte SHA-256 del pacchetto.", integ,
-                Buttons(Btn("Verifica integrità", () =>
-                {
-                    integ.Children.Clear(); var pb = new ProgressBar { Maximum = 1, Margin = new Thickness(0, 6, 0, 6) }; integ.Children.Add(pb);
-                    Bg(() => Integrity.CheckBin((i, n) => pb.Dispatcher.BeginInvoke(new Action(() => { pb.Maximum = n; pb.Value = i; }))), r =>
-                    {
-                        integ.Children.Clear();
-                        integ.Children.Add(r.bad.Count == 0 ? Check(true, "Integri: " + r.ok + " file su " + r.total, null) : Check(false, r.bad.Count + " problemi su " + r.total + " file", string.Join("\n", r.bad.Take(20)) + "\nEstrai di nuovo il pacchetto o ripristina un backup (Aggiornamenti)."));
-                    });
-                }, true, "")));
-
-            var saves = Card("Salvataggi", "In UserData, separati dal programma: gli aggiornamenti non li toccano.",
-                Row("Salvataggi, profili e backup", null, Btn("Salvataggi", () => Show("saves"), false, "\ue74e")));
-            return PageOf("Motore e file", "Percorsi memorizzati automaticamente: relativi dentro il pacchetto, assoluti per cartelle su altri dischi.", contentCard, verify, engineCard, saves);
+            return PageOf("Motore e file", "Cosa è installato sul disco: motore, file del gioco e backup del motore.", DiskPane(), engineCard, gameCard, BackupLink());
         }
 
         // ---------- SHADER E CACHE ----------
