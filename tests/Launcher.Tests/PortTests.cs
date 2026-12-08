@@ -195,14 +195,118 @@ namespace Launcher.Tests
             var e = Assert.Throws<PackageException>(() => r.Install(zip, sha, prop, null, null, () => true, null));
             Assert.Equal(ProblemKind.Busy, e.Kind);
             Assert.Equal("0.5.0", new PortRegistry(f.Root).Load().Find("larp").Version);
-            // a file of the engine held open by another program (readable, not replaceable): the swap fails and 0.5.0 comes back
-            var held = Path.Combine(r.BinOf(p), "version.ini");
-            using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.Read))
+        }
+
+        // A LARP port 0.5.0 in use, with everything a player has around it: changed options, saves, engine settings, shader cache.
+        static (Fixture f, PortRegistry r, PortEntry p, string zip060, string sha060) LarpInUse()
+        {
+            var f = new Fixture();
+            var r = Registry(f);
+            var (p, _) = Put(r, f.Zip("larp-0.5.0.zip", new (string, object)[] {
+                ("bin/larp.exe", Engine("l05", false, "0.5.0", LarpPort)), ("bin/version.ini", "version = 0.5.0\n"), ("bin/SDL3.dll", "sdl 0.5"),
+                ("bin/shaders/base.pak", "shader di base 0.5"), ("options.ini", "frame_rate = 60\n"), ("LEGGIMI.txt", "0.5.0") }));
+            r.Activate("larp"); Reset(r, f);
+            File.WriteAllText(Options(r), "frame_rate = 30\n; scelta del giocatore\n");
+            f.Write("UserData/data/7952987A/saves/slot1.sav", "progressi");
+            f.Write("UserData/data/7952987A/settings.ini", "upscaler = on\n");
+            f.Write("cache/ports/larp/pipelines/blob.bin", "shader compilato");
+            r.MarkRun(true, "sessione di prova");
+            var zip = f.Zip("larp-0.6.0.zip", new (string, object)[] {
+                ("bin/larp.exe", Engine("l06", false, "0.6.0", LarpPort)), ("bin/version.ini", "version = 0.6.0\n"), ("bin/SDL3.dll", "sdl 0.6"),
+                ("bin/shaders/base.pak", "shader di base 0.6"), ("options.ini", "frame_rate = 60\nhdr = off\n"), ("LEGGIMI.txt", "0.6.0"), ("NOVITA.txt", "novità") });
+            return (f, r, p, zip, Sha256Text.OfFile(zip));
+        }
+
+        static void SamePortAsBefore(Fixture f, PortEntry was, Dictionary<string, string> files)
+        {
+            Assert.Equal(files, f.Snapshot());   // every file of the install, by SHA-256: engine, options, saves, settings, cache
+            var again = new PortRegistry(f.Root).Load();
+            var p = again.Find("larp");
+            Assert.Equal("0.5.0", p.Version); Assert.Equal(was.Sha256, p.Sha256); Assert.Equal("larp.exe", p.Engine); Assert.True(p.Verified);
+            Assert.Equal("larp", again.Active.Id); Assert.False(again.SettingsStale);   // the next start keeps the player's settings
+            var exe = PackageInstaller.EngineIn(again.BinOf(p));
+            Assert.Equal(Path.Combine(again.BinOf(p), "larp.exe"), exe);
+            Assert.True(EngineScanner.Scan(exe, PortRegistry.KnownKeys).HasEnv("LARP_FRAME_RATE"));
+            Assert.Equal(new[] { "run", "C:\\Giochi\\gioco.exe", "--execute" }, PortRegistry.ExpandArgs("run \"{game_exe}\" --execute", "C:\\Giochi\\gioco.exe", "C:\\Giochi"));
+            var leftovers = Directory.EnumerateFileSystemEntries(Path.Combine(again.RootOf(p), "UserData"), "*", SearchOption.AllDirectories)
+                .Where(x => x.Contains("staging-") || x.Contains("bin-non-installato"));
+            Assert.Empty(leftovers);
+        }
+
+        [Fact]
+        public void A_failure_during_the_swap_restores_every_file_and_the_port_updates_afterwards()
+        {
+            var (f, r, p, zip, sha) = LarpInUse();
+            Directory.CreateDirectory(Path.Combine(r.RootOf(p), "NOVITA.txt"));   // a folder where the package puts a file: the swap fails half-way
+            var files = f.Snapshot();
+            using (var z = PackageInstaller.OpenZip(zip)) Assert.Equal(PortMatch.Update, r.Propose(PackageInstaller.Prepare(zip, z, sha)).Match);
+            var e = Assert.Throws<PackageException>(() => Put(r, zip));
+            Assert.Equal(ProblemKind.Install, e.Kind);
+            Assert.Contains("ripristinata e verificata", e.Message);
+            Assert.Contains("coincidono", e.Message);
+            SamePortAsBefore(f, p, files);
+            // once the obstacle is gone the same ZIP installs: nothing of the failed attempt is in the way
+            Directory.Delete(Path.Combine(r.RootOf(p), "NOVITA.txt"));
+            r = new PortRegistry(f.Root).Load();
+            var (now, _) = Put(r, zip);
+            Assert.Equal("0.6.0", now.Version);
+            Assert.Equal("progressi", f.Read("UserData/data/7952987A/saves/slot1.sav"));
+            Assert.Equal("shader compilato", f.Read("cache/ports/larp/pipelines/blob.bin"));
+        }
+
+        [Fact]
+        public void A_file_held_by_another_program_stops_the_update_before_anything_changes()
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return; // sharing locks only exist on Windows
+            var (f, r, p, zip, sha) = LarpInUse();
+            var files = f.Snapshot();
+            var keep = FileLocks.Patience; FileLocks.Patience = TimeSpan.FromSeconds(2);
+            try
             {
-                if (Environment.OSVersion.Platform != PlatformID.Win32NT) return; // file locks only bind on Windows
-                Assert.Throws<PackageException>(() => r.Install(zip, sha, prop, null, null, () => false, null));
+                // held exclusively (an editor, a backup tool) and held for reading (an antivirus scan): both are waited for, then explained
+                foreach (var (rel, share) in new[] { ("version.ini", FileShare.None), ("SDL3.dll", FileShare.Read), (Path.Combine("shaders", "base.pak"), FileShare.ReadWrite) })
+                {
+                    using (new FileStream(Path.Combine(r.BinOf(p), rel), FileMode.Open, FileAccess.Read, share))
+                    {
+                        var e = Assert.Throws<PackageException>(() => Put(r, zip));
+                        Assert.Equal(ProblemKind.Locked, e.Kind);
+                        Assert.Equal("Un file del port è in uso", e.Title);
+                        Assert.Contains(Path.Combine("bin", rel), e.Message);
+                        Assert.Contains("è aperto da", e.Message);
+                        Assert.Contains("Non è stato modificato nulla", e.Message);
+                        Assert.DoesNotContain("process cannot access", e.Message);
+                    }
+                    SamePortAsBefore(f, p, files);
+                    r = new PortRegistry(f.Root).Load();
+                }
             }
-            Assert.Equal("0.5.0", new PortRegistry(f.Root).Load().Find("larp").Version);
+            finally { FileLocks.Patience = keep; }
+        }
+
+        [Fact]
+        public void A_file_let_go_while_the_launcher_waits_does_not_stop_the_update()
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return;
+            var (f, r, p, zip, sha) = LarpInUse();
+            var held = new FileStream(Path.Combine(r.BinOf(p), "version.ini"), FileMode.Open, FileAccess.Read, FileShare.None);
+            var release = System.Threading.Tasks.Task.Delay(1500).ContinueWith(_ => held.Dispose());
+            var (now, result) = Put(r, zip);
+            release.Wait();
+            Assert.Equal("0.6.0", now.Version); Assert.Equal("0.5.0", result.PreviousVersion);
+            Assert.Equal("progressi", f.Read("UserData/data/7952987A/saves/slot1.sav"));
+            Assert.Equal("frame_rate = 30\n; scelta del giocatore\n", File.ReadAllText(Options(r)).Substring(0, "frame_rate = 30\n; scelta del giocatore\n".Length));
+        }
+
+        [Fact]
+        public void A_restore_from_backup_is_checked_file_by_file()
+        {
+            var (f, r, p, zip, sha) = LarpInUse();
+            var files = f.Snapshot();
+            var (now, result) = Put(r, zip);
+            Assert.Equal("0.6.0", now.Version);
+            PackageInstaller.Restore(result.BackupDir, new InstallLayout(r.RootOf(now)));
+            var restored = f.Snapshot().Where(kv => !kv.Key.Contains("ports.json") && !kv.Key.Contains("options-predefinite")).ToDictionary(kv => kv.Key, kv => kv.Value);
+            Assert.Equal(files.Where(kv => !kv.Key.Contains("ports.json") && !kv.Key.Contains("options-predefinite")).ToDictionary(kv => kv.Key, kv => kv.Value), restored);
         }
 
         [Fact]

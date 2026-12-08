@@ -236,10 +236,16 @@ namespace GimzzyLauncher
                     Ask(prop.Existing == null ? "Port installato" : "Aggiornamento completato", msg + "\n\nVuoi giocare con " + port.Display + "?",
                         ("Usa " + port.Name, true, () => SwitchPort(port.Id)), ("Più tardi", false, null));
                 Show("updates");
-            }, ex => { pkgBusy = false; PkgDone(); PackageError(ex); Show("updates"); });
+            }, ex =>
+            {
+                pkgBusy = false; PkgDone(); Show("updates");
+                var pe = ex as PackageException;
+                if (pe != null && pe.Kind == ProblemKind.Locked)
+                    Ask(pe.Title, pe.Message, ("Riprova", true, () => InstallPort(file, sha, prop, engine, args)), ("Annulla", false, null));
+                else PackageError(ex);
+            });
         }
 
-        // After a session: the engine that ran is the one whose settings and saves are in place; a session that lasted verifies it.
         // A free value saved when the field loses focus or Invio is pressed.
         static TextBox Field(string text, Action<string> save)
         {
@@ -251,6 +257,7 @@ namespace GimzzyLauncher
             return box;
         }
 
+        // After a session: the engine that ran is the one whose settings and saves are in place; a session that lasted verifies it.
         void PortAfterSession(int code, TimeSpan dur, string problem)
         {
             try

@@ -21,7 +21,7 @@ using System.Threading;
 
 namespace GimzzyLauncher.Packaging
 {
-    public enum ProblemKind { Integrity, Structure, Security, Space, Busy, Install }
+    public enum ProblemKind { Integrity, Structure, Security, Space, Busy, Install, Locked }
 
     // Errors the user can act on: what kind of problem, a title and a sentence that says what to do.
     public class PackageException : Exception
@@ -41,6 +41,7 @@ namespace GimzzyLauncher.Packaging
                     case ProblemKind.Security: return "Pacchetto rifiutato per sicurezza";
                     case ProblemKind.Space: return "Spazio su disco insufficiente";
                     case ProblemKind.Busy: return "Operazione non possibile adesso";
+                    case ProblemKind.Locked: return "Un file del port è in uso";
                     default: return "Aggiornamento non riuscito";
                 }
             }
@@ -725,6 +726,17 @@ KNOWN ISSUES
 
         static InstallResult Apply(PackagePlan plan, InstallLayout L, Action<InstallProgress> progress, Action<string> log, CancellationToken ct)
         {
+            // 1b. Every file the update replaces must be free: one held by the game, an antivirus or Explorer is waited for, then
+            // the update stops here, before anything changes.
+            var replaced = plan.RootFiles.Select(f => Path.Combine(L.Root, f.rel.Replace('/', Path.DirectorySeparatorChar))).Where(File.Exists).ToList();
+            progress(new InstallProgress("Controllo dei file in uso"));
+            try { FileLocks.WaitFree(new[] { L.Bin }.Concat(replaced), ct); }
+            catch (FileHeldException h)
+            {
+                log("held before install: " + h.Message);
+                throw new PackageException(ProblemKind.Locked, "Aggiornamento non avviato: " + h.Describe(L.Root) + ". Il launcher ha riprovato per " + (int)FileLocks.Patience.TotalSeconds +
+                    " secondi.\n\nNon è stato modificato nulla. Chiudi il gioco o il programma indicato, oppure attendi che l'antivirus finisca la scansione, poi riprova.", h);
+            }
             var result = new InstallResult { Version = plan.Version ?? "sconosciuta", PreviousVersion = InstalledVersion(L) };
             Directory.CreateDirectory(L.Updates); Directory.CreateDirectory(L.Backups);
             CheckWritable(L.Root);
@@ -766,8 +778,9 @@ KNOWN ISSUES
                 }
                 ct.ThrowIfCancellationRequested();
 
-                // 3. Swap, with a backup of everything that changes.
+                // 3. Swap, with a backup of everything that changes and a print of every file of the port to check a rollback against.
                 progress(new InstallProgress("Backup della versione installata"));
+                var before = PortPrint.Of(L, plan.RootFiles.Select(f => f.rel), ct);
                 Directory.CreateDirectory(backup);
                 var tx = new Transaction(L, backup, log);
                 try
@@ -790,11 +803,13 @@ KNOWN ISSUES
                 catch (Exception e)
                 {
                     log("install failed, rolling back: " + e);
-                    string rb;
-                    try { tx.Rollback(); rb = "La versione precedente è stata ripristinata."; }
-                    catch (Exception r) { log("rollback failed: " + r); rb = "Il ripristino automatico non è riuscito: usa Aggiornamenti > Backup e ripristino (copia in " + backup + ")."; }
+                    var rb = UndoAndVerify(tx, before, backup, log);
+                    var held = e as FileHeldException ?? e.InnerException as FileHeldException;
+                    if (held != null)
+                        throw new PackageException(ProblemKind.Locked, "Aggiornamento interrotto: " + held.Describe(L.Root) + " e il launcher ha riprovato per " + (int)FileLocks.Patience.TotalSeconds + " secondi.\n\n" + rb +
+                            "\n\nChiudi il gioco o il programma indicato, oppure attendi che l'antivirus finisca la scansione, poi riprova.", e);
                     var why = e is PackageException pe ? pe.Message : e.Message;
-                    throw new PackageException(ProblemKind.Install, "Aggiornamento non riuscito: " + rb + "\n\nCausa: " + why, e);
+                    throw new PackageException(ProblemKind.Install, "Aggiornamento non riuscito. " + rb + "\n\nCausa: " + why, e);
                 }
                 result.BackupDir = backup;
                 result.BinFiles = plan.BinFiles.Count; result.RootFiles = plan.RootFiles.Count; result.EmptyDirs = plan.EmptyDirs.Count;
@@ -811,7 +826,7 @@ KNOWN ISSUES
         public static string InstalledVersion(InstallLayout L)
         {
             var f = Path.Combine(L.Bin, "version.ini");
-            var m = Regex.Match(File.Exists(f) ? File.ReadAllText(f) : "", @"(?m)^\s*version\s*=\s*([^\s;#]+)");
+            var m = Regex.Match(ReadIfFree(f), @"(?m)^\s*version\s*=\s*([^\s;#]+)");
             if (m.Success && !new[] { "sconosciuta", "?", "0.0.0" }.Contains(m.Groups[1].Value, StringComparer.OrdinalIgnoreCase))
                 return m.Groups[1].Value;
             var exe = EngineIn(L.Bin);
@@ -843,11 +858,18 @@ KNOWN ISSUES
             var vi = Path.Combine(bin, "version.ini");
             if (File.Exists(vi))
             {
-                var m = Regex.Match(File.ReadAllText(vi), @"(?m)^\s*engine\s*=\s*([^;#\r\n]+?)\s*$");
+                var m = Regex.Match(ReadIfFree(vi), @"(?m)^\s*engine\s*=\s*([^;#\r\n]+?)\s*$");
                 if (m.Success && named(m.Groups[1].Value) is string byIni) return byIni;
             }
             var programs = Directory.EnumerateFiles(bin, "*.exe").Where(f => !PackageInspector.IsTool(Path.GetFileName(f))).ToList();
             return programs.Count == 1 ? programs[0] : null;
+        }
+
+        // The text of a small file, or "" when it is missing or another program holds it exclusively.
+        static string ReadIfFree(string file)
+        {
+            try { return File.Exists(file) ? FileLocks.ReadText(file) : ""; }
+            catch (Exception e) when (FileLocks.IsHeld(e)) { return ""; }
         }
 
         public static void WriteManifest(string bin)
@@ -886,6 +908,12 @@ KNOWN ISSUES
                 var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
                 var safety = Path.Combine(L.Backups, Safe(InstalledVersion(L)) + "_" + stamp + "_prima-del-ripristino");
                 Directory.CreateDirectory(safety);
+                var savedRoot = Path.Combine(backupDir, "root");
+                var touched = (Directory.Exists(savedRoot) ? Directory.EnumerateFiles(savedRoot, "*", SearchOption.AllDirectories).Select(f => f.Substring(savedRoot.Length + 1).Replace(Path.DirectorySeparatorChar, '/')) : Enumerable.Empty<string>())
+                    .Concat(File.Exists(Path.Combine(backupDir, "created.txt")) ? File.ReadAllLines(Path.Combine(backupDir, "created.txt")).Where(l => l.Length > 0) : Enumerable.Empty<string>()).ToList();
+                try { FileLocks.WaitFree(new[] { L.Bin }.Concat(touched.Select(r => Path.Combine(L.Root, r.Replace('/', Path.DirectorySeparatorChar)))).Where(x => Directory.Exists(x) || File.Exists(x))); }
+                catch (FileHeldException h) { throw new PackageException(ProblemKind.Locked, "Ripristino non avviato: " + h.Describe(L.Root) + ".\n\nNon è stato modificato nulla: chiudi il programma indicato o attendi la fine della scansione antivirus, poi riprova.", h); }
+                var before = PortPrint.Of(L, touched);
                 var tx = new Transaction(L, safety, log);
                 try
                 {
@@ -904,10 +932,36 @@ KNOWN ISSUES
                 }
                 catch (Exception e)
                 {
-                    try { tx.Rollback(); } catch (Exception r) { log("restore rollback failed: " + r); }
-                    throw new PackageException(ProblemKind.Install, "Ripristino non riuscito, la versione installata non è cambiata: " + e.Message, e);
+                    var rb = UndoAndVerify(tx, before, safety, log);
+                    var held = e as FileHeldException ?? e.InnerException as FileHeldException;
+                    throw new PackageException(held != null ? ProblemKind.Locked : ProblemKind.Install, "Ripristino non riuscito" + (held != null ? ": " + held.Describe(L.Root) : "") + ". " + rb + (held != null ? "" : "\n\nCausa: " + e.Message), e);
                 }
             }
+        }
+
+        // Puts the previous version back, then checks every file of the port against the print taken before: the backup is
+        // removed only when they all match. Returns the sentence for the user.
+        static string UndoAndVerify(Transaction tx, PortPrint before, string backup, Action<string> log)
+        {
+            try { tx.Rollback(); }
+            catch (Exception r)
+            {
+                log("rollback failed: " + r);
+                var h = r as FileHeldException;
+                return "Il ripristino automatico non è riuscito" + (h != null ? " (" + h.Describe(before.Root) + ")" : "") + ": la versione precedente è intatta nella copia " + backup +
+                    ", da rimettere con Aggiornamenti > Backup e ripristino quando il file sarà libero.";
+            }
+            List<string> diff;
+            try { diff = before.Differences(); } catch (Exception v) { diff = new List<string> { "verifica non eseguita: " + v.Message }; }
+            if (diff.Count > 0)
+            {
+                log("rollback incomplete: " + string.Join("; ", diff));
+                return "La versione precedente è stata rimessa, ma " + diff.Count + (diff.Count == 1 ? " file non coincide" : " file non coincidono") + " con quelli di prima (" + string.Join(", ", diff.Take(3)) +
+                    (diff.Count > 3 ? ", …" : "") + "): la copia completa resta in " + backup + " per Aggiornamenti > Backup e ripristino.";
+            }
+            try { Directory.Delete(backup, true); } catch (Exception e) { log("backup after verified rollback not removed: " + e.Message); }
+            log("rollback verified: " + before.Count + " files");
+            return "La versione precedente è stata ripristinata e verificata: tutti i " + before.Count + " file del port coincidono, uno per uno, con quelli di prima.";
         }
 
         public static void CopyDir(string from, string to, bool overwrite = true)
@@ -935,11 +989,11 @@ KNOWN ISSUES
                 bool had = Directory.Exists(L.Bin);
                 if (had)
                 {
-                    Retry(() => Directory.Move(L.Bin, oldBin), "spostare bin\\ nel backup (un file del motore è in uso? chiudi il gioco e gli strumenti aperti su quella cartella)");
-                    undo.Add(() => { if (Directory.Exists(L.Bin)) Directory.Delete(L.Bin, true); Directory.Move(oldBin, L.Bin); });
+                    FileLocks.Retry(() => Directory.Move(L.Bin, oldBin), L.Bin);
+                    undo.Add(() => { SetAside(L.Bin); FileLocks.Retry(() => Directory.Move(oldBin, L.Bin), oldBin); });
                 }
-                else undo.Add(() => { if (Directory.Exists(L.Bin)) Directory.Delete(L.Bin, true); });
-                Retry(() => Directory.Move(newBin, L.Bin), "mettere al suo posto il nuovo bin\\");
+                else undo.Add(() => SetAside(L.Bin));
+                FileLocks.Retry(() => Directory.Move(newBin, L.Bin), newBin);
                 if (had && keepAddOns)
                     foreach (var keep in InstallLayout.KeepInBin)
                     {
@@ -964,15 +1018,15 @@ KNOWN ISSUES
                 {
                     var keep = Path.Combine(backup, "root", rel.Replace('/', Path.DirectorySeparatorChar));
                     Directory.CreateDirectory(Path.GetDirectoryName(keep));
-                    File.Copy(dst, keep, true);
-                    undo.Add(() => File.Copy(keep, dst, true));
+                    FileLocks.Retry(() => File.Copy(dst, keep, true), dst);
+                    undo.Add(() => FileLocks.Retry(() => File.Copy(keep, dst, true), dst));
                 }
-                else { created.Add(rel); undo.Add(() => { if (File.Exists(dst)) File.Delete(dst); }); }
+                else { created.Add(rel); undo.Add(() => FileLocks.Retry(() => { if (File.Exists(dst)) File.Delete(dst); }, dst)); }
                 var tmp = dst + ".nuovo";
                 try
                 {
                     File.Copy(src, tmp, true);
-                    Retry(() => { if (File.Exists(dst)) File.Delete(dst); File.Move(tmp, dst); }, "scrivere " + rel);
+                    FileLocks.Retry(() => { if (File.Exists(dst)) File.Delete(dst); File.Move(tmp, dst); }, dst);
                 }
                 finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
             }
@@ -983,9 +1037,9 @@ KNOWN ISSUES
                 if (!File.Exists(dst)) return;
                 var keep = Path.Combine(backup, "root", rel.Replace('/', Path.DirectorySeparatorChar));
                 Directory.CreateDirectory(Path.GetDirectoryName(keep));
-                File.Copy(dst, keep, true);
-                File.Delete(dst);
-                undo.Add(() => File.Copy(keep, dst, true));
+                FileLocks.Retry(() => File.Copy(dst, keep, true), dst);
+                FileLocks.Retry(() => File.Delete(dst), dst);
+                undo.Add(() => FileLocks.Retry(() => File.Copy(keep, dst, true), dst));
             }
 
             // options.ini stays the user's: only keys the new package adds are appended, with their comments.
@@ -1039,7 +1093,17 @@ KNOWN ISSUES
                     try { undo[i](); } catch (Exception e) { first = first ?? e; log("undo: " + e.Message); }
                 }
                 if (first != null) throw first;
-                try { Directory.Delete(backup, true); } catch { }
+            }
+
+            // A half-installed bin\ is moved out of the way (never deleted while something may still hold one of its files),
+            // then removed if it can be.
+            void SetAside(string dir)
+            {
+                if (!Directory.Exists(dir)) return;
+                var aside = Path.Combine(backup, "bin-non-installato");
+                if (Directory.Exists(aside)) Directory.Delete(aside, true);
+                FileLocks.Retry(() => Directory.Move(dir, aside), dir);
+                try { Directory.Delete(aside, true); } catch (Exception e) { log("set aside, not removed: " + e.Message); }
             }
 
             string Full(string rel)
@@ -1048,17 +1112,40 @@ KNOWN ISSUES
                 if (!SafeZip.IsUnder(full, L.Root)) throw new PackageException(ProblemKind.Security, "Percorso fuori dalla cartella del launcher: " + rel);
                 return full;
             }
+        }
+    }
 
-            // Antivirus scanners and Explorer briefly hold new files: a few short retries before giving up.
-            static void Retry(Action a, string what)
+    // The files an update can touch: all of bin\ and the package's files beside it, with their SHA-256 (absent ones too).
+    public sealed class PortPrint
+    {
+        public readonly string Root;
+        readonly FolderPrint bin;
+        readonly Dictionary<string, string> beside = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        PortPrint(string root, FolderPrint b) { Root = root; bin = b; }
+        public int Count => bin.Files.Count + beside.Count(kv => kv.Value != null);
+
+        public static PortPrint Of(InstallLayout L, IEnumerable<string> rels, CancellationToken ct = default(CancellationToken))
+        {
+            var p = new PortPrint(L.Root, FolderPrint.Of(L.Bin, ct));
+            foreach (var rel in rels.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                for (int i = 0; ; i++)
-                {
-                    try { a(); return; }
-                    catch (Exception e) when ((e is IOException || e is UnauthorizedAccessException) && i < 6) { Thread.Sleep(250 * (i + 1)); }
-                    catch (Exception e) { throw new IOException("Impossibile " + what + ": " + e.Message, e); }
-                }
+                var f = Path.Combine(L.Root, rel.Replace('/', Path.DirectorySeparatorChar));
+                p.beside[rel] = File.Exists(f) ? FileLocks.Retry(() => FolderPrint.Hash(f), f, ct) : null;
             }
+            return p;
+        }
+
+        public List<string> Differences()
+        {
+            var d = bin.Differences("bin" + Path.DirectorySeparatorChar);
+            foreach (var kv in beside)
+            {
+                var f = Path.Combine(Root, kv.Key.Replace('/', Path.DirectorySeparatorChar));
+                if (kv.Value == null) { if (File.Exists(f)) d.Add("in più " + kv.Key); }
+                else if (!File.Exists(f)) d.Add("manca " + kv.Key);
+                else if (FolderPrint.Hash(f) != kv.Value) d.Add("diverso " + kv.Key);
+            }
+            return d;
         }
     }
 
