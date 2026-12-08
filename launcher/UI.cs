@@ -830,10 +830,13 @@ namespace GimzzyLauncher
             var sizes = new StackPanel(); sizes.Children.Add(Loading("Calcolo dello spazio occupato…"));
             var total = T("", "Body");
             var checks = new Dictionary<string, CheckBox>();
-            Bg(() => CacheParts.Select(p => (p, Util.DirSize(System.IO.Path.Combine(dir, p.dir)))).ToList(), list =>
+            var hero = CacheHero();
+            Bg(() => (CacheParts.Select(p => (p, Util.DirSize(System.IO.Path.Combine(dir, p.dir)))).ToList(), NewestFile(System.IO.Path.Combine(dir, "pipelines"))), res =>
             {
+                var list = res.Item1;
                 sizes.Children.Clear();
                 long sum = list.Sum(x => x.Item2.bytes); long max = Math.Max(1, list.Max(x => x.Item2.bytes));
+                hero.show(sum, Util.FreeBytes(dir), list.First(x => x.p.dir == "pipelines").Item2.files, res.Item2);
                 total.Text = "Totale " + Util.Size(sum) + " · liberi sul disco " + Util.Size(Util.FreeBytes(dir));
                 foreach (var x in list)
                 {
@@ -873,7 +876,7 @@ namespace GimzzyLauncher
             var pipe = T(Run.Running ? "" : "Il monitoraggio è attivo mentre il gioco è in esecuzione.", "Muted"); var st = T("", "Body");
             if (Run.Running) StartLive(st, pipe);
             var mon = Card("Monitoraggio della compilazione", "Conteggio delle pipeline compilate durante la sessione.", st, pipe);
-            return PageOf("Shader e cache", "La cache rende i caricamenti successivi più rapidi; i dati sono riutilizzati a ogni avvio.", where, mon, Wide(clean), Wide(opts));
+            return PageOf("Shader e cache", "Gli shader si compilano al primo avvio e restano in cache: svuotarla allunga il prossimo avvio.", hero.pane, where, mon, Wide(clean), Wide(opts));
         }
         void MoveCache(ProgressBar prog, TextBlock text)
         {

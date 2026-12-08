@@ -32,7 +32,7 @@
     <Reference Include="Microsoft.CSharp" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="Core.cs;UI.cs;Program.cs;FixEngine.cs;Custom.cs;Saves.cs;Pages.cs;Session.cs;Design.cs;SelfTest2.cs;GraphicsDiag.cs;Packages.cs;SelfUpdate.cs;LauncherUpdates.cs;Shell2.cs;Home4D.cs;Perf.cs;PerfCards.cs;Boost.cs;BenchResult.cs;Profiles.cs;ProfilePane.cs;InputHero.cs;PlayFlow.cs;UpdateTrack.cs;SavesTimeline.cs;Downloads.cs;Look.cs;Motion.cs;World.cs;Glass.cs;Icons.cs;Chrome.cs;Keys.cs;Ports.cs;PortsUi.cs;FileLocks.cs;SelfTestPorts.cs" />
+    <Compile Include="Core.cs;UI.cs;Program.cs;FixEngine.cs;Custom.cs;Saves.cs;Pages.cs;Session.cs;Design.cs;SelfTest2.cs;GraphicsDiag.cs;Packages.cs;SelfUpdate.cs;LauncherUpdates.cs;Shell2.cs;Home4D.cs;Perf.cs;PerfCards.cs;Boost.cs;BenchResult.cs;Profiles.cs;ProfilePane.cs;InputHero.cs;PlayFlow.cs;UpdateTrack.cs;SavesTimeline.cs;CacheHero.cs;Downloads.cs;Look.cs;Motion.cs;World.cs;Glass.cs;Icons.cs;Chrome.cs;Keys.cs;Ports.cs;PortsUi.cs;FileLocks.cs;SelfTestPorts.cs" />
     <EmbeddedResource Include="MainWindow.xaml" LogicalName="MainWindow.xaml" />
     <EmbeddedResource Include="..\tools\gimzzy.ico" LogicalName="app.ico" />
     <EmbeddedResource Include="..\distribution\bin\settings-template.ini" LogicalName="settings-template.ini" />
