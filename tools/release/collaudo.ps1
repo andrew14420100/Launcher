@@ -33,7 +33,14 @@ $reportPath = Join-Path (Get-Location) $Report
 $p = Start-Process -FilePath $exes[0] -ArgumentList '--selftest', "`"$reportPath`"" -WorkingDirectory $root -PassThru
 if (-not $p.WaitForExit($TimeoutMinutes * 60 * 1000)) { $p.Kill(); throw "Self-test oltre $TimeoutMinutes minuti" }
 if (Test-Path $reportPath) { Get-Content $reportPath | Write-Host }
-if ($p.ExitCode -ne 0) { throw "Self-test del launcher non superato (codice $($p.ExitCode))" }
+if ($p.ExitCode -ne 0) {
+    Get-ChildItem (Join-Path $root 'UserData\logs') -File -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
+        Write-Host "== $($_.FullName)"; Get-Content $_.FullName -Tail 80 | Write-Host
+    }
+    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '.NET Runtime', 'Application Error'; StartTime = (Get-Date).AddMinutes(-30) } -MaxEvents 3 -ErrorAction SilentlyContinue |
+        ForEach-Object { Write-Host "== evento $($_.ProviderName)"; Write-Host $_.Message }
+    throw "Self-test del launcher non superato (codice $($p.ExitCode))"
+}
 if (Test-Path (Join-Path $root 'UserData\Salvataggi')) {
     $left = Get-ChildItem (Join-Path $root 'UserData\Salvataggi') -Recurse -File
     if ($left) { throw "Il self-test ha lasciato salvataggi di prova: $($left.Count) file" }

@@ -42,13 +42,24 @@ namespace GimzzyLauncher
             get
             {
                 if (ports != null) return ports;
+                // Building the registry must not reach P.Ports again (P.Port, P.FixRoot, Updater…): that would recurse until
+                // the stack is gone and the process ends without a word.
+                if (buildingPorts) throw new InvalidOperationException("registro dei port usato mentre viene creato");
+                buildingPorts = true;
+                try { return ports = BuildPorts(); } finally { buildingPorts = false; }
+            }
+        }
+        static bool buildingPorts;
+        static PortRegistry BuildPorts()
+        {
+            {
                 var r = new PortRegistry(Root) { Log = Log.W };
                 if (PortRegistry.KnownKeys.Count == 0) PortRegistry.KnownKeys.AddRange(EngineSettings.BuiltInKeys());
                 if (PortRegistry.KnownNames.Count == 0)
-                    PortRegistry.KnownNames.AddRange(Options.ReadAs.Values.Concat(Options.Reserved).Concat(Custom.EnvNames).Concat(FixSwitches.Map.Select(m => m.env))
+                    PortRegistry.KnownNames.AddRange(Options.ReadAs.Values.Concat(Options.Reserved).Concat(Custom.EnvNames)
                         .Concat(new[] { "LARP_KEY_ICONS", "LARP_PROMPTS", "--execute" }).Where(n => !string.IsNullOrEmpty(n)).Distinct());
                 try { r.Load(); } catch (Exception e) { Log.W("ports: " + e.Message); }
-                return ports = r;
+                return r;
             }
         }
         public static PortEntry Port => Ports.Active;
