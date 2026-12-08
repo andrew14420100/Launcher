@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -249,6 +249,9 @@ namespace GimzzyLauncher
         {
             if (SystemParameters.HighContrast) { why = "contrasto elevato attivo"; return "opaco"; }
             if ((RenderCapability.Tier >> 16) < 2) { why = "la scheda video non accelera il disegno della finestra"; return "leggero"; }
+            // WPF reports tier 2 on Windows' own software renderer too: a display without a vendor driver draws on the CPU
+            var adapter = PrimaryAdapter();
+            if (adapter != null && SoftwareAdapters.Any(a => adapter.IndexOf(a, StringComparison.OrdinalIgnoreCase) >= 0)) { why = "scheda video senza driver del produttore (" + adapter + ")"; return "leggero"; }
             if (SystemParameters.IsRemoteSession) { why = "desktop remoto"; return "leggero"; }
             try
             {
@@ -256,7 +259,35 @@ namespace GimzzyLauncher
                 if (ps.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline && ps.BatteryChargeStatus != System.Windows.Forms.BatteryChargeStatus.NoSystemBattery) { why = "a batteria"; return "leggero"; }
             }
             catch (Exception e) { Log.W("power status: " + e.Message); }
-            why = "accelerazione della scheda video disponibile"; return "liquido";
+            why = "accelerazione della scheda video disponibile" + (adapter != null ? " (" + adapter + ")" : ""); return "liquido";
+        }
+        static readonly string[] SoftwareAdapters = { "Basic Display", "Basic Render", "Hyper-V Video", "Remote Display", "Standard VGA" };
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        struct DisplayDevice
+        {
+            public int cb;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 128)] public string String;
+            public int Flags;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 128)] public string Id;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 128)] public string Key;
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern bool EnumDisplayDevices(string device, int index, ref DisplayDevice dd, int flags);
+        // the adapter that drives the primary display, as Windows names it (no WMI: this runs during start)
+        internal static string PrimaryAdapter()
+        {
+            try
+            {
+                for (int i = 0; i < 16; i++)
+                {
+                    var dd = new DisplayDevice { cb = System.Runtime.InteropServices.Marshal.SizeOf(typeof(DisplayDevice)) };
+                    if (!EnumDisplayDevices(null, i, ref dd, 0)) break;
+                    if ((dd.Flags & 4) != 0) return dd.String;   // DISPLAY_DEVICE_PRIMARY_DEVICE
+                }
+            }
+            catch (Exception e) { Log.W("display adapter: " + e.Message); }
+            return null;
         }
         internal bool ReduceTransparency => Cfg.Flag("transp", false);
 

@@ -1077,14 +1077,19 @@ namespace GimzzyLauncher
             };
             lines.Add("giro 0 " + mem());
             var sw = Stopwatch.StartNew(); int shown = 0;
+            var built = new List<(string key, WeakReference page)>();
             for (int r = 1; r <= rounds; r++)
             {
                 foreach (var p in Pages)
                 {
                     Show(p.key); shown++;
+                    if (pageHost.Children.Count > 0) built.Add((p.key, new WeakReference(pageHost.Children[0])));
                     for (var until = DateTime.Now.AddMilliseconds(250); DateTime.Now < until; ) { Pump(); Thread.Sleep(15); }
                 }
-                lines.Add("giro " + r + " " + mem());
+                var m = mem();
+                // pages that were left but are still reachable: anything beyond the one on screen is held by something
+                built.RemoveAll(b => !b.page.IsAlive);
+                lines.Add("giro " + r + " " + m + " pagine_vive=" + built.Count + (built.Count > 1 ? " (" + string.Join(", ", built.GroupBy(b => b.key).Select(g => g.Key + "×" + g.Count())) + ")" : ""));
             }
             lines.Add("pagine_aperte=" + shown + " ms_per_pagina=" + (sw.ElapsedMilliseconds / Math.Max(1, shown)));
             File.WriteAllLines(file, lines);
