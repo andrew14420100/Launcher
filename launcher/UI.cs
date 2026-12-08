@@ -45,13 +45,19 @@ namespace GimzzyLauncher
             ("custom", "\ue771", "Personalizzazione", null), ("about", "\ue946", "Informazioni", null),
         };
 
+        // how long each part of the start took, written to the log with the first frame
+        readonly Stopwatch startClock = Stopwatch.StartNew(); readonly List<string> startParts = new List<string>();
+        void StartPart(string what) { startParts.Add(what + " " + startClock.ElapsedMilliseconds); startClock.Restart(); }
+
         public Shell(Runner run = null, bool splash = true)
         {
             if (run != null) Run = run;
+            startParts.Add("before the window " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0"));
             string xaml;
             using (var s = typeof(Shell).Assembly.GetManifestResourceStream("MainWindow.xaml")) using (var r = new StreamReader(s)) xaml = r.ReadToEnd();
             try { xaml = Custom.ApplyColors(xaml); } catch (Exception e) { Log.W("colors: " + e.Message); }
             W = (Window)XamlReader.Parse(xaml);
+            StartPart("window");
             // first of the window's handlers: nothing else at start may hold back the confirmation of an update
             W.Loaded += (s, e) => { if (splash) ConfirmLauncherUpdate(); };
             pageHost = (Grid)W.FindName("PageHost"); nav = (StackPanel)W.FindName("Nav");
@@ -74,7 +80,8 @@ namespace GimzzyLauncher
 
             sideCol = (ColumnDefinition)W.FindName("SideCol");
             Motion.Mode = Cfg["motion", Cfg.Flag("animations", true) ? "full" : "none"];
-            BuildWorld(); BuildChrome(); ApplyBranding(); BuildRail(); SetupGlass(); SetupNotes();
+            BuildWorld(); StartPart("world");
+            BuildChrome(); ApplyBranding(); BuildRail(); SetupGlass(); SetupNotes(); StartPart("chrome");
             if (Custom.LastDrop.applied != null && Custom.LastDrop.applied.Count > 0) Note("ok", "Immagini aggiornate dalla cartella Immagini", string.Join(", ", Custom.LastDrop.applied), "custom");
             if (Custom.LastDrop.problems != null) foreach (var pr in Custom.LastDrop.problems) Note("warn", "Un file della cartella Immagini non è stato usato", pr, "custom");
             W.Loaded += (s, e) => { DrawRibbons(); if (splash) Splash(); };
@@ -96,12 +103,13 @@ namespace GimzzyLauncher
             Run.Exited += OnEngineExit;
             if (run == null) try { Run.AttachExisting(); } catch (Exception ex) { Log.W("attach: " + ex.Message); }
             SetupRunUi();
-            Game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe);
+            Game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe); StartPart("game");
             try { if (!Run.Running) EnsureEngineSettings(); if (P.Port != null) VerifySoon(P.Port); } catch (Exception ex) { Log.W("ports at start: " + ex.Message); }
-            Show("home");
+            StartPart("ports");
+            Show("home"); StartPart("home");
             if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in Motore e file", Game.Ok ? "ok" : "warn");
             Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "home" || current == "diag" || current == "graphics" || current == "input") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
-            W.ContentRendered += (s, e) => { if (!splash) return; Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms"); LauncherUpdatesStartup(); AutoUpdateCheck(); FixStartup(); };
+            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("layout and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + ")"); LauncherUpdatesStartup(); AutoUpdateCheck(); FixStartup(); };
         }
 
         // ---------- navigation ----------

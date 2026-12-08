@@ -115,7 +115,7 @@ namespace GimzzyLauncher
 
             backdrop.Children.Add(blurHosts);
             backdrop.Children.Add(scene);
-            foreach (var sigma in new[] { 0, 3, 7, 34 }) worldBlur[sigma] = BlurCopy(sigma);
+            // the blurred copies are made when a surface first asks for one: each is a live layer redrawn with the world
 
             backdrop.SizeChanged += (s, e) => LayoutWorld();
             W.MouseMove += (s, e) => Parallax(e.GetPosition(W));

@@ -58,7 +58,7 @@ while (-not $p.HasExited -and (Get-Date) -lt $until) {
     if ($fresh -match 'ui ready in (\d+) ms') { break }
     Start-Sleep -Milliseconds 300
 }
-if ($fresh -match 'ui ready in (\d+) ms') { Write-Host "Finestra pronta in $($Matches[1]) ms"; Start-Sleep -Seconds 15; $fresh = Read-Fresh }
+if ($fresh -match 'ui ready in (\d+) ms(.*)') { Write-Host "Finestra pronta in $($Matches[1]) ms$($Matches[2])"; Start-Sleep -Seconds 15; $fresh = Read-Fresh }
 $alive = -not $p.HasExited
 if ($alive) { [void]$p.CloseMainWindow(); if (-not $p.WaitForExit(15000)) { $p.Kill() } }
 $faults = @($fresh -split "`r?`n" | Where-Object { $_ -match '^\S+ \S+\s+(ui error|start|unhandled): ' })
