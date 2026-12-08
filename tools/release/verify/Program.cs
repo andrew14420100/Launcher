@@ -111,7 +111,6 @@ static class Program
         Write(root, "UserData/Personalizzazione/personalizzazione.ini", "launcher_name = Mio\n");
         Write(root, "cache/pipelines/blob.bin", "shader compilato");
         Write(root, "Game/contenuto.bin", "contenuto dell'utente");
-        var packagedOptions = Sha256Text.OfFile(L.OptionsIni);
         File.WriteAllText(L.OptionsIni, File.ReadAllText(L.OptionsIni).Replace("frame_rate = 60", "frame_rate = 40"));
         var userBefore = UserState(root);
 
@@ -124,11 +123,11 @@ static class Program
         Check(lightExe.All(kv => Sha256Text.Same(Sha256Text.OfFile(Path.Combine(root, kv.Key)), kv.Value)), "programmi sostituiti con quelli del pacchetto leggero");
         Check(SameState(userBefore, UserState(root)), "salvataggi, impostazioni, cache shader, Game e options.ini intatti dopo l'aggiornamento del launcher");
 
-        // Reinstalling applies package settings and keeps protected user data.
+        // Reinstalling the engine from the full package itself: the importer must keep everything of the user's.
         var r = PackageInstaller.Install(full.FullName, Sha256Text.OfFile(full.FullName), L, () => false);
         Check(r.Version == engine, "pacchetto completo importato come pacchetto del motore senza modifiche (" + r.PreviousVersion + " -> " + r.Version + ")");
-        userBefore["options.ini"] = packagedOptions;
-        Check(SameState(userBefore, UserState(root)), "dati protetti conservati e options.ini identico al pacchetto");
+        Check(SameState(userBefore, UserState(root)), "salvataggi, impostazioni, cache shader, Game e options.ini intatti dopo l'importazione");
+        Check(File.ReadAllText(L.OptionsIni).Contains("frame_rate = 40"), "valore scelto dall'utente in options.ini conservato");
     }
 
     sealed class HealthyHost : ISwapHost

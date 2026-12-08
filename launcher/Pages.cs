@@ -257,6 +257,8 @@ namespace GimzzyLauncher
             var home = FixHomeOf();
             Bg(() =>
             {
+                // an engine replaced by an update, a fix or a restore gets the chosen game icons again
+                try { var ir = EngineIcon.SyncNow(); if (ir != null) Log.W("engine icon at start: " + ir); } catch (Exception e) { Log.W("engine icon: " + e.Message); }
                 var info = Engine();
                 var known = home.Get("engine_sha");
                 bool changed = known.Length > 0 && info.Sha256 != null && known != info.Sha256;
@@ -269,7 +271,8 @@ namespace GimzzyLauncher
             {
                 if (r.pending != null) { engineInfo = null; Toast("Completata l'operazione sui fix rimandata alla chiusura del gioco"); }
                 if (!r.changed) return;
-                Toast("Nuovo motore " + r.Version + " rilevato: verifica i fix in Gestione Fix");
+                if (home.Get("auto", "off") == "on") { Toast("Nuovo motore " + r.Version + ": verifica e applicazione automatica dei fix"); StartFixJob(true); }
+                else Toast("Nuovo motore " + r.Version + " rilevato: verifica i fix in Gestione Fix");
             }, ex => Log.W("fix startup: " + ex.Message));
         }
         void AfterEngineExit()
@@ -286,14 +289,15 @@ namespace GimzzyLauncher
             engineInfo = null;
             var home = FixHomeOf();
             try { var info = Engine(); if (info.Sha256 != null) home.Set("engine_sha", info.Sha256); } catch { }
+            if (home.Get("auto", "off") == "on") StartFixJob(true);
         }
-        void StartFixJob()
+        void StartFixJob(bool auto)
         {
             if (fixBusy) { Toast("Un'operazione sui fix è già in corso"); return; }
             var home = FixHomeOf(); var c = Cat;
             fixBusy = true; fixCts = new CancellationTokenSource(); var ct = fixCts.Token;
             lock (fixLog) fixLog.Clear();
-            FixSay("Applicazione di tutti i fix compatibili.");
+            FixSay(auto ? "Verifica e applicazione automatica dopo l'aggiornamento." : "Applicazione di tutti i fix compatibili.");
             if (current == "fixes") Show("fixes");
             Task.Run(() =>
             {
@@ -378,7 +382,7 @@ namespace GimzzyLauncher
                         try { saveSrc(); } catch (Exception e) { Error("Sorgente non valido", e.Message); return; }
                         if (FixSystem.Cargo() == null) { Error("Compilatore non trovato", "Per applicare i fix serve Rust (cargo) installato su questo PC: https://rustup.rs. Gli interruttori e le personalizzazioni funzionano anche senza."); return; }
                         Ask("Applicare i fix compatibili?", "Il sorgente viene copiato in UserData\\fix\\work, i fix compatibili applicati alla copia e il motore compilato (alcuni minuti). Il motore installato viene sostituito solo se la compilazione riesce, dopo un backup. Impostazioni grafiche, salvataggi, shader, cache e personalizzazioni non vengono toccati.",
-                            ("Applica", true, () => StartFixJob()), ("Annulla", false, null));
+                            ("Applica", true, () => StartFixJob(false)), ("Annulla", false, null));
                     }, true, ""),
                     Btn("Importa pacchetto Fix…", () =>
                         Ask("Importa pacchetto Fix", "Un pacchetto è un archivio ZIP o una cartella con un file .gfix (anche il vecchio GIMZZY-FIX-DA-CONDIVIDERE, che viene riconosciuto ma i suoi script non vengono eseguiti).",
@@ -389,6 +393,7 @@ namespace GimzzyLauncher
                     Btn("Ripristina versione originale", () => Ask("Ripristinare la versione originale?", "Torna il motore della build com'era prima di qualsiasi fix applicato da qui (il motore attuale viene salvato prima).",
                         ("Ripristina", true, () => Bg(() => FixSystem.Restore(home, true), m => { engineInfo = null; Info("Ripristino", m); Show("fixes"); })), ("Annulla", false, null)), false, ""),
                     fixBusy ? Btn("Interrompi", () => { fixCts?.Cancel(); Toast("Interruzione richiesta"); }, false, "") : null),
+                Row("Dopo ogni aggiornamento", "Verifica e applica automaticamente i fix compatibili quando il motore cambia.", Toggle(home.Get("auto", "off") == "on", v => home.Set("auto", v ? "on" : "off"))),
                 busy, fixLogBox,
                 Buttons(Btn("Apri log", () => { if (File.Exists(home.LogFile)) Open(home.LogFile); else Toast("Nessun log"); }, false, ""), Btn("Apri cartella fix", () => { Directory.CreateDirectory(home.Dir); Open(home.Dir); }, false, "")));
 
@@ -458,7 +463,7 @@ namespace GimzzyLauncher
             profiles.SelectionChanged += (s, e) =>
             {
                 var n = (profiles.SelectedItem as ComboBoxItem)?.Tag as string; if (n == null || n == Saves.ActiveProfile) return;
-                if (Saves.Busy(Run) || ports.IsRunning) { Error("Gioco in esecuzione", "Chiudi il gioco prima di cambiare profilo: i salvataggi in uso non vengono toccati mentre giochi."); Show("saves"); return; }
+                if (Saves.Busy(Run)) { Error("Gioco in esecuzione", "Chiudi il gioco prima di cambiare profilo: i salvataggi in uso non vengono toccati mentre giochi."); Show("saves"); return; }
                 Ask("Usare il profilo «" + n + "»?", "I salvataggi attuali restano nel profilo «" + Saves.ActiveProfile + "» (con un backup) e il gioco userà quelli di «" + n + "».",
                     ("Cambia profilo", true, () => Bg(() => { Saves.SwitchProfile(n, title); return true; }, _ => { Toast("Profilo «" + n + "» in uso"); Show("saves"); }, ex => { Error("Profilo non cambiato", ex.Message); Show("saves"); })),
                     ("Annulla", false, () => Show("saves")));
@@ -490,7 +495,7 @@ namespace GimzzyLauncher
                 bl.Children.Add(Row(bb.Date.ToString("dd/MM/yyyy HH:mm") + " · " + (bb.Profile ?? "?"), (bb.Reason ?? "") + " · " + bb.Files + " file · " + Util.Size(bb.Bytes) + (bb.Auto ? " · automatico" : ""),
                     Btn("Ripristina", () =>
                     {
-                        if (Saves.Busy(Run) || ports.IsRunning) { Error("Gioco in esecuzione", "Chiudi il gioco prima di ripristinare i salvataggi."); return; }
+                        if (Saves.Busy(Run)) { Error("Gioco in esecuzione", "Chiudi il gioco prima di ripristinare i salvataggi."); return; }
                         Ask("Ripristinare questo backup?", "I salvataggi attuali del profilo «" + Saves.ActiveProfile + "» vengono prima salvati in un nuovo backup, poi sostituiti da quelli del " + bb.Date.ToString("dd/MM/yyyy HH:mm") + ".",
                             ("Ripristina", true, () => Bg(() => Saves.Restore(bb.File, title), m => { Info("Salvataggi ripristinati", m); Show("saves"); })), ("Annulla", false, null));
                     }, false, "")));
@@ -502,7 +507,7 @@ namespace GimzzyLauncher
                 bl,
                 Buttons(Btn("Ripristina da file…", () =>
                 {
-                    if (Saves.Busy(Run) || ports.IsRunning) { Error("Gioco in esecuzione", "Chiudi il gioco prima di ripristinare i salvataggi."); return; }
+                    if (Saves.Busy(Run)) { Error("Gioco in esecuzione", "Chiudi il gioco prima di ripristinare i salvataggi."); return; }
                     using (var d = new WinForms.OpenFileDialog { Filter = "Archivio ZIP (*.zip)|*.zip", Title = "Backup dei salvataggi (anche quelli esportati dalla versione precedente del launcher)" })
                         if (d.ShowDialog() == WinForms.DialogResult.OK) { var f = d.FileName; Bg(() => Saves.Restore(f, title), m => { Info("Salvataggi ripristinati", m); Show("saves"); }); }
                 }, false, ""), Btn("Apri cartella dei backup", () => { Directory.CreateDirectory(Saves.BackupDir); Open(Saves.BackupDir); }, false, "")));
@@ -510,7 +515,7 @@ namespace GimzzyLauncher
         }
         void ImportSaves(string dir, string title)
         {
-            if (Saves.Busy(Run) || ports.IsRunning) { Error("Gioco in esecuzione", "Chiudi il gioco prima di importare: i salvataggi in uso non vengono toccati mentre giochi."); return; }
+            if (Saves.Busy(Run)) { Error("Gioco in esecuzione", "Chiudi il gioco prima di importare: i salvataggi in uso non vengono toccati mentre giochi."); return; }
             Bg(() => Saves.Find(dir), set =>
             {
                 var why = Saves.Incompatible(set, title);

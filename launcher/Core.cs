@@ -245,17 +245,10 @@ namespace GimzzyLauncher
         public static IniFile Load() { return new IniFile(P.OptionsIni, "; Opzioni di avvio del motore GIMZZY, lette a ogni avvio.\n"); }
         public static string Get(string key) { return Load().Get(key, Defaults.ContainsKey(key) ? Defaults[key] : "default"); }
         public static void Set(string key, string value) { var i = Load(); i.Set(key, value); i.Save(); }
-        public static bool SupportsExtendedFrameRates(string version) { return Semver.Compare(version, "4.0.0") >= 0; }
-        public static string Validate(IniFile i, string engineVersion = null)
+        public static string Validate(IniFile i)
         {
             Func<string, string> g = k => (i.Get(k, Defaults[k]) ?? Defaults[k]).ToLowerInvariant();
-            var fps = g("frame_rate");
-            if (SupportsExtendedFrameRates(engineVersion ?? Updater.Installed().version))
-            {
-                if (fps != "default" && (!Regex.IsMatch(fps, @"^[0-9]{2,3}$") || !int.TryParse(fps, out int limit) || limit < 30 || limit > 144))
-                    return "frame_rate deve essere default o un numero intero da 30 a 144";
-            }
-            else if (!new[] { "30", "40", "60" }.Contains(fps)) return "frame_rate deve essere 30, 40 o 60";
+            if (!new[] { "30", "40", "60" }.Contains(g("frame_rate"))) return "frame_rate deve essere 30, 40 o 60";
             if (!Regex.IsMatch(g("stream_budget"), @"^(default|[1-9][0-9]{0,6})$")) return "stream_budget deve essere default o un numero di MB";
             if (!Regex.IsMatch(g("recording_threads"), @"^(default|[5-8])$")) return "recording_threads deve essere default o da 5 a 8";
             if (!Regex.IsMatch(g("audio_gain"), @"^(default|[0-4](\.[0-9]+)?)$")) return "audio_gain deve essere default o da 0 a 4.9";
@@ -535,7 +528,7 @@ namespace GimzzyLauncher
             var env = new Dictionary<string, string>();
             env["LARP_CACHE_DIR"] = cfg.CacheDir;
             env["LARP_DATA_DIR"] = P.Data;
-            if (o("frame_rate") != "default") env["LARP_FRAME_RATE"] = o("frame_rate");
+            env["LARP_FRAME_RATE"] = o("frame_rate");
             if (o("audio_reverb") == "off") env["LARP_DSP_CONVOLVE"] = "0";
             if (o("audio_gain") != "default") env["LARP_DSP_GAIN"] = o("audio_gain");
             if (o("recording_threads") != "default") env["LARP_SUBRENDER_WORKERS"] = o("recording_threads");
@@ -618,17 +611,14 @@ namespace GimzzyLauncher
             return false;
         }
 
-        public void Start(GameInfo game, Config cfg, string resolution, string shaderFolder = null)
+        public void Start(GameInfo game, Config cfg, string resolution)
         {
             var opt = Options.Load();
             var bad = Options.Validate(opt);
             if (bad != null) throw new InvalidOperationException("options.ini: " + bad);
             Directory.CreateDirectory(cfg.CacheDir); Directory.CreateDirectory(P.Data); Directory.CreateDirectory(P.Logs);
-            var sharedSave = Saves.SharedSaveTarget(Saves.TitleOf(game));
-            if (sharedSave != null) Directory.CreateDirectory(sharedSave);
             PrepareMfg(game);
             var env = BuildEnv(cfg, opt, resolution);
-            if (shaderFolder != null) env["LARP_SHADER_REPLACE"] = shaderFolder;
             var args = BuildArgs(game.Exe, cfg, opt);
             if (File.Exists(P.PlayLog)) { try { File.Copy(P.PlayLog, P.PlayLog + ".prev", true); } catch { } }
             var log = new StreamWriter(P.PlayLog, false, new UTF8Encoding(false)) { AutoFlush = true };
@@ -815,40 +805,15 @@ namespace GimzzyLauncher
             if (expect == null) return null;
             if (plan.Version == null || Semver.Compare(plan.Version, expect.version) != 0)
                 return "La versione nel pacchetto (" + (plan.Version ?? "non dichiarata") + ") non corrisponde a quella annunciata dal manifest (" + expect.version + ").";
-            return LocalGimzzyProblem(plan);
+            var miss = AppInfo.RequiredFeatures.Where(f => !plan.Features.Contains(f)).ToList();
+            if (miss.Count > 0) return "Il pacchetto non mantiene le nostre modifiche: " + string.Join(", ", miss) + ".";
+            return null;
         }
 
         // The original ZIP, its SHA-256 as published, then a transactional install (staging, backup, swap, rollback).
         public static InstallResult Install(string zip, string sha256, Release expect, Action<InstallProgress> progress = null)
         {
             return PackageInstaller.Install(zip, sha256, Layout, Runner.EngineAlreadyRunning, progress, plan => Veto(plan, expect), Log.W);
-        }
-
-        internal static string LocalGimzzyProblem(PackagePlan plan)
-        {
-            if (plan.Version == null) return "Versione GIMZZY non rilevata nello ZIP.";
-            if (!plan.HasAttribution && !AppInfo.RequiredFeatures.All(plan.Features.Contains))
-                return "Questo ZIP non contiene i metadati di una build GIMZZY riconoscibile. Per un altro port usa Importa port ZIP.";
-            return null;
-        }
-
-        public static PackagePlan InspectLocalGimzzy(string zip)
-        {
-            var hash = Sha256Text.OfFile(zip);
-            using (var archive = PackageInstaller.OpenZip(zip))
-            {
-                var plan = PackageInstaller.Prepare(zip, archive);
-                plan.Sha256 = hash;
-                var problem = LocalGimzzyProblem(plan);
-                if (problem != null) throw new InvalidDataException(problem);
-                return plan;
-            }
-        }
-
-        public static InstallResult InstallLocalGimzzy(string zip, string previewHash)
-        {
-            return PackageInstaller.Install(zip, previewHash, Layout, Runner.EngineAlreadyRunning,
-                veto: LocalGimzzyProblem, log: Log.W);
         }
 
         public static string Backup(string reason)

@@ -198,18 +198,18 @@ namespace Launcher.Tests
                 Assert.False(Directory.Exists(fx.P("d")), "an empty folder outside the package's own folder is not installed");
                 Assert.False(File.Exists(fx.P("bin/old-only")));
                 Assert.Equal("leggimi nuovo", fx.Read("LEGGIMI.txt"));
-                // Package files replace engine add-ons; separate user data stays protected.
-                Assert.False(File.Exists(fx.P("bin/mfg/MFGUnlocker.dll")));
-                Assert.Equal("user add-on", File.ReadAllText(Path.Combine(r.BackupDir, "bin", "mfg", "MFGUnlocker.dll")));
+                // The user's things.
+                Assert.Equal("user add-on", fx.Read("bin/mfg/MFGUnlocker.dll"));
                 Assert.Equal("progressi", fx.Read("UserData/Salvataggi/Principale/slot1.sav"));
                 Assert.Equal("upscaler = dlss\n", fx.Read("UserData/data/7952987A/settings.ini"));
                 Assert.Equal("shader compilato", fx.Read("cache/pipelines/blob.bin"));
                 Assert.Equal("game_dir = D:\\Giochi\\Titolo\n", fx.Read("UserData/launcher.ini"));
                 Assert.Equal("launcher_name = Mio\n", fx.Read("UserData/Personalizzazione/personalizzazione.ini"));
                 var opt = fx.Read("options.ini");
-                Assert.Contains("frame_rate = 60", opt);
-                Assert.DoesNotContain("frame_rate = 40", opt);
+                Assert.Contains("frame_rate = 40", opt);
+                Assert.DoesNotContain("frame_rate = 60", opt);
                 Assert.Contains("hud_scale = 1.0", opt);
+                Assert.Equal(new[] { "hud_scale" }, r.AddedOptions);
                 // What the launcher reads afterwards.
                 Assert.Equal("3.0.0", PackageInstaller.InstalledVersion(fx.Layout));
                 Assert.True(File.Exists(fx.P("bin/manifest.sha256")));
@@ -426,7 +426,7 @@ namespace Launcher.Tests
         }
 
         [Fact]
-        public void Never_writes_protected_user_data_or_launcher_files_from_a_package()
+        public void Never_writes_user_data_launcher_files_or_settings_from_a_package()
         {
             using (var fx = new Fixture().Installed())
             {
@@ -445,6 +445,7 @@ namespace Launcher.Tests
                 Assert.Equal("shader compilato", fx.Read("cache/pipelines/blob.bin"));
                 Assert.False(File.Exists(fx.P("GIMZZY Launcher.exe")));
                 Assert.Equal("D:\\mio", fx.Read("game-dir.txt"));
+                Assert.Contains("game-dir.txt", r.KeptUserFiles);
                 Assert.True(File.Exists(fx.P("settings.json")), "a settings file the user did not have is installed");
             }
         }

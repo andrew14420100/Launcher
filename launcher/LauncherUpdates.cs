@@ -379,36 +379,33 @@ namespace GimzzyLauncher
             };
         }
 
-        void ImportGimzzyUpdate()
+        void InstallFromFile()
         {
-            if (fixBusy || GimzzyFix.FixSystem.HasPending(FixHomeOf())) { Error("Fix in corso", "Completa i fix in attesa prima di aggiornare."); return; }
-            if (Run.Running || ports.IsRunning || Runner.EngineAlreadyRunning())
+            if (Run.Running || Runner.EngineAlreadyRunning()) { Error("Gioco in esecuzione", "Chiudi il gioco prima di installare un pacchetto del motore."); return; }
+            if (pkgBusy || luBusy) { Toast("Un'installazione è già in corso", "info"); return; }
+            string file;
+            using (var d = new WinForms.OpenFileDialog { Title = "Pacchetto del motore GIMZZY (lo ZIP originale, così come l'hai scaricato)", Filter = "Archivio ZIP (*.zip)|*.zip" })
+            { if (d.ShowDialog() != WinForms.DialogResult.OK) return; file = d.FileName; }
+            Preview(file);
+        }
+
+        // Local fingerprint only binds the subsequent install to the file shown in this preview.
+        void Preview(string file)
+        {
+            pkgBusy = true;
+            Show("updates");
+            var report = PkgReporter();
+            Bg(() =>
             {
-                Error("Gioco in esecuzione", "Chiudi il gioco prima di aggiornare GIMZZY.");
-                return;
-            }
-            var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Archivio ZIP (*.zip)|*.zip", Title = "Aggiornamento del motore GIMZZY" };
-            if (dialog.ShowDialog(W) != true) return;
-            var file = dialog.FileName;
-            PortAction(() => Updater.InspectLocalGimzzy(file), plan =>
-            {
-                var current = Updater.Installed().version;
-                var body = new StackPanel();
-                body.Children.Add(Check(true, "Pacchetto GIMZZY riconosciuto", "Versione installata " + current + " · versione dello ZIP " + plan.Version));
-                body.Children.Add(T("I file e le impostazioni dello ZIP sostituiranno quelli corrispondenti. Il launcher crea un backup.", "Muted"));
-                ShowDialog("Aggiorna GIMZZY da ZIP", Path.GetFileName(file), body, 680,
-                    ("Installa", "PrimaryButton", () => PortAction(() =>
-                    {
-                        if (fixBusy || GimzzyFix.FixSystem.HasPending(FixHomeOf()) || Run.Running || ports.IsRunning || Runner.EngineAlreadyRunning())
-                            throw new InvalidOperationException("Chiudi il gioco o attendi la fine dei fix prima di aggiornare GIMZZY.");
-                        return Updater.InstallLocalGimzzy(file, plan.Sha256);
-                    }, result =>
-                    {
-                        Info("GIMZZY aggiornato", "Versione installata " + result.Version + ".");
-                        Show("home");
-                        FixAfterUpdate();
-                    })), ("Annulla", "GhostButton", null));
-            });
+                var fingerprint = Sha256Text.OfFile(file, (d, t) => report(new InstallProgress("Lettura del pacchetto", d, t)));
+                using (var zip = PackageInstaller.OpenZip(file))
+                {
+                    var plan = PackageInstaller.Prepare(file, zip);
+                    plan.Sha256 = fingerprint;
+                    return plan;
+                }
+            }, plan => { pkgBusy = false; PkgDone(); ShowPlan(file, plan); },
+            ex => { pkgBusy = false; PkgDone(); PackageError(ex); });
         }
 
         void PackageError(Exception ex)
@@ -416,6 +413,60 @@ namespace GimzzyLauncher
             var pe = ex as PackageException;
             Error(pe != null ? pe.Title : "Pacchetto non installato", ex.Message);
         }
+
+        void ShowPlan(string file, PackagePlan plan)
+        {
+            var inst = Updater.Installed();
+            int cmp = plan.Version == null ? 1 : Semver.Compare(plan.Version, inst.version);
+            var sp = new StackPanel();
+
+            sp.Children.Add(T("Pacchetto locale. Installa solo ZIP di cui conosci la provenienza.", "Muted"));
+            sp.Children.Add(Check(cmp > 0, cmp > 0 ? "Aggiornamento: " + inst.version + " → " + plan.Version : cmp == 0 ? "Stessa versione già installata (" + inst.version + "): verrà reinstallata" : "Versione precedente: " + inst.version + " → " + plan.Version,
+                plan.Version == null ? "Il pacchetto non dichiara la versione." : "Versione letta da " + plan.VersionSource + ".", cmp <= 0));
+            sp.Children.Add(Check(true, "Struttura riconosciuta", (plan.Container != null ? "Cartella del pacchetto \"" + plan.Container + "\" · " : plan.BinOnly ? "Solo i file del motore · " : "") +
+                plan.BinFiles.Count + " file in bin\\" + (plan.RootFiles.Count > 0 ? " · " + plan.RootFiles.Count + " file accanto (" + string.Join(", ", plan.RootFiles.Take(4).Select(f => f.rel)) + (plan.RootFiles.Count > 4 ? "…" : "") + ")" : "") +
+                (plan.EmptyDirs.Count > 0 ? " · " + plan.EmptyDirs.Count + " cartelle vuote" : "") + "."));
+            foreach (var w in plan.Warnings) sp.Children.Add(Check(false, "Da sapere", w, true));
+            if (plan.Ignored.Count > 0) sp.Children.Add(Check(true, plan.Ignored.Count + " elementi non installati", string.Join("\n", plan.Ignored.Take(5).Select(i => i.path + ": " + i.why)) + (plan.Ignored.Count > 5 ? "\n…" : "")));
+            if (plan.Notes.Count > 0)
+            {
+                var h = T("Novità (" + plan.NotesSource + ")", "Body"); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 10, 0, 4); sp.Children.Add(h);
+                sp.Children.Add(new ScrollViewer { MaxHeight = 170, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = T(string.Join("\n", plan.Notes), "Muted") });
+            }
+            var keep = T("Restano come sono: salvataggi, impostazioni grafiche e dei controller, personalizzazioni, cache degli shader, percorsi scelti e options.ini (si aggiungono solo le opzioni nuove). Prima di installare viene creato un backup; se qualcosa non va, la versione attuale torna al suo posto da sola.", "Muted");
+            keep.Margin = new Thickness(0, 12, 0, 0); sp.Children.Add(keep);
+            var body = new ScrollViewer { Content = sp, MaxHeight = Math.Max(260, W.ActualHeight - 280), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var label = cmp > 0 ? "Installa " + plan.Version : cmp == 0 ? "Reinstalla" : "Torna alla " + plan.Version;
+            ShowDialog(plan.Version != null ? "GIMZZY " + plan.Version : "Pacchetto del motore", Path.GetFileName(file), body, 760,
+                (label, cmp >= 0 ? "PrimaryButton" : "DangerButton", () => InstallPackage(file, plan.Sha256)),
+                ("Annulla", "GhostButton", null));
+        }
+
+        void InstallPackage(string file, string hash)
+        {
+            if (Run.Running) { Error("Gioco in esecuzione", "Chiudi il gioco prima di installare."); return; }
+            pkgBusy = true;
+            Show("updates");
+            var report = PkgReporter();
+            Bg(() =>
+            {
+                try { return Updater.Install(file, hash, null, report); }
+                catch (PackageException ex) when (ex.Kind == ProblemKind.Integrity)
+                {
+                    throw new PackageException(ProblemKind.Integrity, "Lo ZIP è cambiato dopo l'anteprima o non è più leggibile. Selezionalo di nuovo.", ex);
+                }
+            }, r =>
+            {
+                pkgBusy = false; PkgDone();
+                var msg = "È installata la versione " + r.Version + " del motore (prima: " + r.PreviousVersion + ").\nBackup della versione precedente: " + Path.GetFileName(r.BackupDir) + " (Aggiornamenti > Backup e ripristino).";
+                if (r.AddedOptions.Count > 0) msg += "\n\nNuove opzioni aggiunte a options.ini, con i valori del pacchetto: " + string.Join(", ", r.AddedOptions) + ". Le tue sono rimaste invariate.";
+                if (r.KeptUserFiles.Count > 0) msg += "\n\nConservati i tuoi file di impostazioni: " + string.Join(", ", r.KeptUserFiles) + ".";
+                msg += "\n\nSalvataggi, impostazioni, cache degli shader e personalizzazioni non sono stati toccati.";
+                Info("Aggiornamento completato", msg);
+                Show("updates"); FixAfterUpdate();
+            }, ex => { pkgBusy = false; PkgDone(); PackageError(ex); Show("updates"); });
+        }
+
         Border EngineCard(UIElement manifestRows, ProgressBar prog, UIElement result)
         {
             var inst = Updater.Installed();
@@ -423,9 +474,10 @@ namespace GimzzyLauncher
             foreach (var f in AppInfo.RequiredFeatures) feats.Children.Add(Chip(f, inst.features.Contains(f) ? Ok : Muted));
             pkgStatus = T("", "Muted"); pkgStatus.Visibility = Visibility.Collapsed;
             pkgBar = new ProgressBar { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 4), Height = 6 };
-            return Card("Motore GIMZZY", "Il programma in bin\\ che esegue il gioco. Si aggiorna con il pacchetto ZIP originale, verificato con il suo SHA-256: è indipendente dal launcher.",
+            return Card("Motore GIMZZY", "Il programma in bin\\ che esegue il gioco. Si aggiorna con il pacchetto ZIP originale, senza inserire uno SHA-256.",
                 Row("Versione del motore", inst.build, T(inst.version, "H2")),
-                Buttons(Btn("Aggiorna GIMZZY da ZIP…", ImportGimzzyUpdate, true, "")),
+                Row("Installa da file ZIP", "Scegli lo ZIP così come l'hai scaricato, anche se contiene altre cartelle o file accanto a bin\\: il launcher riconosce la struttura, mostra versione e novità e chiede conferma.",
+                    Btn("Installa da file ZIP…", () => InstallFromFile(), true, "")),
                 pkgStatus, pkgBar,
                 T("Modifiche GIMZZY dichiarate dal motore installato:", "Muted"), feats,
                 manifestRows, prog, result);
