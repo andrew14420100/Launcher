@@ -121,7 +121,7 @@ namespace GimzzyLauncher
             var lineBrush = new LinearGradientBrush { StartPoint = new Point(0, .5), EndPoint = new Point(1, .5) };
             lineBrush.GradientStops.Add(SceneStop(1, 1, 0)); lineBrush.GradientStops.Add(SceneStop(2, 1, 1));
             var glow = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 0, Opacity = 1, Color = SceneColor(1) };
-            var wline = new Border { Width = 64, Height = 2, CornerRadius = new CornerRadius(1), Background = lineBrush, Effect = glow, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            var wline = new Border { Width = 64, Height = 2, CornerRadius = new CornerRadius(1), Background = lineBrush, Effect = glow, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
             wline.Loaded += (s, e) => glow.Color = SceneColor(1);
             wm.Children.Add(wline);
             mark.Children.Add(wm);
