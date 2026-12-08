@@ -23,6 +23,7 @@
   <ItemGroup>
     <Compile Include="Updater.cs" />
     <Compile Include="..\launcher\Packages.cs" Link="Packages.cs" />
+    <Compile Include="..\launcher\FileLocks.cs" Link="FileLocks.cs" />
     <Compile Include="..\launcher\SelfUpdate.cs" Link="SelfUpdate.cs" />
   </ItemGroup>
 </Project>
