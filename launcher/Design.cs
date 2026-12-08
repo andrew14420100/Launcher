@@ -287,14 +287,9 @@ namespace GimzzyLauncher
         // =====================================================================================================
         // A section that starts closed: advanced settings stay out of the way until asked for.
         public static bool OpenAllAdvanced; // --render ... --open: every advanced section drawn open
-        Border Advanced(string title, string sub, params UIElement[] items)
+        // .advh: the head of an advanced section, also used by a line that leads to one on another page
+        (Grid head, Border chev) AdvancedHead(string title, string sub)
         {
-            var key = "adv_" + Regex.Replace(title.ToLowerInvariant(), "[^a-z0-9]", "");
-            bool open = OpenAllAdvanced || Cfg.Flag(key, false);
-            var body = new StackPanel { Tag = "adv-body", Visibility = open ? Visibility.Visible : Visibility.Collapsed };
-            foreach (var i in items) if (i != null) body.Children.Add(i);
-            int count = 0; foreach (var i in items) if (i != null) count += Descendants(i).Count(d => d is FrameworkElement f && f.Tag is RowInfo);
-            // .advh: padding 14 0 12, gap 12: a quiet tile (white .08), the title with its AVANZATE tag, the description, a turning chevron
             var head = new Grid { Cursor = Cursors.Hand, Background = Brushes.Transparent, Margin = new Thickness(0, 14, 0, 12) };
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var tile = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(10), Background = new SolidColorBrush(Color.FromArgb(0x14, 255, 255, 255)), VerticalAlignment = VerticalAlignment.Center,
@@ -308,10 +303,22 @@ namespace GimzzyLauncher
             ts.Children.Add(line);
             if (!string.IsNullOrEmpty(sub)) ts.Children.Add(new TextBlock { Text = sub, FontSize = 12.5, LineHeight = 18, Foreground = new SolidColorBrush(Hex("#ABA0C4")), TextWrapping = TextWrapping.Wrap });
             Grid.SetColumn(ts, 1); head.Children.Add(ts);
-            var chevRot = new RotateTransform(open ? 90 : 0);
             var chev = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(10), Background = new SolidColorBrush(Color.FromArgb(0x12, 255, 255, 255)), VerticalAlignment = VerticalAlignment.Center,
-                RenderTransformOrigin = new Point(.5, .5), RenderTransform = chevRot, Child = Icons.Draw(Icons.Stroke["expand"], 14, Brushes.White, 2) };
+                Child = Icons.Draw(Icons.Stroke["expand"], 14, Brushes.White, 2) };
             Grid.SetColumn(chev, 2); head.Children.Add(chev);
+            return (head, chev);
+        }
+        Border Advanced(string title, string sub, params UIElement[] items)
+        {
+            var key = "adv_" + Regex.Replace(title.ToLowerInvariant(), "[^a-z0-9]", "");
+            bool open = OpenAllAdvanced || Cfg.Flag(key, false);
+            var body = new StackPanel { Tag = "adv-body", Visibility = open ? Visibility.Visible : Visibility.Collapsed };
+            foreach (var i in items) if (i != null) body.Children.Add(i);
+            int count = 0; foreach (var i in items) if (i != null) count += Descendants(i).Count(d => d is FrameworkElement f && f.Tag is RowInfo);
+            var (head, chev) = AdvancedHead(title, sub);
+            var chevRot = new RotateTransform(open ? 90 : 0);
+            chev.RenderTransformOrigin = new Point(.5, .5); chev.RenderTransform = chevRot;
+
             head.MouseLeftButtonUp += (s, e) =>
             {
                 bool now = body.Visibility != Visibility.Visible;

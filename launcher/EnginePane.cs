@@ -32,38 +32,23 @@ namespace GimzzyLauncher
             return row;
         }
 
-        // Backup del motore: an advanced matter, so a single line that opens the backups where they are managed (Aggiornamenti)
+        // Backup del motore: an advanced matter, so a line in the look of an advanced section that opens the backups where
+        // they are managed (Aggiornamenti)
         Border BackupLink()
         {
-            var card = Card("Backup del motore", "Per tornare a una versione precedente se qualcosa non va.");
-            var head = (Grid)((StackPanel)card.Child).Children[0];
-            var text = (StackPanel)head.Children[1];
-            var title = (TextBlock)text.Children[0];
-            text.Children.RemoveAt(0);
-            var line = new StackPanel { Orientation = Orientation.Horizontal };
-            line.Children.Add(title);
-            line.Children.Add(new Border
-            {
-                Margin = new Thickness(10, 1, 0, 0), Padding = new Thickness(7, 1, 7, 2), CornerRadius = new CornerRadius(5), VerticalAlignment = VerticalAlignment.Center,
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
-                Child = new TextBlock { Text = "AVANZATE", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Ink3 }
-            });
-            text.Children.Insert(0, line);
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var chevron = new Border
-            {
-                Width = 30, Height = 30, CornerRadius = new CornerRadius(9), VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
-                Child = new TextBlock { Text = "", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 11, Foreground = Ink, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
-            };
-            Grid.SetColumn(chevron, 2); head.Children.Add(chevron);
-            card.Padding = new Thickness(22, 4, 18, 14);
-            card.Cursor = Cursors.Hand; card.Focusable = true; card.FocusVisualStyle = null;
+            var (head, chev) = AdvancedHead("Backup del motore", "Per tornare a una versione precedente se qualcosa non va.");
+            var card = Card(head);
+            card.Tag = new CardInfo { Title = "Backup del motore" };
+            card.Padding = new Thickness(22, 0, 22, 0);
+            card.BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 255, 255, 255));
+            card.Focusable = true; card.FocusVisualStyle = null;
             System.Windows.Automation.AutomationProperties.SetName(card, "Backup del motore: apri i backup in Aggiornamenti");
             Action open = () => GoTo("updates", "Backup e ripristino del motore");
-            card.MouseLeftButtonUp += (s, e) => open();
+            head.MouseLeftButtonUp += (s, e) => open();
             card.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter || e.Key == System.Windows.Input.Key.Space) { e.Handled = true; open(); } };
-            card.GotKeyboardFocus += (s, e) => chevron.Background = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
-            card.LostKeyboardFocus += (s, e) => chevron.Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+            var rest = chev.Background;
+            card.GotKeyboardFocus += (s, e) => chev.Background = new SolidColorBrush(Color.FromArgb(0x33, 255, 255, 255));
+            card.LostKeyboardFocus += (s, e) => chev.Background = rest;
             return card;
         }
     }
