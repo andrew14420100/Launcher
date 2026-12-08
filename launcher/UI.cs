@@ -112,9 +112,11 @@ namespace GimzzyLauncher
             try { if (!Run.Running) EnsureEngineSettings(); if (P.Port != null) VerifySoon(P.Port); } catch (Exception ex) { Log.W("ports at start: " + ex.Message); }
             StartPart("ports");
             Show("home"); StartPart("home");
+            // the first layout pass, apart from drawing: tells the measure which of the two the first frame waits on
+            EventHandler laidOut = null; laidOut = (s, e) => { W.LayoutUpdated -= laidOut; if (splash) StartPart("layout"); }; W.LayoutUpdated += laidOut;
             if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in Motore e file", Game.Ok ? "ok" : "warn");
             Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "diag" || current == "graphics" || current == "input" || current == "perf") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
-            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("layout and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + ")"); LauncherUpdatesStartup(); AutoUpdateCheck(); FixStartup();
+            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("render and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + ")"); LauncherUpdatesStartup(); AutoUpdateCheck(); FixStartup();
                 // a power plan left switched by a session the launcher did not see end goes back now
                 if (!string.IsNullOrEmpty(Cfg["boost_power_restore", ""])) Bg(() => Runner.EngineAlreadyRunning(), running => { if (!running && !Run.Running) { var r = Booster.End(Cfg); if (r != null) Log.W("game booster at start: " + r); } });
             };
