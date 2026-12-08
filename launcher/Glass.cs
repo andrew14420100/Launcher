@@ -249,12 +249,13 @@ namespace GimzzyLauncher
 
         // surfaces whose backdrop must follow them: after layout, and every frame while something moves
         readonly List<WeakReference<Pane>> panes = new List<WeakReference<Pane>>();
-        bool placeQueued; DateTime trackUntil = DateTime.MinValue; bool rendering;
+        bool placeQueued, tracking; DateTime trackUntil = DateTime.MinValue; bool rendering;
         internal void TrackGlass(Pane p)
         {
             panes.Add(new WeakReference<Pane>(p));
-            if (panes.Count == 1)
+            if (!tracking)
             {
+                tracking = true;
                 W.LayoutUpdated += (s, e) => PlaceSoon();
                 W.SizeChanged += (s, e) => PlaceSoon();
             }
