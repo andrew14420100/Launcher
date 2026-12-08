@@ -62,7 +62,7 @@ if ($Attribute) {
     $p = Start-Process -FilePath $exe -ArgumentList @('--soak', "`"$out`"", '10') -WorkingDirectory $root -PassThru
     if (-not $p.WaitForExit(600000)) { $p.Kill(); throw 'Prova di durata non completata entro 10 minuti' }
     $soak = Get-Content $out; Remove-Item $out
-    $soak | ForEach-Object { $lines += "durata: $_" }
+    $soak | ForEach-Object { $lines += "durata: $_"; Write-Host "durata: $_" }
     if ($soak -match '^errore') { throw "Prova di durata: $soak" }
     $priv = @($soak | Where-Object { $_ -match 'privata_mb=(\d+)' } | ForEach-Object { [int]([regex]::Match($_, 'privata_mb=(\d+)').Groups[1].Value) })
     # the first rounds fill caches (pages, blurred copies); from the third on the memory must stay within 15%
