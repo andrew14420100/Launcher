@@ -624,6 +624,8 @@ namespace GimzzyLauncher
             var bad = Options.Validate(opt);
             if (bad != null) throw new InvalidOperationException("options.ini: " + bad);
             Directory.CreateDirectory(cfg.CacheDir); Directory.CreateDirectory(P.Data); Directory.CreateDirectory(P.Logs);
+            var sharedSave = Saves.SharedSaveTarget(Saves.TitleOf(game));
+            if (sharedSave != null) Directory.CreateDirectory(sharedSave);
             PrepareMfg(game);
             var env = BuildEnv(cfg, opt, resolution);
             if (shaderFolder != null) env["LARP_SHADER_REPLACE"] = shaderFolder;

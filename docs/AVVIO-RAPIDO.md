@@ -10,6 +10,10 @@ In **Aggiornamenti**, accanto a **Motore GIMZZY**, la scheda **Motori installati
 
 Per il layout LARP con il contratto di avvio riconosciuto, il launcher usa direttamente quel profilo. Gli script dell’archivio non vengono eseguiti. Il profilo automatico affianca l’avvio diretto per gli altri port e può essere sostituito dalle impostazioni. Installer, loader esterni e port che richiedono un ambiente speciale necessitano di un’integrazione apposita.
 
+## Salvataggi condivisi
+
+Una configurazione con salvataggi condivisi collega la cartella del profilo GIMZZY al percorso scelto, lasciando dove sono la cache e le impostazioni del motore principale. Anche i port LARP con profilo riconosciuto leggono quella cartella. Per altri port il launcher espone PORT_SAVES_DIR e il segnaposto {save_dir}. Il port deve supportare il percorso configurabile e usare il formato del titolo. La cartella comune vale per il titolo e il profilo indicati, e va usata da un motore alla volta.
+
 ## Importazione locale
 
 In **Home → Avvio rapido → Importa port ZIP…** si può installare un port senza configurare fonti. Il launcher propone nome e versione dal nome dell’archivio e individua gli eseguibili Windows esaminando l’intestazione PE. Nome e versione sono modificabili. Se lo ZIP contiene più eseguibili, scegli quello del motore. L’installazione richiede conferma e l’avvio si fa dal selettore con **Avvia**.

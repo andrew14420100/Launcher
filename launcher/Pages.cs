@@ -458,7 +458,7 @@ namespace GimzzyLauncher
             profiles.SelectionChanged += (s, e) =>
             {
                 var n = (profiles.SelectedItem as ComboBoxItem)?.Tag as string; if (n == null || n == Saves.ActiveProfile) return;
-                if (Saves.Busy(Run)) { Error("Gioco in esecuzione", "Chiudi il gioco prima di cambiare profilo: i salvataggi in uso non vengono toccati mentre giochi."); Show("saves"); return; }
+                if (Saves.Busy(Run) || ports.IsRunning) { Error("Gioco in esecuzione", "Chiudi il gioco prima di cambiare profilo: i salvataggi in uso non vengono toccati mentre giochi."); Show("saves"); return; }
                 Ask("Usare il profilo «" + n + "»?", "I salvataggi attuali restano nel profilo «" + Saves.ActiveProfile + "» (con un backup) e il gioco userà quelli di «" + n + "».",
                     ("Cambia profilo", true, () => Bg(() => { Saves.SwitchProfile(n, title); return true; }, _ => { Toast("Profilo «" + n + "» in uso"); Show("saves"); }, ex => { Error("Profilo non cambiato", ex.Message); Show("saves"); })),
                     ("Annulla", false, () => Show("saves")));
@@ -490,7 +490,7 @@ namespace GimzzyLauncher
                 bl.Children.Add(Row(bb.Date.ToString("dd/MM/yyyy HH:mm") + " · " + (bb.Profile ?? "?"), (bb.Reason ?? "") + " · " + bb.Files + " file · " + Util.Size(bb.Bytes) + (bb.Auto ? " · automatico" : ""),
                     Btn("Ripristina", () =>
                     {
-                        if (Saves.Busy(Run)) { Error("Gioco in esecuzione", "Chiudi il gioco prima di ripristinare i salvataggi."); return; }
+                        if (Saves.Busy(Run) || ports.IsRunning) { Error("Gioco in esecuzione", "Chiudi il gioco prima di ripristinare i salvataggi."); return; }
                         Ask("Ripristinare questo backup?", "I salvataggi attuali del profilo «" + Saves.ActiveProfile + "» vengono prima salvati in un nuovo backup, poi sostituiti da quelli del " + bb.Date.ToString("dd/MM/yyyy HH:mm") + ".",
                             ("Ripristina", true, () => Bg(() => Saves.Restore(bb.File, title), m => { Info("Salvataggi ripristinati", m); Show("saves"); })), ("Annulla", false, null));
                     }, false, "")));
@@ -502,7 +502,7 @@ namespace GimzzyLauncher
                 bl,
                 Buttons(Btn("Ripristina da file…", () =>
                 {
-                    if (Saves.Busy(Run)) { Error("Gioco in esecuzione", "Chiudi il gioco prima di ripristinare i salvataggi."); return; }
+                    if (Saves.Busy(Run) || ports.IsRunning) { Error("Gioco in esecuzione", "Chiudi il gioco prima di ripristinare i salvataggi."); return; }
                     using (var d = new WinForms.OpenFileDialog { Filter = "Archivio ZIP (*.zip)|*.zip", Title = "Backup dei salvataggi (anche quelli esportati dalla versione precedente del launcher)" })
                         if (d.ShowDialog() == WinForms.DialogResult.OK) { var f = d.FileName; Bg(() => Saves.Restore(f, title), m => { Info("Salvataggi ripristinati", m); Show("saves"); }); }
                 }, false, ""), Btn("Apri cartella dei backup", () => { Directory.CreateDirectory(Saves.BackupDir); Open(Saves.BackupDir); }, false, "")));
@@ -510,7 +510,7 @@ namespace GimzzyLauncher
         }
         void ImportSaves(string dir, string title)
         {
-            if (Saves.Busy(Run)) { Error("Gioco in esecuzione", "Chiudi il gioco prima di importare: i salvataggi in uso non vengono toccati mentre giochi."); return; }
+            if (Saves.Busy(Run) || ports.IsRunning) { Error("Gioco in esecuzione", "Chiudi il gioco prima di importare: i salvataggi in uso non vengono toccati mentre giochi."); return; }
             Bg(() => Saves.Find(dir), set =>
             {
                 var why = Saves.Incompatible(set, title);

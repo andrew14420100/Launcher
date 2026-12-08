@@ -163,7 +163,7 @@ namespace GimzzyLauncher
                 var fromRoot = new CheckBox { Content = "Avvia dalla radice dello ZIP", IsChecked = Cfg.Flag("port_root_" + id, false) };
                 var body = new StackPanel();
                 body.Children.Add(automatic);
-                body.Children.Add(T("Un argomento per riga. {game_exe} indica il file configurato in File di gioco. {game_dir} indica la sua cartella.", "Muted"));
+                body.Children.Add(T("Un argomento per riga. {game_exe} indica il file configurato in File di gioco. {game_dir} indica la sua cartella. {save_dir} indica la cartella dei salvataggi.", "Muted"));
                 body.Children.Add(args);
                 body.Children.Add(fromRoot);
                 ShowDialog("Profilo di avvio", PortLabel(id), body, 730,

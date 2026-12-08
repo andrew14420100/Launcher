@@ -111,6 +111,10 @@ namespace GimzzyLauncher
         static void Check(string root)
         {
             var gimzzyPlan = new PackagePlan { Version = "4.0.0" };
+            var sharedRoot = Path.Combine(root, Saves.DefaultTitle, "saves", Saves.EngineUser, "00000000-0000-0000-0000-00007952987a");
+            Assert(Saves.SharedSaveTarget(Saves.DefaultTitle, sharedRoot) == sharedRoot &&
+                Saves.SharedSaveTarget("FFFFFFFF", sharedRoot) == null, "Cartella comune solo per lo stesso titolo e profilo");
+            Assert(PortManager.BuildPortArguments(new[] { "{save_dir}" }, null, sharedRoot) == "\"" + sharedRoot + "\"", "Cartella salvataggi passata al port");
             Assert(Updater.LocalGimzzyProblem(gimzzyPlan) != null, "ZIP estraneo rifiutato dall’aggiornamento GIMZZY");
             gimzzyPlan.HasAttribution = true;
             Assert(Updater.LocalGimzzyProblem(gimzzyPlan) == null, "ZIP GIMZZY con attribuzione accettato");

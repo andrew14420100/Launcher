@@ -39,7 +39,29 @@ namespace GimzzyLauncher
         public static void Set(string k, string v) { Directory.CreateDirectory(Home); var i = Ini(); i.Set(k, v); i.Save(); }
 
         public static string TitleOf(GameInfo g) { return g != null && !string.IsNullOrEmpty(g.TitleId) ? g.TitleId.ToUpperInvariant() : DefaultTitle; }
-        public static string SavesDir(string titleId) { return Path.Combine(P.Data, titleId, "saves"); }
+        internal static string SharedSaveTarget(string titleId, string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path) || !Title.IsMatch(titleId ?? "")) return null;
+            var target = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+            var user = Path.GetDirectoryName(target);
+            var saves = string.IsNullOrEmpty(user) ? null : Path.GetDirectoryName(user);
+            if (string.IsNullOrEmpty(saves) || !Guidish.IsMatch(Path.GetFileName(target)) ||
+                !string.Equals(Path.GetFileName(user), EngineUser, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetFileName(saves), "saves", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetFileName(Path.GetDirectoryName(saves)), titleId, StringComparison.OrdinalIgnoreCase))
+                return null;
+            return target;
+        }
+
+        public static string SharedSaveTarget(string titleId) =>
+            SharedSaveTarget(titleId, new IniFile(P.LauncherIni).Get("shared_save_dir"));
+
+        public static string SavesDir(string titleId)
+        {
+            var shared = SharedSaveTarget(titleId);
+            return shared == null ? Path.Combine(P.Data, titleId, "saves") :
+                Path.GetDirectoryName(Path.GetDirectoryName(shared));
+        }
         public static string ActiveProfile { get { return Get("profilo", "Principale"); } }
         public static bool Busy(Runner run) { return (run != null && run.Running) || Runner.EngineAlreadyRunning(); }
 
