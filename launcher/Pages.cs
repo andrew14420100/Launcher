@@ -460,12 +460,7 @@ namespace GimzzyLauncher
             {
                 var bb = b;
                 bl.Children.Add(Row(bb.Date.ToString("dd/MM/yyyy HH:mm") + " · " + (bb.Profile ?? "?"), (bb.Reason ?? "") + " · " + bb.Files + " file · " + Util.Size(bb.Bytes) + (bb.Auto ? " · automatico" : ""),
-                    Btn("Ripristina", () =>
-                    {
-                        if (Saves.Busy(Run)) { Error("Gioco in esecuzione", "Chiudi il gioco prima di ripristinare i salvataggi."); return; }
-                        Ask("Ripristinare questo backup?", "I salvataggi attuali del profilo «" + Saves.ActiveProfile + "» vengono prima salvati in un nuovo backup, poi sostituiti da quelli del " + bb.Date.ToString("dd/MM/yyyy HH:mm") + ".",
-                            ("Ripristina", true, () => Bg(() => Saves.Restore(bb.File, title), m => { Info("Salvataggi ripristinati", m); Show("saves"); })), ("Annulla", false, null));
-                    }, false, "")));
+                    Btn("Ripristina", () => AskRestoreSaves(bb, title), false, "")));
             }
             var keep = Combo(new[] { ("5", "5"), ("10", "10"), ("20", "20"), ("50", "50") }, Saves.KeepAuto.ToString(), v => Saves.Set("backup_auto_keep", v), 120);
             var bk = Card("Backup", "Archivi ZIP in UserData\\Salvataggi\\backup, verificati dopo la creazione. Quelli manuali non vengono mai eliminati.",
@@ -478,7 +473,7 @@ namespace GimzzyLauncher
                     using (var d = new WinForms.OpenFileDialog { Filter = "Archivio ZIP (*.zip)|*.zip", Title = "Backup dei salvataggi (anche quelli esportati dalla versione precedente del launcher)" })
                         if (d.ShowDialog() == WinForms.DialogResult.OK) { var f = d.FileName; Bg(() => Saves.Restore(f, title), m => { Info("Salvataggi ripristinati", m); Show("saves"); }); }
                 }, false, ""), Btn("Apri cartella dei backup", () => { Directory.CreateDirectory(Saves.BackupDir); Open(Saves.BackupDir); }, false, "")));
-            return PageOf("Salvataggi", "Percorso, profili, importazione dei vecchi salvataggi e backup. Titolo " + title + ".", cur, imp, bk);
+            return PageOf("Salvataggi", (Saves.Get("backup_auto", "on") == "on" ? "Prima di ogni avvio il launcher copia i salvataggi cambiati." : "La copia prima dell'avvio è spenta: restano i backup fatti a mano.") + " Puoi tornare a uno qualsiasi di questi punti. Titolo " + title + ".", SavesTimeline(backups, title), cur, imp, bk);
         }
         void ImportSaves(string dir, string title)
         {
