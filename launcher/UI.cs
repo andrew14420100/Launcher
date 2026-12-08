@@ -430,7 +430,9 @@ namespace GimzzyLauncher
         }
         public void Launch()
         {
-            if (Run.Running) { Toast("Il gioco è già in esecuzione"); return; }
+            if (pkgBusy) { Toast("Operazione in corso.", "info"); return; }
+            if (Run.Running || ports.IsRunning) { Toast("Il gioco è già in esecuzione"); return; }
+            if (Cfg["quick_port"].Length != 0) { LaunchQuickPort(); return; }
             var miss = Runner.MissingEngineFiles();
             if (miss.Count > 0) { Ask("Componenti del motore mancanti", "Nella cartella bin\\ mancano:\n• " + string.Join("\n• ", miss) + "\n\nEstrai di nuovo l'intero archivio ZIP mantenendo la struttura delle cartelle.", ("Diagnostica", false, () => Show("diag")), ("OK", true, null)); return; }
             Game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe);
@@ -447,12 +449,24 @@ namespace GimzzyLauncher
             if (free >= 0 && free < (5L << 30))
             {
                 Ask("Poco spazio per la cache shader", "Sul disco della cache restano " + Util.Size(free) + ". La compilazione degli shader può richiedere diversi GB. Avviare comunque?",
-                    ("Shader e cache", false, () => Show("cache")), ("Avvia comunque", true, DoLaunch));
+                    ("Shader e cache", false, () => Show("cache")), ("Avvia comunque", true, LaunchGimzzySelection));
                 return;
             }
-            DoLaunch();
+            LaunchGimzzySelection();
         }
-        void DoLaunch()
+
+        void LaunchGimzzySelection()
+        {
+            try
+            {
+                var mod = SelectedModPath();
+                if (mod == null) { DoLaunch(); return; }
+                PortAction(() => ports.PrepareGimzzyShaders(mod, System.IO.Path.Combine(P.Bin, "shader-replace")), DoLaunch);
+            }
+            catch (Exception ex) { Error("Avvio con mod non riuscito", ex.Message); }
+        }
+
+        void DoLaunch(string shaderFolder = null)
         {
             try
             {
@@ -461,7 +475,7 @@ namespace GimzzyLauncher
                 catch (Exception e) { Log.W("saves auto backup: " + e.Message); }
                 // the chosen game icons go into the engine's executable first (only when something changed)
                 try { var ir = EngineIcon.SyncNow(); if (ir != null) Log.W("engine icon before launch: " + ir); } catch (Exception e) { Log.W("engine icon: " + e.Message); }
-                Run.Start(Game, Cfg, Resolution);
+                Run.Start(Game, Cfg, Resolution, shaderFolder);
                 Toast("Avvio del gioco…", "info");
                 StopAmbient();
                 var after = Cfg["after_launch", "minimize"];
@@ -492,6 +506,7 @@ namespace GimzzyLauncher
         UIElement HomePage()
         {
             var root = new StackPanel { Margin = new Thickness(0, 4, 18, 28) };
+            root.Children.Add(QuickPlayCard());
             root.Children.Add(Hero(HomeLayout.Load(), ViewW, ViewH, true));
             int cols = Math.Max(1, Math.Min(4, (int)(ViewW / 300)));
             var tiles = new UniformGrid { Columns = cols, Margin = new Thickness(-8, 0, -8, 6) };
@@ -1032,7 +1047,7 @@ namespace GimzzyLauncher
             }
             var back = Card("Backup e ripristino del motore", "Copie di bin\\ e dei file del pacchetto che un aggiornamento ha sostituito.", bl,
                 Buttons(Btn("Crea backup ora", () => Bg(() => Updater.Backup("manuale"), d => { Toast("Backup creato"); Show("updates"); }), false, ""), Btn("Apri cartella backup", () => Open(P.Backups), false, "")));
-            return PageOf("Aggiornamenti", "Due aggiornamenti indipendenti: il launcher, da GitHub e automatico, e il motore GIMZZY, dal pacchetto ZIP originale.", LauncherCard(), EngineCard(source, prog, result), back);
+            return PageOf("Aggiornamenti", "Gestisci gli aggiornamenti del launcher e le versioni dei motori.", LauncherCard(), EngineCard(source, prog, result), back);
         }
 
         // ---------- DIAGNOSTICA ----------

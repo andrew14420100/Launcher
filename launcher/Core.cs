@@ -611,7 +611,7 @@ namespace GimzzyLauncher
             return false;
         }
 
-        public void Start(GameInfo game, Config cfg, string resolution)
+        public void Start(GameInfo game, Config cfg, string resolution, string shaderFolder = null)
         {
             var opt = Options.Load();
             var bad = Options.Validate(opt);
@@ -619,6 +619,7 @@ namespace GimzzyLauncher
             Directory.CreateDirectory(cfg.CacheDir); Directory.CreateDirectory(P.Data); Directory.CreateDirectory(P.Logs);
             PrepareMfg(game);
             var env = BuildEnv(cfg, opt, resolution);
+            if (shaderFolder != null) env["LARP_SHADER_REPLACE"] = shaderFolder;
             var args = BuildArgs(game.Exe, cfg, opt);
             if (File.Exists(P.PlayLog)) { try { File.Copy(P.PlayLog, P.PlayLog + ".prev", true); } catch { } }
             var log = new StreamWriter(P.PlayLog, false, new UTF8Encoding(false)) { AutoFlush = true };
@@ -814,6 +815,33 @@ namespace GimzzyLauncher
         public static InstallResult Install(string zip, string sha256, Release expect, Action<InstallProgress> progress = null)
         {
             return PackageInstaller.Install(zip, sha256, Layout, Runner.EngineAlreadyRunning, progress, plan => Veto(plan, expect), Log.W);
+        }
+
+        internal static string LocalGimzzyProblem(PackagePlan plan)
+        {
+            if (plan.Version == null) return "Versione GIMZZY non rilevata nello ZIP.";
+            if (!plan.HasAttribution && !AppInfo.RequiredFeatures.All(plan.Features.Contains))
+                return "Questo ZIP non contiene i metadati di una build GIMZZY riconoscibile. Per un altro port usa Importa port ZIP.";
+            return null;
+        }
+
+        public static PackagePlan InspectLocalGimzzy(string zip)
+        {
+            var hash = Sha256Text.OfFile(zip);
+            using (var archive = PackageInstaller.OpenZip(zip))
+            {
+                var plan = PackageInstaller.Prepare(zip, archive);
+                plan.Sha256 = hash;
+                var problem = LocalGimzzyProblem(plan);
+                if (problem != null) throw new InvalidDataException(problem);
+                return plan;
+            }
+        }
+
+        public static InstallResult InstallLocalGimzzy(string zip, string previewHash)
+        {
+            return PackageInstaller.Install(zip, previewHash, Layout, Runner.EngineAlreadyRunning,
+                veto: LocalGimzzyProblem, log: Log.W);
         }
 
         public static string Backup(string reason)

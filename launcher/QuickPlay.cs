@@ -1,0 +1,161 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace GimzzyLauncher
+{
+    public partial class Shell
+    {
+        static string PortLabel(string id) => id.StartsWith("local-", StringComparison.Ordinal) ? id.Substring(6) : id;
+
+        Border QuickPlayCard()
+        {
+            var port = new ComboBox { MinWidth = 210 };
+            var mod = new ComboBox { MinWidth = 210 };
+            port.Items.Add(new ComboBoxItem { Content = "GIMZZY incluso", Tag = "" });
+            mod.Items.Add(new ComboBoxItem { Content = "Nessuna mod", Tag = "" });
+            string error = null;
+            try
+            {
+                foreach (var id in ports.Installed())
+                {
+                    var version = ports.ActiveVersion(id);
+                    port.Items.Add(new ComboBoxItem { Content = PortLabel(id) + " · " + version.Replace("non-rilevata", "versione non rilevata"), Tag = id });
+                }
+                foreach (var path in ports.ImportedMods())
+                {
+                    var file = Path.GetFileName(path);
+                    var name = Path.GetFileNameWithoutExtension(path);
+                    int suffix = name.LastIndexOf('-');
+                    mod.Items.Add(new ComboBoxItem { Content = suffix < 0 ? name : name.Substring(0, suffix) + " · " + name.Substring(suffix + 1), Tag = file });
+                }
+            }
+            catch (Exception ex) { error = ex.Message; }
+            SelectSaved(port, Cfg["quick_port"]);
+            SelectSaved(mod, QuickMod);
+            port.SelectionChanged += (_, __) =>
+            {
+                if (!(port.SelectedItem is ComboBoxItem item)) return;
+                Cfg["quick_port"] = (string)item.Tag;
+                Show("home");
+            };
+            mod.SelectionChanged += (_, __) => { if (mod.SelectedItem is ComboBoxItem item) QuickMod = (string)item.Tag; };
+            var status = T(error ?? "", "Muted");
+            var launch = Btn("Avvia", Launch, true, "");
+            var clear = Btn("Disattiva mod", () => mod.SelectedIndex = 0, false, "");
+            Action update = () =>
+            {
+                clear.IsEnabled = QuickMod.Length > 0;
+                launch.Content = clear.IsEnabled ? "Avvia con la mod" : "Avvia";
+            };
+            port.SelectionChanged += (_, __) => update();
+            mod.SelectionChanged += (_, __) => update();
+            update();
+            return Card("Avvio rapido", null,
+                Row("Port", null, port), Row("Mod", "GIMZZY incluso: shader sostitutivi. Port importati: dati in mods/.", mod),
+                Buttons(launch, clear, Btn("Controlla compatibilità", CheckQuickCompatibility, false, "")),
+                Buttons(Btn("Importa port ZIP…", ImportLocalPort, false, ""),
+                    Btn("Importa mod ZIP…", ImportModZip, false, ""),
+                    Btn("Leggi istruzioni", () =>
+                    {
+                        try
+                        {
+                            var path = SelectedModPath();
+                            if (path == null) { Toast("Seleziona una mod importata.", "info"); return; }
+                            PortAction(() => ports.InspectMod(path), preview => ShowModPreview(path, preview, false));
+                        }
+                        catch (Exception ex) { Error("Istruzioni non disponibili", ex.Message); }
+                    }, false, ""),
+                    Btn("Aggiorna GIMZZY da ZIP…", ImportGimzzyUpdate, false, ""),
+                    Btn("Ripristina port", RollbackQuickPort, false, "")), status);
+        }
+
+        string QuickMod
+        {
+            get => Cfg["quick_mod_" + Cfg["quick_port"]];
+            set => Cfg["quick_mod_" + Cfg["quick_port"]] = value;
+        }
+
+        static void SelectSaved(ComboBox combo, string saved)
+        {
+            var item = combo.Items.Cast<ComboBoxItem>().FirstOrDefault(candidate => (string)candidate.Tag == saved);
+            if (item != null) combo.SelectedItem = item;
+            else
+            {
+                var missing = new ComboBoxItem { Content = "Selezione non disponibile", Tag = saved };
+                combo.Items.Add(missing);
+                combo.SelectedItem = missing;
+            }
+        }
+
+        string SelectedModPath()
+        {
+            string file = QuickMod;
+            if (file.Length == 0) return null;
+            return ports.ImportedMods().SingleOrDefault(p => string.Equals(Path.GetFileName(p), file, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidDataException("La mod selezionata non è più disponibile.");
+        }
+
+        void LaunchQuickPort()
+        {
+            try
+            {
+                var id = Cfg["quick_port"];
+                var mod = SelectedModPath();
+                var game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe);
+                PortAction(() => { ports.Launch(id, mod, game); return true; }, _ => Toast(mod == null ? "Port avviato." : "Port avviato con la mod."));
+            }
+            catch (Exception ex) { Error("Avvio non riuscito", ex.Message); }
+        }
+
+        void CheckQuickCompatibility()
+        {
+            var id = Cfg["quick_port"];
+            var game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe);
+            if (id.Length == 0)
+            {
+                var missing = Runner.MissingEngineFiles();
+                var status = (game.Ok ? "File del gioco rilevati." : game.Problem) + "\n" +
+                    (missing.Count == 0 ? "Componenti GIMZZY presenti." : "Componenti mancanti: " + string.Join(", ", missing));
+                try
+                {
+                    var path = SelectedModPath();
+                    if (path == null) Info("Compatibilità GIMZZY", status);
+                    else PortAction(() => ports.InspectMod(path), preview => Info("Compatibilità GIMZZY", status + "\n" +
+                        (preview.GimzzyShaders
+                            ? "Formato ZIP shader riconosciuto. La compatibilità dei binding viene controllata dal motore."
+                            : "Questa mod non usa il formato shader supportato da GIMZZY incluso.")));
+                }
+                catch (Exception ex) { Error("Controllo non riuscito", ex.Message); }
+                return;
+            }
+            var modName = QuickMod;
+            try
+            {
+                var mod = SelectedModPath();
+                PortAction(() =>
+                {
+                    var portStatus = ports.CheckInstalledCompatibility(id);
+                    var modStatus = modName.Length == 0 ? "" : "\n" +
+                        (ports.InspectMod(mod).BlockReason ?? "Struttura ZIP della mod supportata. Il port deve caricare mods/.");
+                    var gameStatus = game.Ok
+                        ? "File del gioco rilevati. Il port deve supportare PORT_GAME_DIR o avere una configurazione propria."
+                        : game.Problem;
+                    return portStatus + "\n" + gameStatus + modStatus + "\nLa compatibilità effettiva con il titolo richiede una prova di avvio.";
+                }, status => Info("Compatibilità · " + PortLabel(id), status));
+            }
+            catch (Exception ex) { Error("Controllo non riuscito", ex.Message); }
+        }
+
+        void RollbackQuickPort()
+        {
+            var id = Cfg["quick_port"];
+            if (id.Length == 0) { Toast("Scegli un port importato.", "info"); return; }
+            Ask("Ripristinare la versione precedente?", PortLabel(id),
+                ("Ripristina", true, () => PortAction(() => { ports.Rollback(id); return true; }, _ => Show("home"))),
+                ("Annulla", false, null));
+        }
+    }
+}
