@@ -39,7 +39,7 @@ namespace GimzzyLauncher
         static readonly (string key, string glyph, string label, string group)[] Pages =
         {
             ("home", "\ue80f", "Home", "GIOCO"), ("graphics", "\ue7f4", "Grafica", "GIOCO"), ("input", "\ue7fc", "Controlli", "GIOCO"), ("play", "\ue768", "Avvio e audio", "GIOCO"),
-            ("updates", "\ue895", "Aggiornamenti", "GESTIONE"), ("files", "\ue8b7", "Motore e file", "GESTIONE"), ("fixes", "\ue90f", "Fix e miglioramenti", "GESTIONE"),
+            ("updates", "\ue895", "Aggiornamenti", "GESTIONE"), ("download", "\ue896", "Download", "GESTIONE"), ("files", "\ue8b7", "Motore e file", "GESTIONE"), ("fixes", "\ue90f", "Fix e miglioramenti", "GESTIONE"),
             ("cache", "\ue81e", "Shader e cache", "GESTIONE"), ("saves", "\ue74e", "Salvataggi", "GESTIONE"),
             ("perf", "\ue9d9", "Prestazioni e hardware", "SISTEMA"), ("diag", "\ue9d9", "Diagnostica e riparazione", "SISTEMA"), ("general", "\ue713", "Impostazioni del launcher", "SISTEMA"),
             ("custom", "\ue771", "Personalizzazione", null), ("about", "\ue946", "Informazioni", null),
@@ -159,6 +159,7 @@ namespace GimzzyLauncher
                 case "updates": return UpdatesPage();
                 case "diag": return DiagPage();
                 case "perf": return PerfPage();
+                case "download": return DownloadPage();
                 case "saves": return SavesPage();
                 case "fixes": return FixPage();
                 case "custom": return CustomPage();

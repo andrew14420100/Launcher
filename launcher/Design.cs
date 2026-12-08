@@ -114,7 +114,7 @@ namespace GimzzyLauncher
             ("dipendenze", "pacchetti"), ("componenti", "pacchetti"), ("sorgente", "pacchetti"), ("verifica", "stato"),
             ("monitoraggio", "comp"), ("compilazione", "comp"), ("shader", "comp"), ("pulizia", "pulizia"), ("posizione e spazio", "spazio"),
             ("salvataggi in uso", "inuso"), ("importa", "inuso"), ("salvataggi", "inuso"), ("backup", "ripristina"), ("ripristina", "repair"),
-            ("contenut", "files"), ("cartell", "cartelle"), ("file", "files"), ("report", "check"), ("log", "check"), ("sistema", "now"), ("adesso", "now"),
+            ("contenut", "files"), ("cartell", "cartelle"), ("file", "files"), ("report", "check"), ("log", "check"), ("sistema", "now"), ("adesso", "now"), ("pacchett", "pacchetti"),
             ("suggeriment", "info"), ("comportamento", "gen"), ("nomi", "info"), ("licenze", "info"), ("novit", "novita"),
             ("modifiche", "repair"), ("fix", "repair"), ("azioni", "booster"), ("home", "aspetto"), ("sicurezza", "sicurezza"),
         };
@@ -362,7 +362,7 @@ namespace GimzzyLauncher
         // =====================================================================================================
         TextBox searchBox; DispatcherTimer searchTimer; string searchBack; bool indexing;
         List<(string page, string label, string help, bool card)> searchIndex; DateTime searchIndexAt;
-        static readonly string[] SearchPages = { "play", "graphics", "input", "files", "saves", "fixes", "custom", "cache", "updates", "perf", "diag", "general", "about" };
+        static readonly string[] SearchPages = { "play", "graphics", "input", "files", "saves", "fixes", "custom", "cache", "updates", "download", "perf", "diag", "general", "about" };
         void SetupSearch()
         {
             searchBox = (TextBox)W.FindName("SearchBox"); var hint = (TextBlock)W.FindName("SearchHint");

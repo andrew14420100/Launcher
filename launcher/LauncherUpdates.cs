@@ -360,14 +360,16 @@ namespace GimzzyLauncher
 
         // ---------- engine packages from the original ZIP ----------
         TextBlock pkgStatus; ProgressBar pkgBar;
+        string pkgNow; double pkgPct = -1;   // the step in progress, for the Download page too
 
         void PkgProgress(string text, double pct)
         {
+            pkgNow = text; pkgPct = pct;
             if (pkgStatus == null) return;
             pkgStatus.Text = text; pkgStatus.Visibility = Visibility.Visible;
             pkgBar.Visibility = Visibility.Visible; pkgBar.IsIndeterminate = pct < 0; if (pct >= 0) { pkgBar.Maximum = 100; pkgBar.Value = pct; }
         }
-        void PkgDone() { if (pkgStatus == null) return; pkgStatus.Visibility = Visibility.Collapsed; pkgBar.Visibility = Visibility.Collapsed; }
+        void PkgDone() { pkgNow = null; pkgPct = -1; if (pkgStatus == null) return; pkgStatus.Visibility = Visibility.Collapsed; pkgBar.Visibility = Visibility.Collapsed; }
         Action<InstallProgress> PkgReporter()
         {
             var ui = Dispatcher.CurrentDispatcher; var last = DateTime.MinValue;
