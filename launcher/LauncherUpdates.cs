@@ -239,6 +239,7 @@ namespace GimzzyLauncher
 
         void UpdateLauncherCard()
         {
+            luTrack?.Invoke();
             if (luStatus == null) return;
             bool busy = luState == Lu.Checking || luState == Lu.Downloading || luState == Lu.Verifying || luState == Lu.Waiting || luState == Lu.Installing || luState == Lu.Restarting;
             luStatus.Text = StatusText();

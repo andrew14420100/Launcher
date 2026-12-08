@@ -988,7 +988,7 @@ namespace GimzzyLauncher
             }
             var back = Card("Backup e ripristino del motore", "Copie del motore di " + (P.Port?.Name ?? "GIMZZY") + " e dei file del pacchetto che un aggiornamento ha sostituito.", bl,
                 Buttons(Btn("Crea backup ora", () => Bg(() => Updater.Backup("manuale"), d => { Toast("Backup creato"); Show("updates"); }), false, ""), Btn("Apri cartella backup", () => Open(P.Backups), false, "")));
-            return PageOf("Aggiornamenti", "Il launcher si aggiorna da GitHub, da solo. I port si installano e si aggiornano dal loro ZIP originale, uno accanto all'altro.", LauncherCard(), PortsCard(), EngineCard(source, prog, result), back);
+            return PageOf("Aggiornamenti", "Il launcher si aggiorna da GitHub, da solo. I port si installano e si aggiornano dal loro ZIP originale, uno accanto all'altro.", LauncherTrack(), LauncherCard(), PortsCard(), EngineCard(source, prog, result), back);
         }
 
         // ---------- DIAGNOSTICA ----------
