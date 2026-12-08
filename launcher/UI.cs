@@ -602,15 +602,18 @@ namespace GimzzyLauncher
             string from; var all = EngineSettings.Options(ini, out from).GroupBy(s => s.Key).ToDictionary(x => x.Key, x => x.First());
             Log.W("graphics: " + all.Count + " options from " + from + ", file " + SettingsFile);
             if (all.Count == 0) return PageOf("Grafica", "Descrizione delle impostazioni del motore non trovata.", Card(Check(false, "Né settings.ini né il modello delle impostazioni descrivono opzioni", "File letto: " + SettingsFile + ". Usa il menu F10 per configurare il motore.")));
+            // options whose effect the engine documents: marked MOTORE · VERIFICATA; the rest go in the advanced card
+            var shown = new HashSet<string> { "resolution", "frame_rate", "fullscreen", "sync_interval", "upscaler", "upscaler_mode", "upscaler_sharpening", "frame_generation", "frame_generator", "mfg_unlocker", "reflex", "texture_detail", "scaling_mode", "taa", "motion_blur", "motion_blur_limit", "motion_blur_scale", "gamma" };
             Func<string, UIElement> S = key =>
             {
                 EngineSetting s; if (!all.TryGetValue(key, out s)) return null;
                 if (key == "mfg_unlocker" && !File.Exists(System.IO.Path.Combine(P.Bin, "mfg", "MFGUnlocker.dll"))) return null;
                 (string label, string help) it; It.TryGetValue(key, out it);
-                return Row(it.label ?? s.Label, it.help ?? s.About, Combo(s.Values.Select(v => (v, ItValue(v))), s.Value, v => { var f = EngineSettings.Open(SettingsFile); f.Set(key, v, s.Section); f.Save(); }));
+                var row = Row(it.label ?? s.Label, it.help ?? s.About, Combo(s.Values.Select(v => (v, ItValue(v))), s.Value, v => { var f = EngineSettings.Open(SettingsFile); f.Set(key, v, s.Section); f.Save(); }));
+                return shown.Contains(key) ? Verified(row) : row;
             };
             Func<string, IEnumerable<(string, string)>, string, string, UIElement> O = (key, items, label, help) => !Options.Has(key) ? null :
-                Row(label, help, Combo(items, Options.Get(key), v => Options.Set(key, v)));
+                shown.Contains(key) ? Verified(Row(label, help, Combo(items, Options.Get(key), v => Options.Set(key, v)))) : Row(label, help, Combo(items, Options.Get(key), v => Options.Set(key, v)));
 
             var g = Hw?.Main;
             var auto = Card("Configurazione automatica", g == null ? "Rilevamento dell'hardware in corso…" : "Rilevati: " + g.Name + (g.Vram > 0 ? " con " + Util.Size(g.Vram) : "") + ", " + Util.Size(Hw.Ram) + " di RAM, schermo " + Hw.ScreenW + "×" + Hw.ScreenH + ".",
@@ -627,7 +630,7 @@ namespace GimzzyLauncher
                 ? new[] { ("default", "Dal menu F10") }.Concat(CommonFps(Options.Get("frame_rate")).Select(fps => (fps.ToString(), fps + " FPS")))
                 : new[] { ("30", "30 FPS"), ("40", "40 FPS"), ("60", "60 FPS") };
             var screen = Card("Schermo", "Risoluzione, modalità finestra e limite dei fotogrammi.",
-                Only("resolution", Row("Risoluzione", "Usata all'avvio (prevale su quella del menu F10).", Combo(new[] { ("default", "Dal gioco / menu F10") }.Concat(Sizes.Select(x => (x, x.Replace("x", " × ")))), Resolution, v => Cfg["resolution"] = v))),
+                Only("resolution", Verified(Row("Risoluzione", "Usata all'avvio (prevale su quella del menu F10).", Combo(new[] { ("default", "Dal gioco / menu F10") }.Concat(Sizes.Select(x => (x, x.Replace("x", " × ")))), Resolution, v => Cfg["resolution"] = v)))),
                 S("fullscreen"),
                 O("frame_rate", frameRates.ToArray(), "Limite FPS", "Fotogrammi al secondo che il gioco cerca di mantenere (prevale sul menu F10)."),
                 S("sync_interval"));
@@ -644,7 +647,6 @@ namespace GimzzyLauncher
                 Only("perf_overlay", Row("Pannello prestazioni all'avvio", "FPS, tempi e memoria (F9 lo mostra o nasconde durante il gioco).", Toggle(Options.Get("perf_overlay") == "on", v => Options.Set("perf_overlay", v ? "on" : "off")))));
             var pic = Advanced("Immagine", "Antialiasing, sfocatura di movimento, gamma: valori letti dal codice del gioco.", S("scaling_mode"), S("taa"), S("motion_blur"), S("motion_blur_limit"), S("motion_blur_scale"), S("gamma"));
 
-            var shown = new HashSet<string> { "resolution", "frame_rate", "fullscreen", "sync_interval", "upscaler", "upscaler_mode", "upscaler_sharpening", "frame_generation", "frame_generator", "mfg_unlocker", "reflex", "texture_detail", "scaling_mode", "taa", "motion_blur", "motion_blur_limit", "motion_blur_scale", "gamma" };
             var untested = all.Values.Where(s => !shown.Contains(s.Key)).OrderBy(s => s.Key.StartsWith("rt_") || s.Key == "bvh_quality" ? 0 : It.ContainsKey(s.Key) ? 1 : 2).ThenBy(s => s.Key).ToList();
             var advCard = Advanced("Qualità avanzata e ray tracing", "Valori che il gioco legge ma il cui effetto su PC non è ancora verificato dagli autori del motore: da usare con cautela.", untested.Select(s => S(s.Key)).ToArray());
 

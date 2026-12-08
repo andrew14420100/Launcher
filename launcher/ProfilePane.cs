@@ -99,6 +99,21 @@ namespace GimzzyLauncher
             var stack = new StackPanel(); stack.Children.Add(head); stack.Children.Add(grid); stack.Children.Add(bench);
             return new Pane(this, Mat.Lg, 26, LensSpec.Ready, .56) { Padding = new Thickness(22, 18, 22, 18), Child = stack, Margin = new Thickness(0, 0, 0, 16) };
         }
+        // the label of a row whose option the engine documents, followed by the MOTORE · VERIFICATA mark of the design
+        static readonly Brush VerFill = Frozen("#1A2FD6A0"), VerEdge = Frozen("#592FD6A0"), VerInk = Frozen("#7BEDBE");
+        FrameworkElement Verified(FrameworkElement row)
+        {
+            if (!(row is Grid g) || !(g.Children[0] is StackPanel left) || left.Children.Count == 0 || !(left.Children[0] is TextBlock label)) return row;
+            left.Children.RemoveAt(0);
+            label.VerticalAlignment = VerticalAlignment.Center;
+            var line = new WrapPanel();
+            line.Children.Add(label);
+            line.Children.Add(new Border { Background = VerFill, BorderBrush = VerEdge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(8, 1, 0, 1), VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Il motore legge questa opzione e ne documenta l'effetto",
+                Child = new TextBlock { Text = "MOTORE · VERIFICATA", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = VerInk } });
+            left.Children.Insert(0, line);
+            return row;
+        }
         static void AutomationProperties(UIElement e, string name) { System.Windows.Automation.AutomationProperties.SetName(e, name); }
 
         // the profile in force, for the benchmark's record (null when the values match none)
