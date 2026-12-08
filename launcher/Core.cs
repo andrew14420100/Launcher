@@ -1,4 +1,4 @@
-// GIMZZY Launcher (unofficial) - core: paths, settings, game detection, engine, hardware, updates, diagnostics.
+﻿// GIMZZY Launcher (unofficial) - core: paths, settings, game detection, engine, hardware, updates, diagnostics.
 // GPL-3.0-or-later, like the engine it starts. No game files, no DRM or licence circumvention.
 using System;
 using System.Collections.Generic;
@@ -16,6 +16,7 @@ using System.Web.Script.Serialization;
 using System.Xml.Linq;
 using Microsoft.Win32;
 using GimzzyLauncher.Packaging;
+using GimzzyLauncher.Porting;
 
 namespace GimzzyLauncher
 {
@@ -34,16 +35,52 @@ namespace GimzzyLauncher
     public static class P
     {
         public static readonly string Root = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\');
-        public static string Bin => Path.Combine(Root, "bin");
-        public static string Larp => Path.Combine(Bin, "larp.exe");
+        // The engine is the chosen port's: the package's own bin\ or ports\<id>\bin\ (see Ports.cs).
+        static volatile PortRegistry ports;
+        public static PortRegistry Ports
+        {
+            get
+            {
+                var r = ports; if (r != null) return r;
+                // Built once; another thread asking meanwhile waits for it. Building must not reach P.Ports again on the same
+                // thread (P.Port, P.FixRoot, Updater…): that would recurse until the stack is gone and the process ends silently.
+                if (buildingPorts) throw new InvalidOperationException("registro dei port usato mentre viene creato");
+                lock (portsGate)
+                {
+                    if (ports != null) return ports;
+                    buildingPorts = true;
+                    try { return ports = BuildPorts(); } finally { buildingPorts = false; }
+                }
+            }
+        }
+        static readonly object portsGate = new object();
+        [ThreadStatic] static bool buildingPorts;
+        static PortRegistry BuildPorts()
+        {
+            {
+                var r = new PortRegistry(Root) { Log = Log.W };
+                if (PortRegistry.KnownKeys.Count == 0) PortRegistry.KnownKeys.AddRange(EngineSettings.BuiltInKeys());
+                if (PortRegistry.KnownNames.Count == 0)
+                    PortRegistry.KnownNames.AddRange(Options.ReadAs.Values.Concat(Options.Reserved).Concat(Custom.EnvNames)
+                        .Concat(new[] { "LARP_KEY_ICONS", "LARP_PROMPTS", "--execute" }).Where(n => !string.IsNullOrEmpty(n)).Distinct());
+                try { r.Load(); } catch (Exception e) { Log.W("ports: " + e.Message); }
+                return r;
+            }
+        }
+        public static PortEntry Port => Ports.Active;
+        public static string EngineRoot => Port != null ? Ports.RootOf(Port) : Root;
+        // GIMZZY's fixes work on the GIMZZY port, wherever it is installed
+        public static string FixRoot => Updater.GimzzyPort != null ? Ports.RootOf(Updater.GimzzyPort) : Root;
+        public static string Bin => Path.Combine(EngineRoot, "bin");
+        public static string Larp => (Port != null ? Ports.ExeOf(Port) : null) ?? Path.Combine(Bin, "larp.exe");
         public static string UserData => Path.Combine(Root, "UserData");
         public static string Logs => Path.Combine(UserData, "logs");
         public static string Data => Path.Combine(UserData, "data");
-        public static string Backups => Path.Combine(UserData, "backups");
+        public static string Backups => Path.Combine(EngineRoot, "UserData", "backups");
         public static string Updates => Path.Combine(UserData, "updates");
         public static string Reports => Path.Combine(UserData, "reports");
         public static string LauncherIni => Path.Combine(UserData, "launcher.ini");
-        public static string OptionsIni => Path.Combine(Root, "options.ini");
+        public static string OptionsIni => Path.Combine(EngineRoot, "options.ini");
         public static string VersionIni => Path.Combine(Bin, "version.ini");
         public static string BinManifest => Path.Combine(Bin, "manifest.sha256");
         public static string SettingsTemplate => Path.Combine(Bin, "settings-template.ini");
@@ -97,8 +134,10 @@ namespace GimzzyLauncher
             if (b < 1024) return b + " B";
             double v = b; string[] u = { "KB", "MB", "GB", "TB" }; int i = -1;
             do { v /= 1024; i++; } while (v >= 1024 && i < u.Length - 1);
-            return v.ToString(v >= 100 ? "0" : "0.0") + " " + u[i];
+            return v.ToString(v >= 100 ? "0" : "0.0", Italian) + " " + u[i];
         }
+        // sizes are read by people in an Italian interface: 3,4 GB whatever the language of Windows
+        static readonly System.Globalization.CultureInfo Italian = System.Globalization.CultureInfo.GetCultureInfo("it-IT");
         public static long FreeBytes(string path)
         {
             try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))).AvailableFreeSpace; } catch { return -1; }
@@ -124,8 +163,7 @@ namespace GimzzyLauncher
         }
         public static string Sha256(string file)
         {
-            using (var s = File.OpenRead(file)) using (var h = SHA256.Create())
-                return BitConverter.ToString(h.ComputeHash(s)).Replace("-", "").ToLowerInvariant();
+            return GimzzyLauncher.Packaging.Sha256Text.OfFile(file);   // 1 MB sequential reads, not the stream's 4 KB
         }
         public static int CompareVersions(string a, string b)
         {
@@ -170,7 +208,7 @@ namespace GimzzyLauncher
     {
         public readonly string Path_;
         public List<string> Lines = new List<string>();
-        static readonly Regex KeyLine = new Regex(@"^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$");
+        static readonly Regex KeyLine = new Regex(@"^\s*([A-Za-z0-9_-]+)\s*=\s*(.*?)\s*$");
         public IniFile(string path, string templateText = null)
         {
             Path_ = path;
@@ -179,7 +217,8 @@ namespace GimzzyLauncher
         }
         public string Get(string key, string def = null)
         {
-            foreach (var l in Lines)
+            // Older launchers could append duplicate fix switches. The last choice is the latest.
+            foreach (var l in key.Contains("-") ? Enumerable.Reverse(Lines) : Lines)
             {
                 if (l.TrimStart().StartsWith(";") || l.TrimStart().StartsWith("#")) continue;
                 var m = KeyLine.Match(l);
@@ -193,8 +232,10 @@ namespace GimzzyLauncher
         }
         public void Set(string key, string value, string section = null)
         {
-            for (int i = 0; i < Lines.Count; i++)
+            bool latestFirst = key.Contains("-");
+            for (int offset = 0; offset < Lines.Count; offset++)
             {
+                int i = latestFirst ? Lines.Count - 1 - offset : offset;
                 if (Lines[i].TrimStart().StartsWith(";")) continue;
                 var m = KeyLine.Match(Lines[i]);
                 if (m.Success && m.Groups[1].Value.Equals(key, StringComparison.OrdinalIgnoreCase)) { Lines[i] = key + " = " + value; return; }
@@ -242,13 +283,47 @@ namespace GimzzyLauncher
             { "shader_wait", "full" }, { "card_budget", "default" }, { "perf_overlay", "off" }, { "mouse_invert_y", "off" },
             { "dlss_preset", "default" }, { "cores", "fast" }, { "dstorage_cache_gb", "default" },
         };
-        public static IniFile Load() { return new IniFile(P.OptionsIni, "; Opzioni di avvio del motore GIMZZY, lette a ogni avvio.\n"); }
+        public static IniFile Load() { return new IniFile(P.OptionsIni, "; Opzioni di avvio del motore, lette a ogni avvio.\n"); }
+
+        // How the engine reads each option: a variable or a --flag. An option is offered only if the chosen port's program names it.
+        public static readonly Dictionary<string, string> ReadAs = new Dictionary<string, string>
+        {
+            { "frame_rate", "LARP_FRAME_RATE" }, { "stream_budget", "--stream-budget" }, { "recording_threads", "LARP_SUBRENDER_WORKERS" },
+            { "audio_gain", "LARP_DSP_GAIN" }, { "audio_reverb", "LARP_DSP_CONVOLVE" }, { "keyboard", "LARP_KEYBOARD" }, { "mouse_sensitivity", "LARP_MOUSE_SENS" },
+            { "shader_wait", "LARP_PIPELINE_WAIT" }, { "card_budget", "--card-budget" }, { "perf_overlay", "LARP_PERF_OVERLAY" }, { "mouse_invert_y", "LARP_MOUSE_INVERT_Y" },
+            { "dlss_preset", "LARP_DLSS_PRESET" }, { "cores", "LARP_CORES" }, { "dstorage_cache_gb", "LARP_DSTORAGE_CACHE_GB" },
+            { "resolution", "LARP_RESOLUTION" }, { "console", "--console" }, { "mfg_unlocker", "LARP_MFG_UNLOCKER" },
+        };
+        // Variables the launcher sets itself (paths), never offered as options.
+        public static readonly HashSet<string> Reserved = new HashSet<string> { "LARP_DATA_DIR", "LARP_CACHE_DIR", "LARP_DLSS_PATH", "LARP_FSR_PATH" };
+        public static bool Has(string key)
+        {
+            string how; if (!ReadAs.TryGetValue(key, out how)) return true;
+            var prof = P.Port?.Profile;
+            if (prof == null) return P.Port == null || P.Port.Contract == Contract.Larp; // program not readable: the family's options
+            return how.StartsWith("--") ? prof.HasFlag(how) : prof.HasEnv(how);
+        }
+        // Variables the program reads that the launcher has no page for: offered as they are in the advanced options.
+        public static List<string> OtherVariables()
+        {
+            var prof = P.Port?.Profile; if (prof == null) return new List<string>();
+            var known = new HashSet<string>(ReadAs.Values);
+            var elsewhere = new HashSet<string>(Custom.EnvNames.Concat(FixSwitches.Map.Select(m => m.env)).Concat(new[] { "LARP_KEY_ICONS", "LARP_PROMPTS" }));
+            return prof.Env.Where(v => !known.Contains(v) && !Reserved.Contains(v) && !elsewhere.Contains(v)).ToList();
+        }
         public static string Get(string key) { return Load().Get(key, Defaults.ContainsKey(key) ? Defaults[key] : "default"); }
         public static void Set(string key, string value) { var i = Load(); i.Set(key, value); i.Save(); }
-        public static string Validate(IniFile i)
+        public static bool SupportsExtendedFrameRates(string version) { return P.Port == null || P.Port.Id != "gimzzy" || Semver.Compare(version, "4.0.0") >= 0; }
+        public static string Validate(IniFile i, string engineVersion = null)
         {
             Func<string, string> g = k => (i.Get(k, Defaults[k]) ?? Defaults[k]).ToLowerInvariant();
-            if (!new[] { "30", "40", "60" }.Contains(g("frame_rate"))) return "frame_rate deve essere 30, 40 o 60";
+            var fps = g("frame_rate");
+            if (SupportsExtendedFrameRates(engineVersion ?? Updater.Installed().version))
+            {
+                if (fps != "default" && (!Regex.IsMatch(fps, @"^[0-9]{2,3}$") || !int.TryParse(fps, out int limit) || limit < 30 || limit > 144))
+                    return "frame_rate deve essere default o un numero intero da 30 a 144";
+            }
+            else if (!new[] { "30", "40", "60" }.Contains(fps)) return "frame_rate deve essere 30, 40 o 60";
             if (!Regex.IsMatch(g("stream_budget"), @"^(default|[1-9][0-9]{0,6})$")) return "stream_budget deve essere default o un numero di MB";
             if (!Regex.IsMatch(g("recording_threads"), @"^(default|[5-8])$")) return "recording_threads deve essere default o da 5 a 8";
             if (!Regex.IsMatch(g("audio_gain"), @"^(default|[0-4](\.[0-9]+)?)$")) return "audio_gain deve essere default o da 0 a 4.9";
@@ -374,6 +449,19 @@ namespace GimzzyLauncher
             source = null; return null;
         }
         public static IniFile Open(string path) { return new IniFile(path, TemplateText()); }
+        static string BuiltInText()
+        {
+            using (var s = typeof(EngineSettings).Assembly.GetManifestResourceStream("settings-template.ini"))
+                if (s != null) using (var r = new StreamReader(s)) return r.ReadToEnd();
+            return null;
+        }
+        // The keys of the copy built into the launcher: the chosen port's program is searched for them, and only those it
+        // contains are offered when the port has no template of its own.
+        public static List<string> BuiltInKeys()
+        {
+            var t = BuiltInText(); if (t == null) return new List<string>();
+            return Regex.Matches(t, @"(?m)^\s*([a-z0-9_]+)\s*=").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().ToList();
+        }
         // Where the engine reads them when started by the launcher: <LARP_DATA_DIR>\<title id>\settings.ini.
         public static string FileFor(GameInfo game) { return game != null && game.Ok ? game.SettingsPath : Path.Combine(P.Data, "7952987A", "settings.ini"); }
         public static List<EngineSetting> Parse(IniFile ini)
@@ -412,11 +500,13 @@ namespace GimzzyLauncher
         {
             var list = Parse(ini);
             string source; var tpl = TemplateText(out source);
+            var prof = P.Port?.Profile;
+            Func<EngineSetting, bool> fits = st => source != BuiltInTemplate || (prof != null ? prof.HasKey(st.Key) : P.Port == null || P.Port.Id == "gimzzy");
             int own = list.Count, added = 0;
             if (tpl != null)
             {
                 var have = new HashSet<string>(list.Select(s => s.Key));
-                foreach (var s in Parse(new IniFile(null, tpl)))
+                foreach (var s in Parse(new IniFile(null, tpl)).Where(fits))
                     if (!have.Contains(s.Key)) { s.Value = ini.Get(s.Key, s.Value); list.Add(s); added++; }
             }
             // a settings.ini not written yet is opened with the template's text (Open), so its options are the template's
@@ -515,6 +605,19 @@ namespace GimzzyLauncher
 
         public static List<string> MissingEngineFiles()
         {
+            // a port that is not GIMZZY: its program, and the files its own manifest lists
+            if (P.Port != null && P.Port.Profile?.Gimzzy != true)
+            {
+                var missing = new List<string>();
+                if (!File.Exists(P.Larp)) missing.Add(P.Port.Engine ?? "programma del motore");
+                if (File.Exists(P.BinManifest))
+                    foreach (var l in File.ReadAllLines(P.BinManifest).Where(l => l.Length > 66))
+                    {
+                        var rel = l.Substring(64).Trim();
+                        if (!Packaging.InstallLayout.BinPreferences.Contains(rel, StringComparer.OrdinalIgnoreCase) && !File.Exists(Path.Combine(P.Bin, rel))) missing.Add(rel);
+                    }
+                return missing;
+            }
             var need = new[] { @"larp.exe", @"SDL3.dll", @"vcruntime140.dll", @"vcruntime140_1.dll", @"msvcp140.dll", @"D3D12\D3D12Core.dll",
                 @"dlss\nvngx_dlss.dll", @"fsr\amd_fidelityfx_loader_dx12.dll", @"fsr\amd_fidelityfx_upscaler_dx12.dll", @"streamline\sl.interposer.dll" };
             var miss = need.Where(f => !File.Exists(Path.Combine(P.Bin, f))).ToList();
@@ -526,39 +629,50 @@ namespace GimzzyLauncher
         {
             Func<string, string> o = k => (opt.Get(k, Options.Defaults[k]) ?? Options.Defaults[k]).ToLowerInvariant();
             var env = new Dictionary<string, string>();
-            env["LARP_CACHE_DIR"] = cfg.CacheDir;
+            Action<string, string, string> put = (key, name, value) => { if (Options.Has(key)) env[name] = value; };
+            env["LARP_CACHE_DIR"] = P.Ports.CacheDirFor(P.Port, cfg.CacheDir);
             env["LARP_DATA_DIR"] = P.Data;
-            env["LARP_FRAME_RATE"] = o("frame_rate");
-            if (o("audio_reverb") == "off") env["LARP_DSP_CONVOLVE"] = "0";
-            if (o("audio_gain") != "default") env["LARP_DSP_GAIN"] = o("audio_gain");
-            if (o("recording_threads") != "default") env["LARP_SUBRENDER_WORKERS"] = o("recording_threads");
-            if (o("keyboard") == "on") env["LARP_KEYBOARD"] = "1";
-            if (o("mouse_sensitivity") != "default") env["LARP_MOUSE_SENS"] = o("mouse_sensitivity");
-            if (o("mouse_invert_y") == "on") env["LARP_MOUSE_INVERT_Y"] = "1";
-            if (o("shader_wait") == "skip") env["LARP_PIPELINE_WAIT"] = "0";
-            if (o("perf_overlay") == "on") env["LARP_PERF_OVERLAY"] = "1";
-            if (o("dlss_preset") != "default") env["LARP_DLSS_PRESET"] = o("dlss_preset").ToUpperInvariant();
-            if (o("cores") != "fast") env["LARP_CORES"] = o("cores");
-            if (o("dstorage_cache_gb") != "default") env["LARP_DSTORAGE_CACHE_GB"] = o("dstorage_cache_gb");
-            if (!string.IsNullOrEmpty(resolution) && resolution != "default") env["LARP_RESOLUTION"] = resolution;
-            env["LARP_DLSS_PATH"] = Path.Combine(P.Bin, "dlss");
-            env["LARP_FSR_PATH"] = Path.Combine(P.Bin, "fsr");
+            if (o("frame_rate") != "default") put("frame_rate", "LARP_FRAME_RATE", o("frame_rate"));
+            if (o("audio_reverb") == "off") put("audio_reverb", "LARP_DSP_CONVOLVE", "0");
+            if (o("audio_gain") != "default") put("audio_gain", "LARP_DSP_GAIN", o("audio_gain"));
+            if (o("recording_threads") != "default") put("recording_threads", "LARP_SUBRENDER_WORKERS", o("recording_threads"));
+            if (o("keyboard") == "on") put("keyboard", "LARP_KEYBOARD", "1");
+            if (o("mouse_sensitivity") != "default") put("mouse_sensitivity", "LARP_MOUSE_SENS", o("mouse_sensitivity"));
+            if (o("mouse_invert_y") == "on") put("mouse_invert_y", "LARP_MOUSE_INVERT_Y", "1");
+            if (o("shader_wait") == "skip") put("shader_wait", "LARP_PIPELINE_WAIT", "0");
+            if (o("perf_overlay") == "on") put("perf_overlay", "LARP_PERF_OVERLAY", "1");
+            if (o("dlss_preset") != "default") put("dlss_preset", "LARP_DLSS_PRESET", o("dlss_preset").ToUpperInvariant());
+            if (o("cores") != "fast") put("cores", "LARP_CORES", o("cores"));
+            if (o("dstorage_cache_gb") != "default") put("dstorage_cache_gb", "LARP_DSTORAGE_CACHE_GB", o("dstorage_cache_gb"));
+            if (!string.IsNullOrEmpty(resolution) && resolution != "default") put("resolution", "LARP_RESOLUTION", resolution);
+            if (Directory.Exists(Path.Combine(P.Bin, "dlss"))) env["LARP_DLSS_PATH"] = Path.Combine(P.Bin, "dlss");
+            if (Directory.Exists(Path.Combine(P.Bin, "fsr"))) env["LARP_FSR_PATH"] = Path.Combine(P.Bin, "fsr");
             var mfg = Path.Combine(P.Bin, "mfg", "MFGUnlocker.dll");
-            if (File.Exists(mfg)) env["LARP_MFG_UNLOCKER"] = mfg;
+            if (File.Exists(mfg)) put("mfg_unlocker", "LARP_MFG_UNLOCKER", mfg);
+            // variables of this port the launcher has no page for, set by the user in the advanced options
+            foreach (var v in Options.OtherVariables()) { var val = opt.Get(v); if (!string.IsNullOrWhiteSpace(val)) env[v] = val.Trim(); }
             // Personalization (title, icons) and the fixes' on/off switches: read by the engine at start, no rebuild.
-            try { Custom.GameEnv(env); } catch (Exception e) { Log.W("custom env: " + e.Message); }
-            FixSwitches.AddEnv(cfg, env);
+            var named = new Dictionary<string, string>();
+            try { Custom.GameEnv(named); } catch (Exception e) { Log.W("custom env: " + e.Message); }
+            FixSwitches.AddEnv(cfg, named);
+            var prof = P.Port?.Profile;
+            // A variable an engine does not read is ignored by it (unlike an unknown option, which stops it): GIMZZY engines get
+            // them all, so fixes installed later find them; other engines only those they name.
+            foreach (var kv in named) if (prof == null || prof.Gimzzy || prof.HasEnv(kv.Key)) env[kv.Key] = kv.Value;
             return env;
         }
 
         public static List<string> BuildArgs(string exe, Config cfg, IniFile opt, bool execute = true)
         {
             Func<string, string> o = k => (opt.Get(k, Options.Defaults[k]) ?? Options.Defaults[k]).ToLowerInvariant();
+            var port = P.Port;
+            if (port != null && port.Contract == Contract.Custom)
+                return PortRegistry.ExpandArgs(string.IsNullOrWhiteSpace(port.Args) ? "\"{game_exe}\"" : port.Args, exe, Path.GetDirectoryName(exe));
             var a = new List<string> { "run", exe };
             if (execute) a.Add("--execute");
-            if (cfg["console", "series-x"] == "series-s") { a.Add("--console"); a.Add("series-s"); }
-            if (o("stream_budget") != "default") { a.Add("--stream-budget"); a.Add(o("stream_budget")); }
-            if (o("card_budget") != "default") { a.Add("--card-budget"); a.Add(o("card_budget")); }
+            if (cfg["console", "series-x"] == "series-s" && Options.Has("console")) { a.Add("--console"); a.Add("series-s"); }
+            if (o("stream_budget") != "default" && Options.Has("stream_budget")) { a.Add("--stream-budget"); a.Add(o("stream_budget")); }
+            if (o("card_budget") != "default" && Options.Has("card_budget")) { a.Add("--card-budget"); a.Add(o("card_budget")); }
             if (execute)
             {
                 a.Add("--");
@@ -573,7 +687,7 @@ namespace GimzzyLauncher
         {
             var psi = new ProcessStartInfo(P.Larp, string.Join(" ", args.Select(Quote)))
             {
-                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = P.Root,
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = P.EngineRoot,
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             };
@@ -602,10 +716,12 @@ namespace GimzzyLauncher
         {
             try
             {
-                foreach (var p in Process.GetProcessesByName("larp"))
-                {
-                    try { if (string.Equals(Path.GetFullPath(p.MainModule.FileName), Path.GetFullPath(P.Larp), StringComparison.OrdinalIgnoreCase)) return true; } catch { }
-                }
+                // any installed port's engine: installing or switching while one plays is refused
+                foreach (var exe in P.Ports.State.Ports.Select(x => P.Ports.ExeOf(x)).Where(x => x != null).Distinct(StringComparer.OrdinalIgnoreCase))
+                    foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
+                    {
+                        try { if (string.Equals(Path.GetFullPath(p.MainModule.FileName), Path.GetFullPath(exe), StringComparison.OrdinalIgnoreCase)) return true; } catch { }
+                    }
             }
             catch { }
             return false;
@@ -676,18 +792,18 @@ namespace GimzzyLauncher
             var sb = new StringBuilder();
             if (code != 0) sb.AppendLine(dur.TotalSeconds < 20 ? "Il motore si è chiuso durante l'avvio (codice " + code + ")." : "Il motore si è chiuso con il codice " + code + ".");
             foreach (var t in tips) sb.AppendLine("• " + t);
-            if (tips.Count == 0) sb.AppendLine("• Apri Diagnostica > Log per leggere le ultime righe di play.log.");
+            if (tips.Count == 0) sb.AppendLine("• Apri Diagnostica e riparazione > Log per leggere le ultime righe di play.log.");
             return sb.ToString().Trim();
         }
         public static List<string> Diagnose(string log)
         {
             var tips = new List<string>(); string l = log.ToLowerInvariant();
             if (l.Contains("device removed") || l.Contains("device_removed") || l.Contains("dxgi_error_device_hung"))
-                tips.Add("La scheda video ha interrotto il lavoro (device removed): applica il profilo NVIDIA in Impostazioni generali, abbassa risoluzione o generazione dei fotogrammi, aggiorna il driver.");
+                tips.Add("La scheda video ha interrotto il lavoro (device removed): applica il profilo NVIDIA in Impostazioni del launcher, abbassa risoluzione o generazione dei fotogrammi, aggiorna il driver.");
             if (l.Contains("panicked"))
                 tips.Add("Errore interno del motore (panic): esporta il report diagnostico e allega play.log a chi mantiene GIMZZY.");
             if (Regex.IsMatch(l, @"(out of memory|e_outofmemory|not enough memory)"))
-                tips.Add("Memoria esaurita: imposta un budget di streaming più basso o riduci il dettaglio delle texture (Impostazioni grafiche).");
+                tips.Add("Memoria esaurita: imposta un budget di streaming più basso o riduci il dettaglio delle texture (Grafica).");
             var err = Regex.Match(log, @"(?m)^Error:\s*(.+)$");
             if (err.Success) tips.Add("Errore del motore: " + err.Groups[1].Value.Trim());
             if (l.Contains("hook: none for this build") && err.Success)
@@ -696,7 +812,7 @@ namespace GimzzyLauncher
             if (bound.Success && bound.Groups[2].Value != "0")
                 tips.Add("L'eseguibile " + bound.Groups[1].Value + " usa " + bound.Groups[2].Value + " funzioni che il motore non fornisce: non e' un titolo per Xbox Series compatibile.");
             if (Regex.IsMatch(log, @"(?mi)^(?!\s*missing\s).*\.dll.{0,80}(not found|cannot find|could not load|failed to load)"))
-                tips.Add("Una libreria non è stata trovata: esegui Diagnostica > Controlla dipendenze; se manca un file in bin\\ estrai di nuovo il pacchetto.");
+                tips.Add("Una libreria non è stata trovata: esegui Diagnostica e riparazione > Controlla dipendenze; se manca un file in bin\\ estrai di nuovo il pacchetto.");
             if (l.Contains("d3d12") && (l.Contains("not supported") || l.Contains("feature level")))
                 tips.Add("La scheda video o il driver non offre le funzioni DirectX 12 richieste: aggiorna il driver; il motore è pensato per schede NVIDIA RTX e AMD RDNA recenti.");
             if (l.Contains("access is denied") || l.Contains("accesso negato") || l.Contains("permission denied"))
@@ -723,7 +839,7 @@ namespace GimzzyLauncher
         public static (string version, string build, List<string> features) Installed()
         {
             var i = new IniFile(P.VersionIni);
-            return (i.Get("version", "0.0.0"), i.Get("build", "?"), (i.Get("features", "") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToList());
+            return (PackageInstaller.InstalledVersion(Layout), i.Get("build", "?"), (i.Get("features", "") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToList());
         }
 
         static void CheckUrl(string url)
@@ -789,7 +905,9 @@ namespace GimzzyLauncher
             return file;
         }
 
-        public static InstallLayout Layout => new InstallLayout(P.Root);
+        // The chosen port's install: its version, backups and restore. Official GIMZZY releases go to the GIMZZY port wherever it is.
+        public static InstallLayout Layout => new InstallLayout(P.EngineRoot);
+        public static PortEntry GimzzyPort => P.Ports.Find("gimzzy") ?? P.Ports.State.Ports.FirstOrDefault(p => p.Profile?.Gimzzy == true);
 
         // Why an archive may not be installed for a manifest release; null when it may. The archive itself is read by
         // PackageInspector, which accepts the shapes packages are really published in.
@@ -813,7 +931,11 @@ namespace GimzzyLauncher
         // The original ZIP, its SHA-256 as published, then a transactional install (staging, backup, swap, rollback).
         public static InstallResult Install(string zip, string sha256, Release expect, Action<InstallProgress> progress = null)
         {
-            return PackageInstaller.Install(zip, sha256, Layout, Runner.EngineAlreadyRunning, progress, plan => Veto(plan, expect), Log.W);
+            var port = expect != null ? GimzzyPort ?? P.Port : P.Port;
+            PackagePlan used = null;
+            var r = PackageInstaller.Install(zip, sha256, port != null ? P.Ports.LayoutOf(port) : Layout, Runner.EngineAlreadyRunning, progress, plan => { used = plan; return Veto(plan, expect); }, Log.W);
+            if (port != null) { P.Ports.Refresh(port); P.Ports.SaveDefaults(port, zip, used); P.Ports.Save(); }
+            return r;
         }
 
         public static string Backup(string reason)
@@ -835,7 +957,7 @@ namespace GimzzyLauncher
             foreach (var d in Directory.GetDirectories(P.Backups).OrderByDescending(x => x))
             {
                 var i = new IniFile(Path.Combine(d, "backup.ini"));
-                if (!File.Exists(Path.Combine(d, "bin", "larp.exe"))) continue;
+                if (PackageInstaller.EngineIn(Path.Combine(d, "bin")) == null) continue;
                 l.Add((d, i.Get("version", "?"), i.Get("date", ""), i.Get("reason", "")));
             }
             return l;
@@ -860,6 +982,8 @@ namespace GimzzyLauncher
             foreach (var l in lines)
             {
                 var hash = l.Substring(0, 64); var rel = l.Substring(64).Trim();
+                // engine preferences the user edits (key bindings, ultrawide options) are kept across updates, not checked
+                if (Packaging.InstallLayout.BinPreferences.Contains(rel, StringComparer.OrdinalIgnoreCase)) { ok++; progress?.Invoke(++i, lines.Count); continue; }
                 var f = Path.Combine(P.Bin, rel);
                 if (!File.Exists(f)) bad.Add(rel + " (mancante)");
                 else if (!Util.Sha256(f).Equals(hash, StringComparison.OrdinalIgnoreCase)) bad.Add(rel + " (modificato o danneggiato)");
@@ -907,7 +1031,7 @@ namespace GimzzyLauncher
                 if (g.DriverDate != null && DateTime.TryParseExact(g.DriverDate, "dd/MM/yyyy", null, System.Globalization.DateTimeStyles.None, out d) && (DateTime.Now - d).TotalDays > 180)
                     s.Add("Il driver NVIDIA " + v + " ha più di sei mesi: installane uno recente da nvidia.com.");
                 if (!File.Exists(Path.Combine(P.Root, "UserData", "nvidia-profile.txt")))
-                    s.Add("Applica il profilo NVIDIA consigliato dagli autori contro i crash (Impostazioni generali).");
+                    s.Add("Applica il profilo NVIDIA consigliato dagli autori contro i crash (Impostazioni del launcher).");
             }
             if (g != null && g.Vendor == "AMD") s.Add("Su schede AMD usa FSR come upscaler; DLSS e Reflex non sono disponibili.");
             if (g != null && g.Vram > 0 && g.Vram < (8L << 30)) s.Add("Con " + Util.Size(g.Vram) + " di memoria video imposta budget di streaming 3977 MB (come Series S) o dettaglio texture ridotto.");

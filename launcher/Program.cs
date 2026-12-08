@@ -1,4 +1,4 @@
-// GIMZZY Launcher (unofficial) - entry point, single instance, test modes.
+﻿// GIMZZY Launcher (unofficial) - entry point, single instance, test modes.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -46,6 +46,8 @@ namespace GimzzyLauncher
                 MessageBox.Show("La cartella del launcher non è scrivibile:\n" + P.Root + "\n\n" + e.Message + "\n\nEstrai il pacchetto in una cartella tua (non in Programmi).", "GIMZZY Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
                 return 1;
             }
+            // the methods the last start compiled are compiled again on spare cores while this one runs (multicore JIT)
+            if (!cli) try { System.Runtime.ProfileOptimization.SetProfileRoot(P.Logs); System.Runtime.ProfileOptimization.StartProfile("avvio.jitprofile"); } catch (Exception e) { Log.W("jit profile: " + e.Message); }
             if (args.Length >= 2 && args[0] == "--selftest") return SelfTest.Run(args[1], args.Skip(2).ToArray());
             if (args.Length >= 1 && args[0] == "--engine-icon") { try { var r = EngineIcon.SyncNow(); Console.WriteLine((r ?? "unchanged") + " | " + EngineIcon.State()); return 0; } catch (Exception e) { Console.WriteLine("error: " + e.Message); return 2; } }
             if (args.Length >= 2 && args[0] == "--graphics-dump") { var text = SelfTest.GraphicsDump(args.Skip(2).ToArray()); File.WriteAllText(args[1], text, new UTF8Encoding(false)); return text.Contains("\nERRORE") ? 3 : 0; }
@@ -76,6 +78,7 @@ namespace GimzzyLauncher
                     e.Handled = true;
                 };
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+                Custom.LastDrop = Custom.ImportDropFolder();
                 Custom.StartupCheck();
                 Shell shell;
                 try { shell = new Shell(null, !args.Contains("--render")); }
@@ -95,6 +98,9 @@ namespace GimzzyLauncher
                     string dir = args[ri + 1]; var sizes = args.Skip(ri + 2).Where(a => a.Contains("x")).ToList();
                     if (sizes.Count == 0) sizes.Add("1280x780");
                     shell.W.WindowStartupLocation = WindowStartupLocation.Manual; shell.W.Left = -20000; shell.W.Top = 0; shell.W.ShowActivated = false;
+                    // Windows caps a window at the screen size; CI screens are 1024x768, so lift the cap to render the real sizes.
+                    shell.W.SourceInitialized += (s, e) =>
+                        System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(shell.W).Handle).AddHook(SelfTest.LiftSizeCap);
                     shell.W.ContentRendered += (s, e) =>
                     {
                         shell.W.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
@@ -104,6 +110,24 @@ namespace GimzzyLauncher
                             app.Shutdown(0);
                         }));
                     };
+                    return app.Run(shell.W);
+                }
+                int si = Array.IndexOf(args, "--soak");
+                if (si >= 0)
+                {
+                    // --soak <file> [rounds]: memory after each round of opening every page (looking for leaks)
+                    string outFile = args[si + 1]; int rounds = si + 2 < args.Length && int.TryParse(args[si + 2], out var n) ? n : 8;
+                    shell.W.ContentRendered += (s, e) => shell.W.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+                    {
+                        Thread.Sleep(1500);
+                        try { shell.Soak(outFile, rounds); } catch (Exception ex) { File.WriteAllText(outFile, "errore: " + ex); }
+                        // --hold: stay open, untouched, until <file>.done appears, so the heap can be read from outside
+                        if (!args.Contains("--hold")) { app.Shutdown(0); return; }
+                        var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+                        var until = DateTime.Now.AddMinutes(10);
+                        wait.Tick += (s2, e2) => { if (File.Exists(outFile + ".done") || DateTime.Now > until) { wait.Stop(); app.Shutdown(0); } };
+                        wait.Start();
+                    }));
                     return app.Run(shell.W);
                 }
                 int mi = Array.IndexOf(args, "--measure");
@@ -119,7 +143,7 @@ namespace GimzzyLauncher
                         {
                             t.Stop();
                             var pr = Process.GetCurrentProcess(); pr.Refresh();
-                            File.WriteAllText(outFile, "first_frame_ms=" + ms.ToString("0") + "\nworking_set_mb=" + (pr.WorkingSet64 >> 20) + "\nprivate_mb=" + (pr.PrivateMemorySize64 >> 20) + "\ncpu_ms=" + pr.TotalProcessorTime.TotalMilliseconds.ToString("0") + "\n");
+                            File.WriteAllText(outFile, "first_frame_ms=" + ms.ToString("0") + "\nworking_set_mb=" + (pr.WorkingSet64 >> 20) + "\nprivate_mb=" + (pr.PrivateMemorySize64 >> 20) + "\ncpu_ms=" + pr.TotalProcessorTime.TotalMilliseconds.ToString("0") + "\n" + shell.StartPartsForMeasure());
                             app.Shutdown(0);
                         };
                         t.Start();
@@ -185,7 +209,7 @@ namespace GimzzyLauncher
                 Ok(Options.Validate(Options.Load()) == null, "options.ini del pacchetto valido", Options.Validate(Options.Load()));
                 Options.Set("frame_rate", "40"); Ok(Options.Get("frame_rate") == "40", "scrittura e rilettura di un'opzione");
                 Ok(File.ReadAllText(P.OptionsIni).Contains(";"), "commenti di options.ini conservati");
-                Options.Set("frame_rate", "45"); Ok(Options.Validate(Options.Load()) != null, "valore non valido rilevato");
+                Options.Set("frame_rate", "45"); Ok(Options.Validate(Options.Load(), "3.0.0") != null, "valore non valido rilevato");
                 if (bak != null) File.WriteAllText(P.OptionsIni, bak);
             });
             Try("settings.ini del motore", () =>
@@ -291,6 +315,7 @@ namespace GimzzyLauncher
             Try("persistenza dopo il riavvio", () => RestartTests(testRoot));
             Try("salvataggi", () => SavesTests(testRoot));
             Try("gestione fix", () => FixTests(testRoot));
+            Try("port multipli", () => PortTests(testRoot));
             string customBefore = null; int savesBefore = 0;
             try { customBefore = CustomDump(); savesBefore = Saves.Current(Saves.DefaultTitle).Slots.Count; } catch { }
             if (!opts.Contains("--no-update")) Try("aggiornamenti", () => UpdateTests(testRoot));
@@ -363,6 +388,16 @@ namespace GimzzyLauncher
             // Leave no test traces in the package.
             foreach (var d in Directory.GetDirectories(P.Backups)) Directory.Delete(d, true);
             foreach (var f in Directory.GetFiles(P.Updates)) File.Delete(f);
+        }
+
+        internal static IntPtr LiftSizeCap(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == 0x0024) // WM_GETMINMAXINFO: ptMaxTrackSize is the fifth POINT, at offset 32
+            {
+                System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 32, 8000); System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 36, 8000);
+                handled = true;
+            }
+            return IntPtr.Zero;
         }
     }
 }

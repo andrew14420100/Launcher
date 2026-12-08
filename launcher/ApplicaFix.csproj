@@ -10,7 +10,8 @@
     <ApplicationIcon>..\tools\fix.ico</ApplicationIcon>
     <EnableDefaultItems>false</EnableDefaultItems>
     <DebugType>none</DebugType>
-    <WarningLevel>3</WarningLevel>
+    <WarningLevel>4</WarningLevel>
+    <WarningsAsErrors>CS0649</WarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
@@ -29,7 +30,7 @@
     <Reference Include="Microsoft.CSharp" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="FixEngine.cs;FixTool.cs;Packages.cs" />
+    <Compile Include="FixEngine.cs;FixTool.cs;Packages.cs;FileLocks.cs" />
     <EmbeddedResource Include="..\tools\fix.ico" LogicalName="app.ico" />
     <EmbeddedResource Include="..\fixes\gimzzy-fixes.gfix" LogicalName="fix/gimzzy-fixes.gfix" />
     <EmbeddedResource Include="..\fixes\files\*" LogicalName="fix/%(Filename)%(Extension)" />

@@ -1,4 +1,4 @@
-// GIMZZY Launcher (unofficial) - the 2.0 look: responsive layout, dynamic sidebar, the game's live state everywhere,
+﻿// GIMZZY Launcher (unofficial) - the 2.0 look: responsive layout, dynamic sidebar, the game's live state everywhere,
 // settings search, the Home's cinematic header with its layout options.
 using System;
 using System.Collections.Generic;
@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -72,6 +73,60 @@ namespace GimzzyLauncher
     public class RowInfo { public string Label, Help; }
     public class CardInfo { public string Title, Sub; }
 
+    public partial class Shell
+    {
+        // .sh: padding 14 0 6, gap 12; .si 30x30, radius 10, linear-gradient(140deg, c3 80%, c1 80%), inset 0 1px 0 white .4,
+        // 0 6px 14px -8px in the scene's first colour; icon 15 px, stroke 1.8; h2 15.5/22 bold, .sd 12.5/18 in ink3
+        LinearGradientBrush sectionTile;
+        FrameworkElement SectionHead(string title, string sub)
+        {
+            if (sectionTile == null)
+            {
+                sectionTile = new LinearGradientBrush { StartPoint = new Point(.18, .12), EndPoint = new Point(.82, .88) };
+                sectionTile.GradientStops.Add(SceneStop(3, .8, 0)); sectionTile.GradientStops.Add(SceneStop(1, .8, 1));
+            }
+            var head = new Grid { Margin = new Thickness(0, 14, 0, 6) };
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var shadow = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 14, ShadowDepth = 6, Direction = 270, Opacity = .45, Color = SceneColor(1) };
+            var tile = new Grid { Width = 30, Height = 30, VerticalAlignment = VerticalAlignment.Center };
+            tile.Children.Add(new Border { CornerRadius = new CornerRadius(10), Background = sectionTile, Effect = shadow });
+            tile.Children.Add(new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(0, 1, 0, 0), BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 255, 255, 255)) });
+            var icon = Icons.Draw(SectionIcon(title), 15, Brushes.White, 1.8); icon.HorizontalAlignment = HorizontalAlignment.Center; icon.VerticalAlignment = VerticalAlignment.Center;
+            tile.Children.Add(icon);
+            // the page is built before the scene changes to its colours: the shadow takes them once it is shown
+            tile.Loaded += (s, e) => shadow.Color = SceneColor(1);
+            head.Children.Add(tile);
+            var text = new StackPanel { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock { Text = title, FontSize = 15.5, LineHeight = 22, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Hex("#F8F4FF")), TextWrapping = TextWrapping.Wrap });
+            if (!string.IsNullOrEmpty(sub))
+                text.Children.Add(new TextBlock { Text = sub, FontSize = 12.5, LineHeight = 18, Margin = new Thickness(0, 1, 0, 0), Foreground = new SolidColorBrush(Hex("#ABA0C4")), TextWrapping = TextWrapping.Wrap });
+            Grid.SetColumn(text, 1); head.Children.Add(text);
+            return head;
+        }
+
+        // the section's icon, from the words of its title (the design draws one for every section)
+        static readonly (string word, string icon)[] sectionIcons =
+        {
+            ("configurazione automatica", "qualita"), ("qualit", "qualita"), ("schermo", "schermo"), ("anteprima", "schermo"), ("upscal", "upscaling"),
+            ("immagini e icone", "aspetto"), ("icone", "aspetto"), ("colori", "aspetto"), ("immagine", "immagine"), ("memoria", "memoria"),
+            ("driver", "driver"), ("controller", "controller"), ("tastiera", "mouse"), ("mouse", "mouse"), ("controlli", "controller"), ("audio", "audio"),
+            ("opzioni di download", "dlopt"), ("opzioni di avvio", "avv"), ("sessione", "avv"), ("port", "inst"), ("motore", "motoreupd"), ("launcher", "launcherupd"),
+            ("dipendenze", "pacchetti"), ("componenti", "pacchetti"), ("sorgente", "pacchetti"), ("verifica", "stato"),
+            ("monitoraggio", "comp"), ("compilazione", "comp"), ("shader", "comp"), ("pulizia", "pulizia"), ("posizione e spazio", "spazio"),
+            ("salvataggi in uso", "inuso"), ("importa", "inuso"), ("salvataggi", "inuso"), ("backup", "ripristina"), ("ripristina", "repair"),
+            ("contenut", "files"), ("cartell", "cartelle"), ("file", "files"), ("report", "check"), ("log", "check"), ("sistema", "now"), ("adesso", "now"), ("pacchett", "pacchetti"), ("benchmark", "bench"), ("booster", "booster"), ("performance engine", "perfeng"),
+            ("suggeriment", "info"), ("comportamento", "gen"), ("nomi", "info"), ("licenze", "info"), ("novit", "novita"),
+            ("modifiche", "repair"), ("fix", "repair"), ("azioni", "booster"), ("home", "aspetto"), ("sicurezza", "sicurezza"),
+        };
+        static string SectionIcon(string title)
+        {
+            var t = (title ?? "").ToLowerInvariant();
+            foreach (var (word, icon) in sectionIcons) if (t.Contains(word)) return Icons.Section[icon];
+            return Icons.Section["gen"];
+        }
+    }
+
     // The Home's layout choices (Personalizzazione > Disposizione della Home), saved with the other personal choices.
     public class HomeLayout
     {
@@ -96,43 +151,17 @@ namespace GimzzyLauncher
         // sidebar: wide enough for its longest label, resizable, the width remembered; text wraps, never cut
         // =====================================================================================================
         ColumnDefinition sideCol;
-        void SetupSidebar()
-        {
-            sideCol = (ColumnDefinition)W.FindName("SideCol");
-            var sp = (GridSplitter)W.FindName("SideSplitter");
-            sp.DragCompleted += (s, e) => { Cfg["sidebar_width"] = ((int)sideCol.ActualWidth).ToString(CultureInfo.InvariantCulture); FitSidebar(); };
-            sp.MouseDoubleClick += (s, e) => { Cfg["sidebar_width"] = ""; FitSidebar(); Toast("Larghezza automatica della barra laterale"); };
-            W.SizeChanged += (s, e) => FitSidebar();
-            FitSidebar();
-        }
         double MeasureText(string text, double size, FontWeight weight, string family)
         {
             var ft = new FormattedText(text ?? "", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface(new FontFamily(family), FontStyles.Normal, weight, FontStretches.Normal), size, Brushes.White, 1.0);
             return ft.WidthIncludingTrailingWhitespace;
         }
-        // The width the sidebar asks for: its name on one line and every page name on one line, within limits.
-        public double SidebarWanted()
-        {
-            double name = 20 + 48 + 12 + MeasureText(Custom.SidebarName, 19, FontWeights.Bold, "Segoe UI Variable Display, Segoe UI") + 18;
-            double items = Pages.Max(p => MeasureText(p.label, 14, FontWeights.Normal, "Segoe UI Variable Text, Segoe UI")) + 12 * 2 + 14 + 34 + 12 + 6;
-            return Math.Max(220, Math.Max(name, items));
-        }
-        void FitSidebar()
-        {
-            if (sideCol == null) return;
-            double winW = W.ActualWidth > 0 ? W.ActualWidth : W.Width;
-            double max = Math.Max(220, Math.Min(460, winW - 560 - 6));            // the main area keeps at least 560 px
-            double want; var saved = Cfg["sidebar_width", ""];
-            if (!double.TryParse(saved, NumberStyles.Float, CultureInfo.InvariantCulture, out want) || want < 150) want = Math.Min(SidebarWanted(), Math.Max(240, Math.Min(340, winW * 0.24))); // automatic: a long name wraps instead of taking the page; dragging can still widen it
-            sideCol.MaxWidth = max;
-            sideCol.Width = new GridLength(Math.Max(200, Math.Min(max, want)));
-        }
 
         // =====================================================================================================
         // the game's live state: play control, title bar pill, status bar
         // =====================================================================================================
-        readonly List<Action> runViews = new List<Action>();
-        Action runHandler; DispatcherTimer runTick; RunState lastShown = RunState.Ready;
+        readonly WeakViews runViews = new WeakViews();
+        Action runHandler; DispatcherTimer runTick; RunState lastShown = RunState.Ready; bool boostedPids;
         void SetupRunUi()
         {
             runHandler = () => W.Dispatcher.BeginInvoke(new Action(RefreshRun));
@@ -158,15 +187,16 @@ namespace GimzzyLauncher
         }
         void RegisterRunView(FrameworkElement owner, Action update)
         {
-            runViews.Add(update); update();
-            owner.Unloaded += (s, e) => runViews.Remove(update);
-            owner.Loaded += (s, e) => { if (!runViews.Contains(update)) { runViews.Add(update); update(); } };
+            runViews.Add(owner, update); update();
+            owner.Loaded += (s, e) => update();
         }
         void RefreshRun()
         {
             var st = Run.State;
             if (st != RunState.Ready && !runTick.IsEnabled) runTick.Start();
-            foreach (var u in runViews.ToList()) try { u(); } catch (Exception e) { Log.W("run view: " + e.Message); }
+            // Game Booster: the engine's processes above normal priority, once they are all there
+            if ((st == RunState.Compiling || st == RunState.Running) && !boostedPids && Cfg.Flag("boost_prio", false)) { boostedPids = true; var pids = Run.TreePids(); Task.Run(() => Booster.Prioritise(pids)); }
+            runViews.Run(e => Log.W("run view: " + e.Message));
             UpdatePill();
             if (st != lastShown)
             {
@@ -180,7 +210,7 @@ namespace GimzzyLauncher
                     case RunState.Stopping: SetStatus(Run.LabelNow(st) + (detail.Length > 0 ? ": " + detail : ""), "warn"); break;
                     case RunState.Stopped: SetStatus(detail.Length > 0 ? detail : "Gioco arrestato", "ok"); break;
                     case RunState.Error: SetStatus("Errore di esecuzione" + (detail.Length > 0 ? ": " + detail : ""), "err"); break;
-                    default: SetStatus(Game != null && Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in File di gioco", Game != null && Game.Ok ? "ok" : "warn"); break;
+                    default: SetStatus(Game != null && Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in Motore e file", Game != null && Game.Ok ? "ok" : "warn"); break;
                 }
             }
         }
@@ -210,19 +240,17 @@ namespace GimzzyLauncher
                 default: return LaunchSummary();
             }
         }
+        // .fxoff: while the game runs, the title bar says the launcher has put its effects to rest (hidden in a compact window)
         void UpdatePill()
         {
             var pill = (Border)W.FindName("RunPill"); var st = Run.State;
-            if (st == RunState.Ready) { pill.Visibility = Visibility.Collapsed; return; }
-            pill.Visibility = Visibility.Visible;
-            var c = StateColor(st);
-            ((Ellipse)W.FindName("RunPillDot")).Fill = c; var pulse = (Ellipse)W.FindName("RunPillPulse"); pulse.Fill = c;
-            var text = Run.LabelNow(st);
-            if (st == RunState.Compiling && Run.CompileProgress >= 0) text += " " + (Run.CompileProgress * 100).ToString("0") + "%";
-            if (st == RunState.Running) text += " · " + Fmt(DateTime.Now - Run.Started);
-            ((TextBlock)W.FindName("RunPillText")).Text = text;
-            ((Button)W.FindName("RunPillStop")).Visibility = Run.Running && st != RunState.Stopping ? Visibility.Visible : Visibility.Collapsed;
-            pill.ToolTip = Run.LabelNow(st) + (Run.StateDetail.Length > 0 ? ": " + Run.StateDetail : "") + "\nClic: sezione Gioca";
+            bool show = st == RunState.Running && !compactRail;
+            pill.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) return;
+            var pulse = (Ellipse)W.FindName("RunPillPulse");
+            ((TextBlock)W.FindName("RunPillText")).Text = "Effetti sospesi mentre giochi";
+            ((Button)W.FindName("RunPillStop")).Visibility = Visibility.Collapsed;
+            pill.ToolTip = null;
             var sc = (ScaleTransform)W.FindName("RunPillPulseScale");
             bool live = Run.Running && Cfg.Flag("animations", true);
             if (live && pulse.Tag as string != "on")
@@ -252,119 +280,57 @@ namespace GimzzyLauncher
                 ("Termina subito", "DangerButton", () => Run.ForceStop()), ("Annulla", "BaseButton", null));
         }
 
-        // The big button: GIOCA, then ARRESTA GIOCO while the game runs, with its state underneath.
-        static readonly Brush StopBrush = Frozen(new LinearGradientBrush(Color.FromRgb(0xA8, 0x1F, 0x3A), Color.FromRgb(0xE0, 0x3E, 0x5B), 0));
-        static readonly Brush BusyBrush = Frozen(new LinearGradientBrush(Color.FromRgb(0x3B, 0x2E, 0x55), Color.FromRgb(0x55, 0x45, 0x78), 0));
-        static readonly Brush DoneBrush = Frozen(new LinearGradientBrush(Color.FromRgb(0x17, 0x7E, 0x58), Color.FromRgb(0x2B, 0xB0, 0x7A), 0));
-        static readonly Brush FailBrush = Frozen(new LinearGradientBrush(Color.FromRgb(0x8E, 0x1B, 0x32), Color.FromRgb(0xC2, 0x32, 0x4D), 0));
         static Brush Frozen(Brush b) { b.Freeze(); return b; }
-        FrameworkElement PlayControl(double width, double height)
-        {
-            var root = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left, Width = width };
-            var btn = new Button { Style = (Style)W.FindResource("PlayButton"), MinHeight = height, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-            var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            double ic = Math.Round(height * 0.5);
-            var iconBox = new Border { Width = ic, Height = ic, CornerRadius = new CornerRadius(ic / 2), Background = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255)), Margin = new Thickness(0, 0, 18, 0), VerticalAlignment = VerticalAlignment.Center };
-            var rot = new RotateTransform();
-            var icon = new TextBlock { FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = Math.Round(ic * 0.42), Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = rot };
-            iconBox.Child = icon; g.Children.Add(iconBox);
-            var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var big = new TextBlock { FontFamily = (FontFamily)W.FindResource("Display"), FontSize = Math.Round(height * 0.29), FontWeight = FontWeights.Black, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap };
-            var sub = new TextBlock { FontSize = 13, Foreground = new SolidColorBrush(Color.FromArgb(0xE6, 255, 255, 255)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
-            var bar = new ProgressBar { Height = 4, Maximum = 1, Margin = new Thickness(0, 9, 0, 0), Visibility = Visibility.Collapsed };
-            texts.Children.Add(big); texts.Children.Add(sub); texts.Children.Add(bar);
-            Grid.SetColumn(texts, 1); g.Children.Add(texts);
-            btn.Content = g;
-            btn.Click += (s, e) =>
-            {
-                switch (Run.State)
-                {
-                    case RunState.Starting: case RunState.Compiling: case RunState.Running: AskStop(); break;
-                    case RunState.Stopping: break;
-                    default: Run.Acknowledge(); Launch(); break;
-                }
-            };
-            root.Children.Add(btn);
-
-            var line = new WrapPanel { Margin = new Thickness(2, 12, 0, 0) };
-            var dot = new Ellipse { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-            var stateText = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-            var chipSp = new StackPanel { Orientation = Orientation.Horizontal }; chipSp.Children.Add(dot); chipSp.Children.Add(stateText);
-            var chip = new Border { CornerRadius = new CornerRadius(14), Padding = new Thickness(12, 6, 14, 6), Background = new SolidColorBrush(Color.FromArgb(0x55, 0, 0, 0)), BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255)), Child = chipSp, Margin = new Thickness(0, 0, 10, 6), VerticalAlignment = VerticalAlignment.Center };
-            line.Children.Add(chip);
-            var force = Btn("Arresto forzato…", AskForce, false, ""); force.Style = (Style)W.FindResource("DangerButton"); force.MinHeight = 32; force.Padding = new Thickness(12, 5, 12, 5); force.Margin = new Thickness(0, 0, 0, 6);
-            force.ToolTip = "Solo per emergenze: termina subito i processi del gioco, con il rischio di perdere i progressi non salvati.";
-            line.Children.Add(force);
-            root.Children.Add(line);
-
-            RunState shown = (RunState)(-1);
-            Action update = () =>
-            {
-                var st = Run.State; bool active = Run.Running && st != RunState.Stopping;
-                if (st != shown)
-                {
-                    shown = st;
-                    btn.Background = st == RunState.Ready ? (Brush)W.FindResource("SunsetBrush") : st == RunState.Stopping ? BusyBrush : active ? StopBrush : st == RunState.Stopped ? DoneBrush : FailBrush;
-                    big.Text = st == RunState.Ready ? "GIOCA" : active ? "ARRESTA GIOCO" : st == RunState.Stopping ? (Run.Forced ? "ARRESTO FORZATO" : "CHIUSURA IN CORSO") : st == RunState.Stopped ? "GIOCO ARRESTATO" : "ERRORE DI ESECUZIONE";
-                    icon.Text = st == RunState.Ready ? "" : active ? "" : st == RunState.Stopping ? "" : st == RunState.Stopped ? "" : "";
-                    btn.IsEnabled = st != RunState.Stopping;
-                    btn.ToolTip = active ? "Chiusura sicura: il gioco salva e chiude il motore e i suoi processi" : st == RunState.Ready ? "Avvia il gioco" : null;
-                    bool spin = (st == RunState.Stopping || st == RunState.Starting) && Cfg.Flag("animations", true);
-                    if (st == RunState.Starting) icon.Text = "";
-                    if (spin) { var a = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.2)) { RepeatBehavior = RepeatBehavior.Forever }; Timeline.SetDesiredFrameRate(a, 30); rot.BeginAnimation(RotateTransform.AngleProperty, a); }
-                    else rot.BeginAnimation(RotateTransform.AngleProperty, null);
-                    if (Cfg.Flag("animations", true)) texts.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.2, 1, TimeSpan.FromMilliseconds(260)));
-                    dot.Fill = StateColor(st);
-                }
-                sub.Text = RunLine();
-                stateText.Text = Run.LabelNow(st) + (st == RunState.Running && Run.NotResponding ? "" : "");
-                var p = Run.CompileProgress;
-                bar.Visibility = st == RunState.Compiling || st == RunState.Stopping ? Visibility.Visible : Visibility.Collapsed;
-                bar.IsIndeterminate = st == RunState.Stopping || (st == RunState.Compiling && p < 0);
-                if (p >= 0) bar.Value = p;
-                force.Visibility = Run.Running ? Visibility.Visible : Visibility.Collapsed;
-                if (Run.NotResponding) { force.Content = "Il gioco non risponde: arresto forzato…"; }
-            };
-            RegisterRunView(root, update);
-            return root;
-        }
-
         // =====================================================================================================
         // building blocks of the new look
         // =====================================================================================================
         // A section that starts closed: advanced settings stay out of the way until asked for.
         public static bool OpenAllAdvanced; // --render ... --open: every advanced section drawn open
+        // .advh: the head of an advanced section, also used by a line that leads to one on another page
+        (Grid head, Border chev) AdvancedHead(string title, string sub)
+        {
+            var head = new Grid { Cursor = Cursors.Hand, Background = Brushes.Transparent, Margin = new Thickness(0, 14, 0, 12) };
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var tile = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(10), Background = new SolidColorBrush(Color.FromArgb(0x14, 255, 255, 255)), VerticalAlignment = VerticalAlignment.Center,
+                Child = Icons.Draw(Icons.Section["dlopt"], 15, Brushes.White, 1.8) };
+            head.Children.Add(tile);
+            var ts = new StackPanel { Margin = new Thickness(12, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+            var line = new WrapPanel();
+            line.Children.Add(new TextBlock { Text = title, FontSize = 15.5, LineHeight = 22, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Hex("#F8F4FF")), VerticalAlignment = VerticalAlignment.Center });
+            line.Children.Add(new Border { BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromArgb(0x29, 255, 255, 255)), CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+                Child = new Spaced { Size = 10.5, Spacing = .1 }.Add("AVANZATE", FontWeights.Bold, new SolidColorBrush(Hex("#ABA0C4"))) });
+            ts.Children.Add(line);
+            if (!string.IsNullOrEmpty(sub)) ts.Children.Add(new TextBlock { Text = sub, FontSize = 12.5, LineHeight = 18, Foreground = new SolidColorBrush(Hex("#ABA0C4")), TextWrapping = TextWrapping.Wrap });
+            Grid.SetColumn(ts, 1); head.Children.Add(ts);
+            var chev = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(10), Background = new SolidColorBrush(Color.FromArgb(0x12, 255, 255, 255)), VerticalAlignment = VerticalAlignment.Center,
+                Child = Icons.Draw(Icons.Stroke["expand"], 14, Brushes.White, 2) };
+            Grid.SetColumn(chev, 2); head.Children.Add(chev);
+            return (head, chev);
+        }
         Border Advanced(string title, string sub, params UIElement[] items)
         {
             var key = "adv_" + Regex.Replace(title.ToLowerInvariant(), "[^a-z0-9]", "");
             bool open = OpenAllAdvanced || Cfg.Flag(key, false);
-            var body = new StackPanel { Tag = "adv-body", Visibility = open ? Visibility.Visible : Visibility.Collapsed, Margin = new Thickness(0, 14, 0, 0) };
+            var body = new StackPanel { Tag = "adv-body", Visibility = open ? Visibility.Visible : Visibility.Collapsed };
             foreach (var i in items) if (i != null) body.Children.Add(i);
             int count = 0; foreach (var i in items) if (i != null) count += Descendants(i).Count(d => d is FrameworkElement f && f.Tag is RowInfo);
-            var head = new Grid { Cursor = Cursors.Hand, Background = Brushes.Transparent };
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var (head, chev) = AdvancedHead(title, sub);
             var chevRot = new RotateTransform(open ? 90 : 0);
-            var chev = new TextBlock { Text = "", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 12, Foreground = (Brush)W.FindResource("AccentBrush"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0), RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = chevRot };
-            head.Children.Add(chev);
-            var ts = new StackPanel(); var h = T(title, "H2"); h.Margin = new Thickness(0); ts.Children.Add(h);
-            if (!string.IsNullOrEmpty(sub)) { var m = T(sub, "Muted"); m.Margin = new Thickness(0, 3, 0, 0); ts.Children.Add(m); }
-            Grid.SetColumn(ts, 1); head.Children.Add(ts);
-            var badge = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 3, 10, 4), Background = new SolidColorBrush(Color.FromArgb(0x1C, 255, 255, 255)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0),
-                Child = new TextBlock { Text = (count > 0 ? count + " impostazioni · " : "") + (open ? "Nascondi" : "Mostra"), FontSize = 12, Foreground = Muted } };
-            Grid.SetColumn(badge, 2); head.Children.Add(badge);
+            chev.RenderTransformOrigin = new Point(.5, .5); chev.RenderTransform = chevRot;
+
             head.MouseLeftButtonUp += (s, e) =>
             {
                 bool now = body.Visibility != Visibility.Visible;
                 Cfg.SetFlag(key, now);
-                ((TextBlock)badge.Child).Text = (count > 0 ? count + " impostazioni · " : "") + (now ? "Nascondi" : "Mostra");
-                if (Cfg.Flag("animations", true)) chevRot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(now ? 90 : 0, TimeSpan.FromMilliseconds(180)));
-                else chevRot.Angle = now ? 90 : 0;
+                // --t-g with --spring: the chevron turns with a small overshoot
+                if (!Motion.Still) chevRot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(now ? 90 : 0, Motion.Ms(300)) { EasingFunction = new BackEase { Amplitude = .3, EasingMode = EasingMode.EaseOut } });
+                else { chevRot.BeginAnimation(RotateTransform.AngleProperty, null); chevRot.Angle = now ? 90 : 0; }
                 body.Visibility = now ? Visibility.Visible : Visibility.Collapsed;
-                if (now && Cfg.Flag("animations", true)) body.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240)));
+                if (now && !Motion.Still) body.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, Motion.Ms(240)));
             };
             var card = Card(head, body);
             card.Tag = new CardInfo { Title = title, Sub = sub };
+            card.Padding = new Thickness(22, 0, 22, 12);
             card.BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 255, 255, 255));
             return card;
         }
@@ -385,7 +351,9 @@ namespace GimzzyLauncher
                 Data = Geometry.Parse("M 9,1.5 A 7.5,7.5 0 1 1 1.5,9"), RenderTransformOrigin = new Point(0.5, 0.5), VerticalAlignment = VerticalAlignment.Center };
             var rt = new RotateTransform(); arc.RenderTransform = rt;
             var a = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.9)) { RepeatBehavior = RepeatBehavior.Forever }; Timeline.SetDesiredFrameRate(a, 30);
-            rt.BeginAnimation(RotateTransform.AngleProperty, a);
+            // an endless clock keeps what it turns alive: it runs only while the spinner is on screen
+            sp.Loaded += (s, e) => rt.BeginAnimation(RotateTransform.AngleProperty, a);
+            sp.Unloaded += (s, e) => rt.BeginAnimation(RotateTransform.AngleProperty, null);
             sp.Children.Add(arc);
             var t = T(text, "Muted"); t.Margin = new Thickness(10, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; sp.Children.Add(t);
             return sp;
@@ -405,7 +373,7 @@ namespace GimzzyLauncher
         // =====================================================================================================
         TextBox searchBox; DispatcherTimer searchTimer; string searchBack; bool indexing;
         List<(string page, string label, string help, bool card)> searchIndex; DateTime searchIndexAt;
-        static readonly string[] SearchPages = { "play", "graphics", "input", "files", "saves", "fixes", "custom", "cache", "updates", "diag", "general", "about" };
+        static readonly string[] SearchPages = { "play", "graphics", "input", "files", "saves", "fixes", "custom", "cache", "updates", "download", "perf", "diag", "general", "about" };
         void SetupSearch()
         {
             searchBox = (TextBox)W.FindName("SearchBox"); var hint = (TextBlock)W.FindName("SearchHint");
@@ -419,10 +387,9 @@ namespace GimzzyLauncher
             };
             W.PreviewKeyDown += (s, e) =>
             {
-                if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) != 0) { searchBox.Focus(); searchBox.SelectAll(); e.Handled = true; }
+                if ((e.Key == Key.F || e.Key == Key.K) && (Keyboard.Modifiers & ModifierKeys.Control) != 0) { searchBox.Focus(); searchBox.SelectAll(); e.Handled = true; }
                 if (e.Key == Key.Escape && dialog != null) { CloseDialog(); e.Handled = true; }
             };
-            W.SizeChanged += (s, e) => { var wrap = (Border)W.FindName("SearchWrap"); double w = W.ActualWidth; wrap.Width = w < 1040 ? 170 : w < 1280 ? 230 : 300; hint.Text = w < 1040 ? "Cerca" : "Cerca nelle impostazioni"; };
         }
         static string Fold(string s)
         {
@@ -514,10 +481,6 @@ namespace GimzzyLauncher
                 }));
             }));
         }
-        void SetTopTitle(string page)
-        {
-            topTitle.Text = Custom.LauncherTitle + (page != null ? "   ›   " + page : "");
-        }
 
         // =====================================================================================================
         // Home: a cinematic header from the user's pictures, each kept in its proportions
@@ -541,148 +504,9 @@ namespace GimzzyLauncher
             if (picCache.TryGetValue(k, out b)) return b;
             b = Custom.Load(path, width); if (picCache.Count > 24) picCache.Clear(); picCache[k] = b; return b;
         }
-        FrameworkElement Hero(HomeLayout L, double viewW, double viewH, bool home, bool preview = false)
-        {
-            double scale = Math.Max(0.8, Math.Min(1.7, viewW / 1500.0));
-            double heroH = Math.Max(preview ? 300 : 360, viewH * Pick(L.HeroSize, "compatta", 0.46, "grande", 0.8, 0.62));
-            if (!home) heroH = Math.Max(260, viewH * 0.36);
-            var cover = Custom.ImagePath("cover");
-            var hero = new Grid { MinHeight = heroH, Margin = new Thickness(0, 0, 0, 22) };
-            hero.SizeChanged += (s, e) => hero.Clip = new RectangleGeometry(new Rect(0, 0, hero.ActualWidth, hero.ActualHeight), 26, 26);
-            // picture
-            if (cover != null)
-            {
-                var ax = L.CoverPos == "sinistra" ? AlignmentX.Left : L.CoverPos == "destra" ? AlignmentX.Right : AlignmentX.Center;
-                var ay = L.CoverPos == "alto" ? AlignmentY.Top : L.CoverPos == "basso" ? AlignmentY.Bottom : AlignmentY.Center;
-                if (L.CoverFit == "adatta")
-                {
-                    hero.Children.Add(new Border { Background = new ImageBrush(Pic(cover, 64)) { Stretch = Stretch.UniformToFill } });
-                    hero.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(0x88, 8, 6, 15)) });
-                    hero.Children.Add(new Border { Background = new ImageBrush(Pic(cover, 2560)) { Stretch = Stretch.Uniform, AlignmentX = ax, AlignmentY = ay } });
-                }
-                else hero.Children.Add(new Border { Background = new ImageBrush(Pic(cover, 2560)) { Stretch = Stretch.UniformToFill, AlignmentX = ax, AlignmentY = ay } });
-                hero.Children.Add(new Border { Background = new LinearGradientBrush(new GradientStopCollection { new GradientStop(Color.FromArgb(0xF0, 8, 6, 15), 0), new GradientStop(Color.FromArgb(0xB8, 8, 6, 15), 0.38), new GradientStop(Color.FromArgb(0x10, 8, 6, 15), 0.78) }, 0) });
-                hero.Children.Add(new Border { Background = new LinearGradientBrush(new GradientStopCollection { new GradientStop(Color.FromArgb(0, 8, 6, 15), 0.45), new GradientStop(Color.FromArgb(0xCC, 8, 6, 15), 1) }, 90) });
-            }
-            else hero.Children.Add(new Border { Background = new LinearGradientBrush(Color.FromArgb(0x99, 0x11, 0x0C, 0x1C), Color.FromArgb(0x22, 0x11, 0x0C, 0x1C), 0) });
-            hero.Children.Add(new Border { CornerRadius = new CornerRadius(26), BorderThickness = new Thickness(1), BorderBrush = (Brush)W.FindResource("CardBorder"), IsHitTestVisible = false });
-
-            // content: text and play on the left, the poster on the right
-            var content = new Grid { Margin = new Thickness(44 * Math.Min(1.3, scale), 38, 40 * Math.Min(1.3, scale), 36) };
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var left = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
-            var poster = Custom.ImagePath("poster");
-            double posterW = 0, posterH = 0;
-            if (poster != null && L.PosterShow == "si" && viewW >= 760)
-            {
-                var ps = PixelSize(poster); double aspect = ps.IsEmpty || ps.Height == 0 ? 2.0 / 3 : ps.Width / ps.Height;
-                posterW = Pick(L.PosterSize, "piccolo", 190, "grande", 330, 250) * scale; posterH = posterW / aspect;
-                double maxH = heroH - 74; if (posterH > maxH) { posterH = maxH; posterW = posterH * aspect; }
-                double wmax = viewW < 1100 ? 0.26 : 0.34; if (posterW > viewW * wmax) { posterW = viewW * wmax; posterH = posterW / aspect; }
-            }
-            double leftMax = Math.Max(320, viewW - posterW - 160);
-            var name = Custom.Get("game_name"); if (string.IsNullOrWhiteSpace(name)) name = Game != null && Game.Ok ? (Game.Title ?? "Pronto a giocare") : "Benvenuto";
-            var eyebrow = new TextBlock { Text = (Custom.LauncherName + "  ·  motore GIMZZY").ToUpperInvariant(), FontSize = 12, FontWeight = FontWeights.Bold, Foreground = (Brush)W.FindResource("SunsetBrush"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
-            left.Children.Add(eyebrow);
-            var logo = Custom.ImagePath("logo");
-            string mode = L.Heading == "auto" ? (logo != null ? "logo" : "nome") : L.Heading;
-            if ((mode == "logo" || mode == "entrambi") && logo != null)
-            {
-                var ls = PixelSize(logo); double la = ls.IsEmpty || ls.Height == 0 ? 1 : ls.Width / ls.Height;
-                double lh = Pick(L.LogoSize, "piccolo", 84, "grande", 200, 136) * scale, lw = lh * la;
-                double lwMax = Math.Min(leftMax, viewW * 0.5); if (lw > lwMax) { lw = lwMax; lh = lw / la; }
-                var img = new Image { Source = Pic(logo, (int)Math.Min(2048, lw * 2)), Width = lw, Height = lh, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 14) };
-                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-                img.Effect = new DropShadowEffect { BlurRadius = 28, ShadowDepth = 0, Opacity = 0.55, Color = Colors.Black, RenderingBias = RenderingBias.Performance };
-                left.Children.Add(img);
-            }
-            if (mode == "nome" || mode == "entrambi" || logo == null)
-            {
-                double fs = Math.Max(34, Math.Min(86, viewW / 22.0)) * (mode == "entrambi" ? 0.62 : 1);
-                left.Children.Add(new TextBlock { Text = name, FontFamily = (FontFamily)W.FindResource("Display"), FontSize = fs, FontWeight = FontWeights.Black, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, MaxWidth = leftMax, LineHeight = fs * 1.08, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Margin = new Thickness(0, 0, 0, 10),
-                    Effect = new DropShadowEffect { Color = Primary, BlurRadius = 34, ShadowDepth = 0, Opacity = 0.55, RenderingBias = RenderingBias.Performance } });
-            }
-            var subline = T(Game != null && Game.Ok ? (mode == "logo" ? name + "  ·  " : "") + "Contenuti trovati, motore GIMZZY " + Updater.Installed().version + " e modifiche attive." : "Indica la cartella del gioco: il launcher la riconosce da sola e ricorda il percorso.", "Body", 15);
-            subline.Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xDA, 0xF2)); subline.MaxWidth = Math.Min(leftMax, 720); subline.HorizontalAlignment = HorizontalAlignment.Left; subline.Margin = new Thickness(0, 0, 0, 24);
-            left.Children.Add(subline);
-            if (preview)
-            {
-                var fake = new Border { Width = Math.Min(leftMax, 470 * Math.Min(1.25, scale)), Height = 100 * Math.Min(1.25, scale), CornerRadius = new CornerRadius(20), Background = (Brush)W.FindResource("SunsetBrush"), HorizontalAlignment = HorizontalAlignment.Left,
-                    Child = new TextBlock { Text = "GIOCA", FontFamily = (FontFamily)W.FindResource("Display"), FontSize = 30 * Math.Min(1.25, scale), FontWeight = FontWeights.Black, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(30, 0, 0, 0) } };
-                left.Children.Add(fake);
-            }
-            else if (Game != null && Game.Ok) left.Children.Add(PlayControl(Math.Min(leftMax, 500 * Math.Min(1.25, scale)), 104 * Math.Min(1.2, scale)));
-            else left.Children.Add(Buttons(Btn("Cartella del gioco…", () => { ChooseGameDir(); Show("home"); }, true, ""), Btn("File di gioco", () => Show("files"))));
-            content.Children.Add(left);
-            if (posterW > 0)
-            {
-                var pb = new Border { Width = posterW, Height = posterH, CornerRadius = new CornerRadius(18), BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 255, 255, 255)),
-                    Background = new ImageBrush(Pic(poster, (int)Math.Min(2400, posterW * 2))) { Stretch = Stretch.UniformToFill }, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(28, 0, 0, 0),
-                    Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 40, ShadowDepth = 10, Opacity = 0.6, RenderingBias = RenderingBias.Performance } };
-                Grid.SetColumn(pb, 1); content.Children.Add(pb);
-            }
-            hero.Children.Add(content);
-            if (home && !preview)
-            {
-                var edit = new Button { Style = (Style)W.FindResource("GhostButton"), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 14, 14, 0), Background = new SolidColorBrush(Color.FromArgb(0x55, 0, 0, 0)), Foreground = Brushes.White, ToolTip = "Posizione, dimensione e adattamento delle immagini della Home" };
-                var es = new StackPanel { Orientation = Orientation.Horizontal }; es.Children.Add(new TextBlock { Text = "", FontFamily = new FontFamily("Segoe MDL2 Assets"), Margin = new Thickness(0, 1, 8, 0) }); es.Children.Add(new TextBlock { Text = "Disposizione" });
-                edit.Content = es; edit.Click += (s, e) => HomeLayoutDialog();
-                hero.Children.Add(edit);
-            }
-            return hero;
-        }
         double ViewW => Math.Max(560, pageHost.ActualWidth > 0 ? pageHost.ActualWidth - 16 : W.Width - sideColWidth - 60);
         double ViewH => Math.Max(480, pageHost.ActualHeight > 0 ? pageHost.ActualHeight : W.Height - 110);
-        double sideColWidth => sideCol != null ? sideCol.ActualWidth : 260;
-
-        // Layout of the Home's pictures, with a live preview: nothing is saved until "Salva".
-        void HomeLayoutDialog()
-        {
-            var work = HomeLayout.Load();
-            var previewHost = new Border { CornerRadius = new CornerRadius(14), ClipToBounds = true, BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255)) };
-            Action redraw = () =>
-            {
-                const double dw = 1500, dh = 860;
-                var canvas = new Grid { Width = dw, Height = dh };
-                var bg = Custom.ImagePath("home_bg");
-                if (bg != null) { canvas.Children.Add(new Border { Background = new ImageBrush(Pic(bg, 1600)) { Stretch = Stretch.UniformToFill } }); canvas.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb((byte)(255 * Pick(work.BgDim, "leggera", 0.45, "forte", 0.85, 0.65)), 8, 6, 15)) }); }
-                else canvas.Children.Add(new Border { Background = new LinearGradientBrush(Color.FromRgb(0x24, 0x0D, 0x44), Color.FromRgb(0x08, 0x06, 0x0F), 90) });
-                var h = Hero(work, dw - 60, dh, true, true); h.Margin = new Thickness(30, 30, 30, 0); h.VerticalAlignment = VerticalAlignment.Top;
-                canvas.Children.Add(h);
-                previewHost.Child = new Viewbox { Child = canvas, Stretch = Stretch.Uniform };
-            };
-            redraw();
-            Func<string, string, IEnumerable<(string, string)>, string, Action<string>, FrameworkElement> opt = (label, help, items, cur, set) => Row(label, help, PlainCombo(items, cur, v => { set(v); redraw(); }, 210));
-            var opts = new StackPanel();
-            bool hasCover = Custom.ImagePath("cover") != null, hasPoster = Custom.ImagePath("poster") != null, hasLogo = Custom.ImagePath("logo") != null;
-            opts.Children.Add(opt("Copertina: adattamento", hasCover ? "Riempi: occupa tutta l'intestazione con il ritaglio minimo. Adatta: l'immagine intera, senza tagli, su uno sfondo sfumato." : "Nessuna copertina impostata.", new[] { ("riempi", "Riempi"), ("adatta", "Adatta (immagine intera)") }, work.CoverFit, v => work.CoverFit = v));
-            opts.Children.Add(opt("Copertina: punto focale", "La parte dell'immagine che resta sempre visibile.", new[] { ("centro", "Centro"), ("alto", "In alto"), ("basso", "In basso"), ("sinistra", "A sinistra"), ("destra", "A destra") }, work.CoverPos, v => work.CoverPos = v));
-            opts.Children.Add(opt("Altezza dell'intestazione", null, new[] { ("compatta", "Compatta"), ("media", "Media"), ("grande", "Grande") }, work.HeroSize, v => work.HeroSize = v));
-            opts.Children.Add(opt("Titolo", hasLogo ? "Il logo, il nome del gioco o entrambi." : "Nessun logo impostato: viene mostrato il nome.", new[] { ("auto", "Automatico"), ("logo", "Solo logo"), ("nome", "Solo nome"), ("entrambi", "Logo e nome") }, work.Heading, v => work.Heading = v));
-            opts.Children.Add(opt("Dimensione del logo", null, new[] { ("piccolo", "Piccolo"), ("medio", "Medio"), ("grande", "Grande") }, work.LogoSize, v => work.LogoSize = v));
-            opts.Children.Add(opt("Poster", hasPoster ? "Mostrato con le sue proporzioni, mai deformato." : "Nessun poster impostato.", new[] { ("si", "Mostra"), ("no", "Nascondi") }, work.PosterShow, v => work.PosterShow = v));
-            opts.Children.Add(opt("Dimensione del poster", null, new[] { ("piccolo", "Piccolo"), ("medio", "Medio"), ("grande", "Grande") }, work.PosterSize, v => work.PosterSize = v));
-            opts.Children.Add(opt("Oscuramento dello sfondo", "Quanto lo sfondo della Home viene scurito dietro al testo.", new[] { ("leggera", "Leggero"), ("media", "Medio"), ("forte", "Forte") }, work.BgDim, v => work.BgDim = v));
-            var body = new Grid();
-            bool wide = W.ActualWidth >= 1500;
-            if (wide)
-            {
-                body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) }); body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                previewHost.VerticalAlignment = VerticalAlignment.Top; previewHost.Margin = new Thickness(0, 0, 24, 0);
-                body.Children.Add(previewHost);
-                var sv = new ScrollViewer { Content = opts, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = W.ActualHeight - 260 }; Grid.SetColumn(sv, 1); body.Children.Add(sv);
-            }
-            else
-            {
-                var sp = new StackPanel(); previewHost.Margin = new Thickness(0, 0, 0, 16); previewHost.MaxHeight = Math.Max(200, W.ActualHeight * 0.36); sp.Children.Add(previewHost); sp.Children.Add(opts);
-                body.Children.Add(new ScrollViewer { Content = sp, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = W.ActualHeight - 230 });
-            }
-            ShowDialog("Disposizione della Home", "Anteprima dal vivo con le tue immagini: nulla viene salvato finché non premi Salva.", body, Math.Min(1500, W.ActualWidth - 80),
-                ("Salva", "PrimaryButton", () => { work.Save(); Toast("Disposizione della Home salvata"); if (current == "home" || current == "custom") Show(current); }),
-                ("Valori predefiniti", "BaseButton", () => { HomeLayout.Reset(); Toast("Disposizione predefinita"); if (current == "home" || current == "custom") Show(current); }),
-                ("Annulla", "GhostButton", null));
-        }
+        double sideColWidth => railWidth + 14 + gap;
 
         // =====================================================================================================
         // dialogs

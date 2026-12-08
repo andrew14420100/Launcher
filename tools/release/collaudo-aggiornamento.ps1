@@ -52,8 +52,25 @@ function Snap([string]$root) {
 function Compare-Snap($a, $b) {
     $diff = @()
     foreach ($k in $a.Keys) { if (-not $b.Contains($k)) { $diff += "sparito: $k" } elseif ($a[$k] -ne $b[$k]) { $diff += "cambiato: $k" } }
-    foreach ($k in $b.Keys) { if (-not $a.Contains($k)) { $diff += "nuovo: $k" } }
+    # the files a newer launcher may add: the guide it writes into the pictures folder (Immagini\LEGGIMI.txt) and, from 2.0,
+    # its register of ports (UserData\ports.json, checked on its own by Test-PortRegister); anything else new counts
+    foreach ($k in $b.Keys) { if (-not $a.Contains($k) -and $k -ne 'Immagini\LEGGIMI.txt' -and $k -ne 'UserData\ports.json') { $diff += "nuovo: $k" } }
     $diff
+}
+
+# A register written by the update must describe the engine already there, adopted with the user's settings as they are:
+# one port, the one in bin\, active, and the settings in place marked as its own (so nothing is reset to defaults later).
+function Test-PortRegister([string]$root, $before) {
+    $f = Join-Path $root 'UserData\ports.json'
+    if (-not (Test-Path $f)) { return }
+    if ($before.Contains('UserData\ports.json')) { return }   # already there before: compared like every other file
+    $r = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
+    $p = @($r.Ports)
+    if ($p.Count -ne 1) { throw "Registro dei port con $($p.Count) port invece di 1" }
+    if ($p[0].Root -ne '.' -or $p[0].Engine -ne 'larp.exe') { throw "Registro dei port: port inatteso ($($p[0].Root)\bin\$($p[0].Engine))" }
+    if ($r.Active -ne $p[0].Id) { throw "Registro dei port: port attivo '$($r.Active)' invece di '$($p[0].Id)'" }
+    if (-not $r.SettingsFor) { throw 'Registro dei port: le impostazioni presenti non sono attribuite al motore installato' }
+    Write-Host "Registro dei port creato: $($p[0].Name) $($p[0].Version), attivo, impostazioni dell'utente adottate"
 }
 
 function Wait-Ready([string]$root, [datetime]$since, [int]$seconds) {
@@ -184,6 +201,7 @@ Step "Dati dell'utente dopo l'aggiornamento"
 $after = Snap $root
 $diff = Compare-Snap $before $after
 if ($diff) { $diff | Write-Host; throw "Dati dell'utente cambiati dall'aggiornamento: $($diff.Count)" }
+Test-PortRegister $root $before
 Write-Host "Identici: $($after.Count) file (salvataggi, impostazioni, personalizzazione, cache shader, motore)"
 
 Step 'Riavvio normale della nuova versione'
@@ -198,6 +216,7 @@ Save-Logs $root 'riavvio'
 $final = Snap $root
 $diff = Compare-Snap $before $final
 if ($diff) { $diff | Write-Host; throw "Dati dell'utente cambiati dopo il riavvio: $($diff.Count)" }
+Test-PortRegister $root $before
 Write-Host "Aggiornamento $oldVersion -> $NewVersion superato."
 
 # The launcher's own diagnostics of the graphics page (a window-less mode of the launcher), with changes made as

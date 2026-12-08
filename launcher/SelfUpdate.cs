@@ -148,6 +148,8 @@ namespace GimzzyLauncher.SelfUpdate
         public TimeSpan IdleTimeout = TimeSpan.FromSeconds(30);
         public int Attempts = 4;
         public Func<int, TimeSpan> Backoff = i => TimeSpan.FromSeconds(2 << i);
+        public Func<long> MaxBytesPerSecond = () => 0;   // 0: no limit; read again at every chunk, so a change applies at once
+        public Func<bool> Paused = () => false;          // while true the download waits (the game is running, for example)
 
         public Http(UpdateSource source, HttpMessageHandler handler = null)
         {
@@ -218,6 +220,7 @@ namespace GimzzyLauncher.SelfUpdate
             var part = file + ".part";
             await Retry(async () =>
             {
+                await WhilePaused(ct).ConfigureAwait(false);
                 long have = File.Exists(part) ? new FileInfo(part).Length : 0;
                 if (have > size) { File.Delete(part); have = 0; }
                 if (have == size) return 0;
@@ -232,9 +235,21 @@ namespace GimzzyLauncher.SelfUpdate
                     {
                         var buf = new byte[1 << 16]; int n; long done = have;
                         var sw = Stopwatch.StartNew(); long mark = done; double speed = 0; TimeSpan last = TimeSpan.Zero;
+                        var pace = Stopwatch.StartNew(); long paced = 0;
                         while ((n = await ReadIdle(s, buf, ct).ConfigureAwait(false)) > 0)
                         {
                             done += n;
+                            // the speed limit: the bytes so far may not arrive sooner than the limit allows; reading waits for them
+                            long limit = MaxBytesPerSecond();
+                            if (limit > 0)
+                            {
+                                paced += n;
+                                var due = TimeSpan.FromSeconds((double)paced / limit) - pace.Elapsed;
+                                if (due > TimeSpan.Zero) await Task.Delay(due < TimeSpan.FromSeconds(2) ? due : TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+                                if (pace.Elapsed > TimeSpan.FromSeconds(4)) { pace.Restart(); paced = 0; }   // a fresh window, so a limit raised later applies quickly
+                            }
+                            else { pace.Restart(); paced = 0; }
+                            if (Paused()) { await f.FlushAsync(ct).ConfigureAwait(false); await WhilePaused(ct).ConfigureAwait(false); pace.Restart(); paced = 0; }
                             if (done > size) throw new UpdateException(UpdateProblem.Integrity, "Il download supera la dimensione dichiarata.");
                             await f.WriteAsync(buf, 0, n, ct).ConfigureAwait(false);
                             var now = sw.Elapsed;
@@ -252,6 +267,8 @@ namespace GimzzyLauncher.SelfUpdate
                 return 0;
             }, ct).ConfigureAwait(false);
         }
+
+        async Task WhilePaused(CancellationToken ct) { while (Paused()) await Task.Delay(1000, ct).ConfigureAwait(false); }
 
         async Task<int> ReadIdle(Stream s, byte[] buf, CancellationToken ct)
         {
@@ -295,6 +312,8 @@ namespace GimzzyLauncher.SelfUpdate
         readonly UpdateSource src; readonly Func<HttpMessageHandler> handler;
         public Func<string, string> ReadVersion = path => FileVersionInfo.GetVersionInfo(path).ProductVersion;
         public Func<int, TimeSpan> Backoff = i => TimeSpan.FromSeconds(2 << i);
+        public Func<long> MaxBytesPerSecond = () => 0;
+        public Func<bool> Paused = () => false;
 
         public SelfUpdater(string root, string currentVersion, UpdateSource source = null, Func<HttpMessageHandler> handlerFactory = null)
         {
@@ -302,7 +321,7 @@ namespace GimzzyLauncher.SelfUpdate
         }
         public string Work => Path.Combine(Root, "UserData", "launcher-update");
 
-        Http NewHttp() { return new Http(src, handler?.Invoke()) { Backoff = Backoff }; }
+        Http NewHttp() { return new Http(src, handler?.Invoke()) { Backoff = Backoff, MaxBytesPerSecond = MaxBytesPerSecond, Paused = Paused }; }
 
         // The newest stable release when it is newer than this launcher; null when this one is up to date.
         public async Task<LauncherManifest> Check(CancellationToken ct)

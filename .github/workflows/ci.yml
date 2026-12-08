@@ -54,6 +54,32 @@ jobs:
             ./tools/release/collaudo-aggiornamento.ps1 -OldFull $zip -NewLight $light -NewVersion ${{ steps.version.outputs.version }} `
               -Rehearsal "$env:RUNNER_TEMP/rehearsal/Rehearsal.exe" -Out "collaudo-aggiornamento/da-$old"
           }
+      - name: Misure delle prestazioni (ultima versione pubblicata e questa)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force prestazioni | Out-Null
+          $rel = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest"
+          $pub = $rel.tag_name.TrimStart('v')
+          $zip = Join-Path $env:RUNNER_TEMP "GIMZZY-Launcher-$pub-FULL-win-x64.zip"
+          Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$pub/GIMZZY-Launcher-$pub-FULL-win-x64.zip" -OutFile $zip
+          ./tools/release/benchmark.ps1 -Full $zip -Report "prestazioni/pubblicata-$pub.txt"
+          ./tools/release/benchmark.ps1 -Full (Get-Item dist/*-FULL-win-x64.zip).FullName -Report "prestazioni/questa-${{ steps.version.outputs.version }}.txt" -Attribute
+      - name: Schermate di tutte le pagine
+        shell: pwsh
+        run: |
+          # the runner's screen is 1024x768 and Windows caps windows at the screen: ask for 1920x1080 where the image allows it
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "Risoluzione dello schermo non cambiata: $($_.Exception.Message)" }
+          Add-Type -AssemblyName System.Windows.Forms
+          Write-Host "Schermo: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size)"
+          $dest = Join-Path $env:RUNNER_TEMP 'schermate'
+          Expand-Archive -Path (Get-Item dist/*-FULL-win-x64.zip).FullName -DestinationPath $dest
+          $root = Join-Path $dest 'GIMZZY Launcher'
+          $pers = Join-Path $root 'UserData\Personalizzazione'; New-Item -ItemType Directory -Force $pers | Out-Null
+          Set-Content -LiteralPath (Join-Path $pers 'personalizzazione.ini') -Encoding UTF8 -Value @('game_name = Grand Theft Auto VI', 'game_title = Grand Theft Auto VI', 'launcher_name = Grand Theft Auto VI', 'sidebar_name = Grand Theft Auto VI', 'launcher_title = Grand Theft Auto VI')
+          $out = Join-Path $PWD 'schermate'
+          $p = Start-Process -FilePath (Join-Path $root 'GIMZZY Launcher.exe') -ArgumentList @('--render', "`"$out`"", '1440x900', '1920x1080', '1280x720', '1044x788', '--open') -WorkingDirectory $root -PassThru
+          if (-not $p.WaitForExit(2100000)) { $p.Kill(); throw 'Schermate non completate entro 35 minuti' }
+          Get-ChildItem $out | ForEach-Object { "$($_.Name)  $($_.Length)" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -61,6 +87,8 @@ jobs:
           path: |
             selftest.txt
             collaudo-aggiornamento/
+            prestazioni/
+            schermate/
             tests/**/TestResults/*.trx
           if-no-files-found: ignore
 

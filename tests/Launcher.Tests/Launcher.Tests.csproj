@@ -11,6 +11,12 @@
   <ItemGroup>
     <Compile Include="..\..\launcher\Packages.cs" Link="src\Packages.cs" />
     <Compile Include="..\..\launcher\SelfUpdate.cs" Link="src\SelfUpdate.cs" />
+    <Compile Include="..\..\launcher\FixEngine.cs" Link="src\FixEngine.cs" />
+    <Compile Include="..\..\launcher\Ports.cs" Link="src\Ports.cs" />
+    <Compile Include="..\..\launcher\FileLocks.cs" Link="src\FileLocks.cs" />
+    <Compile Include="..\..\launcher\BenchResult.cs" Link="src\BenchResult.cs" />
+    <Compile Include="..\..\launcher\Profiles.cs" Link="src\Profiles.cs" />
+    <None Include="..\..\fixes\gimzzy-fixes.gfix" Link="fixes\gimzzy-fixes.gfix" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
     <Reference Include="System.IO.Compression" />

@@ -1,4 +1,4 @@
-// GIMZZY Launcher (unofficial) - the window and its pages.
+﻿// GIMZZY Launcher (unofficial) - the window and its pages.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -36,22 +36,33 @@ namespace GimzzyLauncher
         long pipelinesAtStart = -1;
         public Release PendingUpdate; public string PendingUpdateUrl;
 
-        static readonly (string key, string glyph, string label)[] Pages =
+        static readonly (string key, string glyph, string label, string group)[] Pages =
         {
-            ("home", "", "Home"), ("play", "", "Gioca"), ("graphics", "", "Impostazioni grafiche"),
-            ("input", "", "Controller e tastiera"), ("files", "", "File di gioco"), ("saves", "", "Salvataggi"),
-            ("fixes", "", "Gestione Fix"), ("custom", "", "Personalizzazione"), ("cache", "", "Shader e cache"),
-            ("updates", "", "Aggiornamenti"), ("diag", "", "Diagnostica"), ("general", "", "Impostazioni generali"),
-            ("about", "", "Informazioni"),
+            ("home", "\ue80f", "Home", "GIOCO"), ("graphics", "\ue7f4", "Grafica", "GIOCO"), ("input", "\ue7fc", "Controlli", "GIOCO"), ("play", "\ue768", "Avvio e audio", "GIOCO"),
+            ("updates", "\ue895", "Aggiornamenti", "GESTIONE"), ("download", "\ue896", "Download", "GESTIONE"), ("files", "\ue8b7", "Motore e file", "GESTIONE"), ("fixes", "\ue90f", "Fix e miglioramenti", "GESTIONE"),
+            ("cache", "\ue81e", "Shader e cache", "GESTIONE"), ("saves", "\ue74e", "Salvataggi", "GESTIONE"),
+            ("perf", "\ue9d9", "Prestazioni e hardware", "SISTEMA"), ("diag", "\ue9d9", "Diagnostica e riparazione", "SISTEMA"), ("general", "\ue713", "Impostazioni del launcher", "SISTEMA"),
+            ("custom", "\ue771", "Personalizzazione", null), ("about", "\ue946", "Informazioni", null),
         };
+
+        // how long each part of the start took, written to the log with the first frame
+        readonly Stopwatch startClock = Stopwatch.StartNew(); readonly List<string> startParts = new List<string>();
+        void StartPart(string what) { startParts.Add(what + " " + startClock.ElapsedMilliseconds); startClock.Restart(); }
+        // "window 669" -> "parte_window_ms=669", one per line, for the benchmark's per-part medians
+        internal string StartPartsForMeasure()
+        {
+            return string.Concat(startParts.Select(sp => { int i = sp.LastIndexOf(' '); return "parte_" + sp.Substring(0, i).Replace(' ', '_') + "_ms=" + sp.Substring(i + 1) + "\n"; }));
+        }
 
         public Shell(Runner run = null, bool splash = true)
         {
             if (run != null) Run = run;
+            startParts.Add("before the window " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0"));
             string xaml;
             using (var s = typeof(Shell).Assembly.GetManifestResourceStream("MainWindow.xaml")) using (var r = new StreamReader(s)) xaml = r.ReadToEnd();
             try { xaml = Custom.ApplyColors(xaml); } catch (Exception e) { Log.W("colors: " + e.Message); }
             W = (Window)XamlReader.Parse(xaml);
+            StartPart("window");
             // first of the window's handlers: nothing else at start may hold back the confirmation of an update
             W.Loaded += (s, e) => { if (splash) ConfirmLauncherUpdate(); };
             pageHost = (Grid)W.FindName("PageHost"); nav = (StackPanel)W.FindName("Nav");
@@ -68,33 +79,22 @@ namespace GimzzyLauncher
                 ((TextBlock)W.FindName("MaxGlyph")).Text = W.WindowState == WindowState.Maximized ? "" : "";
                 rootGrid.Margin = W.WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
             };
-            var foot = (TextBlock)W.FindName("SideFooter");
-            foot.Text = "Progetto indipendente, non ufficiale · Informazioni";
-            foot.Cursor = System.Windows.Input.Cursors.Hand; foot.MouseLeftButtonUp += (s, e) => Show("about");
             var inst = Updater.Installed();
-            statusRight.Text = "Motore " + inst.version + " · " + Custom.LauncherName + " " + AppInfo.LauncherVersion;
-            ApplyBranding();
+            statusRight.Text = "Motore " + inst.version + " · launcher " + AppInfo.LauncherVersion;
             W.SourceInitialized += (s, e) => { try { Custom.ApplyWindowIcons(W); } catch (Exception ex) { Log.W("window icons: " + ex.Message); } };
 
-            foreach (var p in Pages)
-            {
-                var sp = new Grid();
-                sp.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) }); sp.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                sp.Children.Add(new TextBlock { Text = p.glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 16, VerticalAlignment = VerticalAlignment.Center });
-                var lbl = new TextBlock { Text = p.label, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }; Grid.SetColumn(lbl, 1); sp.Children.Add(lbl);
-                var rb = new RadioButton { Content = sp, Style = (Style)W.FindResource("NavButton"), GroupName = "nav", Tag = p.key, ToolTip = null };
-                string key = p.key;
-                rb.Checked += (s, e) => Show(key);
-                navButtons[p.key] = rb; nav.Children.Add(rb);
-            }
-            W.SizeChanged += (s, e) => LayoutArt();
-            W.Loaded += (s, e) => { LayoutArt(); Ambient(); if (splash) Splash(); };
-            SetupSidebar(); SetupSearch();
-            // pages drawn for the space there is: the Home follows the window's size
+            sideCol = (ColumnDefinition)W.FindName("SideCol");
+            Motion.Mode = Cfg["motion", Cfg.Flag("animations", true) ? "full" : "none"];
+            BuildWorld(); StartPart("world");
+            BuildChrome(); ApplyBranding(); BuildRail(); SetupGlass(); SetupNotes(); StartPart("chrome");
+            if (Custom.LastDrop.applied != null && Custom.LastDrop.applied.Count > 0) Note("ok", "Immagini aggiornate dalla cartella Immagini", string.Join(", ", Custom.LastDrop.applied), "custom");
+            if (Custom.LastDrop.problems != null) foreach (var pr in Custom.LastDrop.problems) Note("warn", "Un file della cartella Immagini non è stato usato", pr, "custom");
+            W.Loaded += (s, e) => { DrawRibbons(); if (splash) Splash(); };
+            SetupSearch(); SetupKeys();
+            // pages drawn for the space there is (the Home lays itself out again without being rebuilt)
             var resize = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) }; Size laid = Size.Empty;
-            resize.Tick += (s, e) => { resize.Stop(); if ((current == "home" || current == "play") && dialog == null) { var sz = new Size(pageHost.ActualWidth, pageHost.ActualHeight); if (laid.IsEmpty || Math.Abs(sz.Width - laid.Width) > 40 || Math.Abs(sz.Height - laid.Height) > 60) { laid = sz; Rebuild(); } } };
+            resize.Tick += (s, e) => { resize.Stop(); if (current == "play" && dialog == null) { var sz = new Size(pageHost.ActualWidth, pageHost.ActualHeight); if (laid.IsEmpty || Math.Abs(sz.Width - laid.Width) > 40 || Math.Abs(sz.Height - laid.Height) > 60) { laid = sz; Rebuild(); } } };
             pageHost.SizeChanged += (s, e) => { resize.Stop(); resize.Start(); };
-            W.StateChanged += (s, e) => { if (W.WindowState == WindowState.Minimized) StopAmbient(); else if (!Run.Running) Ambient(); };
             W.Closing += (s, e) =>
             {
                 if (Run.Running && !reloading)
@@ -108,110 +108,50 @@ namespace GimzzyLauncher
             Run.Exited += OnEngineExit;
             if (run == null) try { Run.AttachExisting(); } catch (Exception ex) { Log.W("attach: " + ex.Message); }
             SetupRunUi();
-            Game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe);
-            navButtons["home"].IsChecked = true;
-            if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in File di gioco", Game.Ok ? "ok" : "warn");
-            Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "home" || current == "diag" || current == "graphics" || current == "input") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
-            W.ContentRendered += (s, e) => { if (!splash) return; Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms"); LauncherUpdatesStartup(); AutoUpdateCheck(); FixStartup(); };
-        }
-
-        // ---------- background art (drawn here; no third-party images) ----------
-        void LayoutArt()
-        {
-            double w = W.ActualWidth, h = W.ActualHeight; if (w <= 0) return;
-            var sky = (Rectangle)W.FindName("Sky"); sky.Width = w; sky.Height = h;
-            var haze = (Rectangle)W.FindName("Haze"); haze.Width = w; haze.Height = h;
-            var sun = (Ellipse)W.FindName("Sun"); double sd = Math.Min(h * 0.62, w * 0.36); sun.Width = sun.Height = sd;
-            double horizon = h * 0.80;
-            Canvas.SetLeft(sun, w * 0.70 - sd / 2); Canvas.SetTop(sun, horizon - sd * 0.80);
-            Skyline(w, h, horizon);
-            var palms = (System.Windows.Shapes.Path)W.FindName("Palms");
-            var g = new GeometryGroup { FillRule = FillRule.Nonzero };
-            g.Children.Add(Palm(w * 0.93, horizon + 2, h * 0.70, -0.10));
-            g.Children.Add(Palm(w * 0.985, horizon + 2, h * 0.55, 0.12));
-            g.Children.Add(Palm(w * 0.47, horizon + 2, h * 0.42, -0.18));
-            g.Children.Add(new RectangleGeometry(new Rect(0, horizon + 1, w, h - horizon)));
-            palms.Data = g;
-            var art = (Canvas)W.FindName("Art");
-            foreach (var old in art.Children.OfType<Rectangle>().Where(r => (r.Tag as string) == "wave").ToList()) art.Children.Remove(old);
-            for (int i = 0; i < 7; i++)
-            {
-                double y = horizon + 10 + i * i * 4.2; double len = sd * (0.9 - i * 0.1);
-                var r = new Rectangle { Tag = "wave", Width = len, Height = 2 + i * 0.4, RadiusX = 2, RadiusY = 2, Opacity = 0.55 - i * 0.06, IsHitTestVisible = false,
-                    Fill = new LinearGradientBrush(Color.FromArgb(0, Primary.R, Primary.G, Primary.B), Color.FromArgb(0, Primary.R, Primary.G, Primary.B), 0) { GradientStops = { new GradientStop(Color.FromArgb(0, 255, 120, 80), 0), new GradientStop(Color.FromArgb(255, 255, 110, 90), 0.5), new GradientStop(Color.FromArgb(0, Primary.R, Primary.G, Primary.B), 1) } } };
-                Canvas.SetLeft(r, w * 0.70 - len / 2); Canvas.SetTop(r, y);
-                art.Children.Insert(art.Children.IndexOf(haze), r);
-            }
-        }
-        static Geometry Palm(double x, double y, double height, double lean)
-        {
-            var sg = new StreamGeometry();
-            using (var c = sg.Open())
-            {
-                double topX = x + lean * height, topY = y - height, tw = height * 0.028;
-                // trunk: a curved, tapering band
-                c.BeginFigure(new Point(x - tw * 1.4, y), true, true);
-                c.QuadraticBezierTo(new Point(x + lean * height * 0.2 - tw, y - height * 0.55), new Point(topX - tw * 0.6, topY), true, true);
-                c.LineTo(new Point(topX + tw * 0.6, topY), true, true);
-                c.QuadraticBezierTo(new Point(x + lean * height * 0.2 + tw, y - height * 0.55), new Point(x + tw * 1.4, y), true, true);
-                // fronds: curved leaves drooping from the crown
-                double[] angles = { -170, -140, -110, -75, -45, -15, 10, 200, 160 };
-                foreach (var a in angles)
-                {
-                    double rad = a * Math.PI / 180, len = height * (0.34 + 0.05 * Math.Sin(a));
-                    var tip = new Point(topX + Math.Cos(rad) * len, topY + Math.Sin(rad) * len * 0.55 + len * 0.42);
-                    var mid = new Point(topX + Math.Cos(rad) * len * 0.55, topY + Math.Sin(rad) * len * 0.55 - len * 0.12);
-                    double wdt = len * 0.09;
-                    c.BeginFigure(new Point(topX, topY), true, true);
-                    c.QuadraticBezierTo(new Point(mid.X, mid.Y - wdt), tip, true, true);
-                    c.QuadraticBezierTo(new Point(mid.X, mid.Y + wdt), new Point(topX, topY + tw), true, true);
-                }
-            }
-            sg.Freeze();
-            return sg;
-        }
-        Storyboard ambient;
-        void Ambient()
-        {
-            ambient?.Stop();
-            if (!Cfg.Flag("animations", true)) return;
-            var stop = (GradientStop)W.FindName("SkyMid");
-            var a = new ColorAnimation(Color.FromRgb(0x8A, 0x1E, 0x6E), Color.FromRgb(0xB0, 0x2A, 0x5E), TimeSpan.FromSeconds(9)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
-            // Slow colour drift of the sky only, at a low frame rate: the sun's blurred glow stays still (re-blurring it each frame costs).
-            Timeline.SetDesiredFrameRate(a, 8);
-            stop.BeginAnimation(GradientStop.ColorProperty, a);
-        }
-        void StopAmbient()
-        {
-            ((GradientStop)W.FindName("SkyMid")).BeginAnimation(GradientStop.ColorProperty, null);
-            ((Ellipse)W.FindName("Sun")).BeginAnimation(UIElement.OpacityProperty, null);
+            Game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe); StartPart("game");
+            try { if (!Run.Running) EnsureEngineSettings(); if (P.Port != null) VerifySoon(P.Port); } catch (Exception ex) { Log.W("ports at start: " + ex.Message); }
+            StartPart("ports");
+            Show("home"); StartPart("home");
+            // the first layout pass, apart from drawing: tells the measure which of the two the first frame waits on
+            EventHandler laidOut = null; laidOut = (s, e) => { W.LayoutUpdated -= laidOut; if (splash) StartPart("layout"); }; W.LayoutUpdated += laidOut;
+            if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in Motore e file", Game.Ok ? "ok" : "warn");
+            Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "diag" || current == "graphics" || current == "input" || current == "perf") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
+            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("render and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + ")"); LauncherUpdatesStartup(); AutoUpdateCheck(); FixStartup();
+                // a power plan left switched by a session the launcher did not see end goes back now
+                if (!string.IsNullOrEmpty(Cfg["boost_power_restore", ""])) Bg(() => Runner.EngineAlreadyRunning(), running => { if (!running && !Run.Running) { var r = Booster.End(Cfg); if (r != null) Log.W("game booster at start: " + r); } });
+            };
         }
 
         // ---------- navigation ----------
         public void Show(string key)
         {
             if (key == "search") { RunSearch(); return; }
+            ((Border)W.FindName("NotesPanel")).Visibility = Visibility.Collapsed;
+            Remember(current, key);
             current = key;
-            if (navButtons[key].IsChecked != true) { navButtons[key].IsChecked = true; return; }
-            SetTopTitle(key == "home" ? null : Pages.First(p => p.key == key).label);
+            var rb = navButtons[RailKey(key)]; if (rb.IsChecked != true) rb.IsChecked = true;
+            var label = Pages.First(p => p.key == key).label;
+            var grp = Pages.First(p => p.key == RailKey(key)).group;
+            SetTopTitle(key == "home" ? null : label, grp == null ? null : grp.Substring(0, 1) + grp.Substring(1).ToLowerInvariant());
+            RailFootFor(key); FitChrome();
             liveTimer?.Stop();
             UIElement page;
             try { page = Build(key); }
             catch (Exception e) { Log.W("page " + key + ": " + e); page = PageOf("Errore", "La sezione non è stata caricata.", Card(T(e.Message, "Body"))); }
             pageHost.Children.Clear(); pageHost.Children.Add(page);
-            UpdateBackdrop(key);
+            ApplyWorld(key, true);
             if (Cfg.Flag("animations", true))
             {
                 var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-                page.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+                page.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
                 var tt = new TranslateTransform(); page.RenderTransform = tt;
-                tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(320)) { EasingFunction = ease });
+                tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(280)) { EasingFunction = ease });
             }
         }
         // The same page drawn again in place (after a resize or a change), without the entrance animation.
         void Rebuild()
         {
-            if (current == null || current == "search" || !navButtons.ContainsKey(current)) return;
+            if (current == null || current == "search") return;
             UIElement page;
             try { page = Build(current); } catch (Exception e) { Log.W("page " + current + ": " + e); return; }
             pageHost.Children.Clear(); pageHost.Children.Add(page);
@@ -228,6 +168,8 @@ namespace GimzzyLauncher
                 case "cache": return CachePage();
                 case "updates": return UpdatesPage();
                 case "diag": return DiagPage();
+                case "perf": return PerfPage();
+                case "download": return DownloadPage();
                 case "saves": return SavesPage();
                 case "fixes": return FixPage();
                 case "custom": return CustomPage();
@@ -246,27 +188,21 @@ namespace GimzzyLauncher
         Border Card(params UIElement[] items)
         {
             var sp = new StackPanel(); foreach (var i in items) if (i != null) sp.Children.Add(i);
-            return new Border { Style = (Style)W.FindResource("Card"), Child = sp };
+            var b = new Border { Style = (Style)W.FindResource("Card"), Child = sp };
+            Glass(b);
+            return b;
         }
+        // A section (.slab): padding 6 22 12, its head (.sh) an icon tile beside the title and description, then its rows.
         Border Card(string title, string sub, params UIElement[] items)
         {
-            var list = new List<UIElement> { T(title, "H2") };
-            if (!string.IsNullOrEmpty(sub)) { var m = T(sub, "Muted"); m.Margin = new Thickness(0, -5, 0, 14); list.Add(m); }
+            var list = new List<UIElement> { SectionHead(title, sub) };
             list.AddRange(items);
             var c = Card(list.ToArray()); c.Tag = new CardInfo { Title = title, Sub = sub };
+            c.Padding = new Thickness(22, 6, 22, 12);
             return c;
         }
         // A page: its title, then its cards in one or more columns by the space there is ("wide" cards span them).
-        UIElement PageOf(string title, string sub, params UIElement[] items)
-        {
-            var sp = new StackPanel { MaxWidth = 1880, Margin = new Thickness(0, 6, 18, 28) };
-            sp.Children.Add(T(title, "H1"));
-            if (!string.IsNullOrEmpty(sub)) { var s = T(sub, "Muted", 14); s.Margin = new Thickness(0, 6, 0, 24); s.MaxWidth = 900; s.HorizontalAlignment = HorizontalAlignment.Left; sp.Children.Add(s); }
-            var m = new Masonry { ColumnWidth = 640, MaxColumns = 2 };
-            foreach (var i in items) if (i != null) m.Children.Add(i);
-            sp.Children.Add(m);
-            return new ScrollViewer { Content = sp, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, PanningMode = PanningMode.VerticalOnly };
-        }
+        UIElement PageOf(string title, string sub, params UIElement[] items) { return PageFrame(current, title, sub, items); }
         static T2 Wide<T2>(T2 e) where T2 : UIElement { Masonry.SetWide(e, true); return e; }
         // A setting: name and description on the left, its control on the right; in a narrow card the control goes below.
         FrameworkElement Row(string label, string help, UIElement control)
@@ -431,17 +367,25 @@ namespace GimzzyLauncher
         public void Launch()
         {
             if (Run.Running) { Toast("Il gioco è già in esecuzione"); return; }
+            if (preparingLaunch) return;
+            // the engine's files may be half-replaced while an install, a fix or an update works on them
+            if (pkgBusy || luBusy || fixBusy || GimzzyLauncher.Packaging.InstallLock.Busy(P.EngineRoot))
+            {
+                Ask("Operazione in corso sul motore", (fixBusy ? "Il launcher sta applicando i fix al motore." : luBusy ? "Il launcher si sta aggiornando." : "È in corso l'installazione o l'aggiornamento del motore.") +
+                    " Avvia il gioco appena finisce: i file del motore non sono ancora pronti.", ("OK", true, null));
+                return;
+            }
             var miss = Runner.MissingEngineFiles();
             if (miss.Count > 0) { Ask("Componenti del motore mancanti", "Nella cartella bin\\ mancano:\n• " + string.Join("\n• ", miss) + "\n\nEstrai di nuovo l'intero archivio ZIP mantenendo la struttura delle cartelle.", ("Diagnostica", false, () => Show("diag")), ("OK", true, null)); return; }
             Game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe);
             if (!Game.Ok)
             {
                 Ask("Contenuti non trovati", Game.Problem + "\n\nCopia i file della tua copia autorizzata nella cartella Game del pacchetto, oppure indica dove si trovano (anche su un altro disco).",
-                    ("File di gioco", true, () => Show("files")), ("Annulla", false, null));
+                    ("Motore e file", true, () => Show("files")), ("Annulla", false, null));
                 return;
             }
             var bad = Options.Validate(Options.Load());
-            if (bad != null) { Error("options.ini non valido", bad + "\n\nCorreggilo da Impostazioni grafiche o ripristina le impostazioni."); return; }
+            if (bad != null) { Error("options.ini non valido", bad + "\n\nCorreggilo dalla pagina Grafica o ripristina le impostazioni."); return; }
             if (Runner.EngineAlreadyRunning()) { Error("Motore già avviato", "Un'altra istanza di GIMZZY da questo pacchetto è già in esecuzione."); return; }
             long free = Util.FreeBytes(Cfg.CacheDir);
             if (free >= 0 && free < (5L << 30))
@@ -452,18 +396,43 @@ namespace GimzzyLauncher
             }
             DoLaunch();
         }
+        // The saves backup and the engine icon can take seconds (large saves, a large executable): they run off the window's
+        // thread, in order, and the game starts when both are done. A second press meanwhile does nothing.
+        bool preparingLaunch;
         void DoLaunch()
         {
-            try
+            if (preparingLaunch) return;
+            try { pipelinesAtStart = -1; EnsureEngineSettings(); }
+            catch (Exception e) { Log.W("launch: " + e); Error("Avvio non riuscito", e.Message); SetStatus("Avvio non riuscito", "err"); return; }
+            preparingLaunch = true;
+            Toast("Avvio del gioco…", "info");
+            var title = Saves.TitleOf(Game);
+            Bg(() =>
             {
-                pipelinesAtStart = -1;
-                try { var b = Saves.AutoBackup(Saves.TitleOf(Game)); if (b != null) Log.W("saves auto backup before launch: " + System.IO.Path.GetFileName(b.File)); }
+                SaveBackup b = null;
+                try { b = Saves.AutoBackup(title); if (b != null) Log.W("saves auto backup before launch: " + System.IO.Path.GetFileName(b.File)); }
                 catch (Exception e) { Log.W("saves auto backup: " + e.Message); }
                 // the chosen game icons go into the engine's executable first (only when something changed)
                 try { var ir = EngineIcon.SyncNow(); if (ir != null) Log.W("engine icon before launch: " + ir); } catch (Exception e) { Log.W("engine icon: " + e.Message); }
+                return b;
+            }, b =>
+            {
+                preparingLaunch = false;
+                lastLaunchBackup = b;
+                StartGame();
+            }, e => { preparingLaunch = false; Error("Avvio non riuscito", e.Message); });
+        }
+        void StartGame()
+        {
+            try
+            {
+                // something may have started on the engine's files while the backup ran
+                if (Run.Running || pkgBusy || luBusy || fixBusy || Runner.EngineAlreadyRunning()) { Toast("Avvio annullato: un'altra operazione è partita sul motore", "warn"); return; }
                 Run.Start(Game, Cfg, Resolution);
-                Toast("Avvio del gioco…", "info");
-                StopAmbient();
+                boostedPids = false;
+                var boost = Booster.Begin(Cfg, Cfg["after_launch", "minimize"] != "close");
+                if (boost.Length > 0) Log.W("game booster: " + boost);
+                Gaming(true);
                 var after = Cfg["after_launch", "minimize"];
                 if (after == "minimize") W.WindowState = WindowState.Minimized;
                 else if (after == "close") { TeardownRunUi(); Run = new Runner(); W.Close(); return; }
@@ -476,9 +445,13 @@ namespace GimzzyLauncher
             {
                 if (W.WindowState == WindowState.Minimized) W.WindowState = WindowState.Normal;
                 W.Activate();
-                Ambient();
+                Gaming(false);
+                var unboost = Booster.End(Cfg); if (unboost != null) Log.W("game booster: " + unboost);
                 RefreshRun();
                 AfterEngineExit();
+                PortAfterSession(code, dur, problem);
+                if (problem != null) Note("err", "Il gioco si è chiuso con un errore", problem.Split('\n')[0], "diag");
+                if (problem == null && Run.Residual == null) SessionSummary(dur, code);
                 if (problem != null) Ask("Il gioco si è chiuso con un errore", problem, ("Apri Diagnostica", true, () => Show("diag")), ("Chiudi", false, null));
                 else if (Run.Residual != null)
                     AskStyled("Processi del gioco ancora attivi", "Il gioco è stato chiuso, ma restano attivi questi processi avviati per il gioco: " + Run.Residual + ".\n\nDi solito si chiudono da soli entro pochi secondi. Puoi terminarli ora: riguarda solo processi del gioco, nessun altro programma.",
@@ -488,59 +461,26 @@ namespace GimzzyLauncher
         static string Fmt(TimeSpan t) { return t.TotalHours >= 1 ? ((int)t.TotalHours) + " h " + t.Minutes + " min" : t.TotalMinutes >= 1 ? ((int)t.TotalMinutes) + " min " + t.Seconds + " s" : t.Seconds + " s"; }
 
 
-        // ---------- HOME ----------
-        UIElement HomePage()
-        {
-            var root = new StackPanel { Margin = new Thickness(0, 4, 18, 28) };
-            root.Children.Add(Hero(HomeLayout.Load(), ViewW, ViewH, true));
-            int cols = Math.Max(1, Math.Min(4, (int)(ViewW / 300)));
-            var tiles = new UniformGrid { Columns = cols, Margin = new Thickness(-8, 0, -8, 6) };
-            var inst = Updater.Installed();
-            tiles.Children.Add(Tile("\ue8b7", "Gioco", Game.Ok ? "Trovato" : "Da indicare", Game.Ok ? (Game.ExeName ?? "") : "File di gioco", Game.Ok ? Ok : Warn, () => Show("files")));
-            var saveTile = Tile("\ue74e", "Ultimo salvataggio", "…", Saves.ActiveProfile, Muted, () => Show("saves"));
-            tiles.Children.Add(saveTile);
-            tiles.Children.Add(Tile("\ue90f", "Motore", "GIMZZY " + inst.version, inst.build, Ok, () => Show("fixes")));
-            var g = Hw?.Main;
-            tiles.Children.Add(Tile("\ue7f4", "Scheda video", g == null ? "Rilevamento…" : g.Vendor, g == null ? "" : g.Name + (g.Vram > 0 ? " · " + Util.Size(g.Vram) : ""), g == null ? Muted : (g.Vendor == "NVIDIA" || g.Vendor == "AMD" ? Ok : Warn), () => Show("diag")));
-            var title = Saves.TitleOf(Game);
-            Bg(() => Saves.LastSave(title), d => { var v = (TextBlock)saveTile.Tag; v.Text = d == null ? "Nessuno" : d.Value.ToString("dd/MM HH:mm"); });
-            root.Children.Add(tiles);
-            root.Children.Add(HomeMods());
-            return new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, PanningMode = PanningMode.VerticalOnly };
-        }
-        Border Tile(string glyph, string title, string value, string sub, Brush accent, Action click)
-        {
-            var sp = new StackPanel();
-            var head = new StackPanel { Orientation = Orientation.Horizontal };
-            var ib = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(9), Background = new SolidColorBrush(Color.FromArgb(0x1E, 255, 255, 255)), Margin = new Thickness(0, 0, 10, 0),
-                Child = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 14, Foreground = accent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
-            head.Children.Add(ib);
-            var ht = T(title.ToUpperInvariant(), "Eyebrow"); ht.VerticalAlignment = VerticalAlignment.Center; head.Children.Add(ht);
-            sp.Children.Add(head);
-            var v = new TextBlock { Text = value, FontFamily = (FontFamily)W.FindResource("Display"), FontSize = 21, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 12, 0, 2), TextWrapping = TextWrapping.Wrap };
-            sp.Children.Add(v);
-            var s = T(sub ?? "", "Muted", 12); sp.Children.Add(s);
-            var b = new Border { Style = (Style)W.FindResource("Card"), Margin = new Thickness(8, 0, 8, 16), Padding = new Thickness(18, 16, 18, 16), Child = sp, Cursor = System.Windows.Input.Cursors.Hand, Tag = v };
-            var normal = (Brush)W.FindResource("CardBorder");
-            b.MouseEnter += (s2, e) => { b.BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, Primary.R, Primary.G, Primary.B)); };
-            b.MouseLeave += (s2, e) => b.BorderBrush = normal;
-            b.MouseLeftButtonUp += (s2, e) => click();
-            return b;
-        }
-
         // ---------- GIOCA ----------
         static readonly string[] Sizes = { "3840x2160", "2560x1440", "1920x1080", "1664x936", "1280x720" };
         UIElement PlayPage()
         {
             var start = Card("Opzioni di avvio", "Lette a ogni avvio del gioco.",
-                Row("Console emulata", "Il gioco vede una Xbox Series X (più memoria) o una Series S (meno memoria video).",
-                    Combo(new[] { ("series-x", "Xbox Series X"), ("series-s", "Xbox Series S") }, Cfg["console", "series-x"], v => { Cfg["console"] = v; })),
+                PortChoiceRow(),
+                Only("console", Row("Console emulata", "Il gioco vede una Xbox Series X (più memoria) o una Series S (meno memoria video).",
+                    Combo(new[] { ("series-x", "Xbox Series X"), ("series-s", "Xbox Series S") }, Cfg["console", "series-x"], v => { Cfg["console"] = v; }))),
                 Row("Filmato introduttivo", "Mostra l'introduzione all'avvio. Spento: si va subito al gioco.", Toggle(Cfg.Flag("intro", true), v => Cfg.SetFlag("intro", v))),
-                Row("Attendi la compilazione degli shader", "Acceso: il gioco aspetta che gli shader siano pronti. Spento: si gioca subito, con scatti finché la compilazione non termina.", Toggle(Options.Get("shader_wait") != "skip", v => Options.Set("shader_wait", v ? "full" : "skip"))),
+                Only("shader_wait", Row("Attendi la compilazione degli shader", "Acceso: il gioco aspetta che gli shader siano pronti. Spento: si gioca subito, con scatti finché la compilazione non termina.", Toggle(Options.Get("shader_wait") != "skip", v => Options.Set("shader_wait", v ? "full" : "skip")))),
                 Row("Dopo l'avvio", "Cosa fa il launcher quando il gioco parte.", Combo(new[] { ("minimize", "Riduci il launcher a icona"), ("stay", "Lascia il launcher aperto"), ("close", "Chiudi il launcher") }, Cfg["after_launch", "minimize"], v => Cfg["after_launch"] = v)),
-                Row("Risoluzione", "Si cambia in Impostazioni grafiche.", Btn(Resolution == "default" ? "Dal gioco" : Resolution.Replace("x", " × "), () => GoTo("graphics", "Risoluzione"), false, "\ue7f4")));
-            return PageOf("Gioca", Game.Ok ? (Custom.IsSet("game_name") ? Custom.Get("game_name") : Game.Title ?? Game.ExeName) + "  ·  " + Game.Dir : "Prima indica la cartella del gioco.",
-                Wide(Hero(HomeLayout.Load(), ViewW, ViewH, false)), SessionCard(), start);
+                Only("resolution", Row("Risoluzione", "Si cambia nella pagina Grafica.", Btn(Resolution == "default" ? "Dal gioco" : Resolution.Replace("x", " × "), () => GoTo("graphics", "Risoluzione"), false, "\ue7f4"))));
+            return PageOf("Avvio e audio", Game.Ok ? (Custom.IsSet("game_name") ? Custom.Get("game_name") : Game.Title ?? Game.ExeName) + "  ·  " + Game.Dir : "Prima indica la cartella del gioco.",
+                LaunchFlow(), SessionCard(), start, AudioCard());
+        }
+        Border AudioCard()
+        {
+            return Card("Audio", "Letto dal motore a ogni avvio.",
+                Only("audio_gain", Row("Volume di TV e telefoni", "Valori alti possono causare distorsione e crepitii.", Combo(new[] { ("default", "Predefinito (2)"), ("0.5", "0,5"), ("1", "1 (consigliato)"), ("1.5", "1,5"), ("2", "2"), ("3", "3") }, Options.Get("audio_gain"), v => Options.Set("audio_gain", v)))),
+                Only("audio_reverb", Row("Riverbero (TV e telefoni)", "Spento contro i crepitii: TV e telefoni restano muti.", Toggle(Options.Get("audio_reverb") != "off", v => Options.Set("audio_reverb", v ? "on" : "off")))));
         }
         // The session as it happens: state, processes, memory, shaders; safe and forced stop.
         Border SessionCard()
@@ -649,21 +589,33 @@ namespace GimzzyLauncher
         }
         string SettingsFile => EngineSettings.FileFor(Game);
 
+        // The usual monitor rates rather than 115 entries; a value set elsewhere (F10, options.ini) stays in the list.
+        static IEnumerable<int> CommonFps(string current)
+        {
+            var list = new List<int> { 30, 40, 45, 50, 60, 72, 75, 90, 100, 120, 144 };
+            if (int.TryParse(current, out int c) && c >= 30 && c <= 144 && !list.Contains(c)) list.Add(c);
+            return list.OrderBy(x => x);
+        }
+
+        static UIElement Only(string option, UIElement row) { return Options.Has(option) ? row : null; }
         UIElement GraphicsPage()
         {
             var ini = EngineSettings.Open(SettingsFile);
             string from; var all = EngineSettings.Options(ini, out from).GroupBy(s => s.Key).ToDictionary(x => x.Key, x => x.First());
             Log.W("graphics: " + all.Count + " options from " + from + ", file " + SettingsFile);
-            if (all.Count == 0) return PageOf("Impostazioni grafiche", "Descrizione delle impostazioni del motore non trovata.", Card(Check(false, "Né settings.ini né il modello delle impostazioni descrivono opzioni", "File letto: " + SettingsFile + ". Estrai di nuovo il pacchetto completo (FULL) in una cartella tua e avvia il launcher da lì.")));
+            if (all.Count == 0) return PageOf("Grafica", "Descrizione delle impostazioni del motore non trovata.", Card(Check(false, "Né settings.ini né il modello delle impostazioni descrivono opzioni", "File letto: " + SettingsFile + ". Usa il menu F10 per configurare il motore.")));
+            // options whose effect the engine documents: marked MOTORE · VERIFICATA; the rest go in the advanced card
+            var shown = new HashSet<string> { "resolution", "frame_rate", "fullscreen", "sync_interval", "upscaler", "upscaler_mode", "upscaler_sharpening", "frame_generation", "frame_generator", "mfg_unlocker", "reflex", "texture_detail", "scaling_mode", "taa", "motion_blur", "motion_blur_limit", "motion_blur_scale", "gamma" };
             Func<string, UIElement> S = key =>
             {
                 EngineSetting s; if (!all.TryGetValue(key, out s)) return null;
                 if (key == "mfg_unlocker" && !File.Exists(System.IO.Path.Combine(P.Bin, "mfg", "MFGUnlocker.dll"))) return null;
                 (string label, string help) it; It.TryGetValue(key, out it);
-                return Row(it.label ?? s.Label, it.help ?? s.About, Combo(s.Values.Select(v => (v, ItValue(v))), s.Value, v => { var f = EngineSettings.Open(SettingsFile); f.Set(key, v, s.Section); f.Save(); }));
+                var row = Row(it.label ?? s.Label, it.help ?? s.About, Combo(s.Values.Select(v => (v, ItValue(v))), s.Value, v => { var f = EngineSettings.Open(SettingsFile); f.Set(key, v, s.Section); f.Save(); }));
+                return shown.Contains(key) ? Verified(row) : row;
             };
-            Func<string, IEnumerable<(string, string)>, string, string, UIElement> O = (key, items, label, help) =>
-                Row(label, help, Combo(items, Options.Get(key), v => Options.Set(key, v)));
+            Func<string, IEnumerable<(string, string)>, string, string, UIElement> O = (key, items, label, help) => !Options.Has(key) ? null :
+                shown.Contains(key) ? Verified(Row(label, help, Combo(items, Options.Get(key), v => Options.Set(key, v)))) : Row(label, help, Combo(items, Options.Get(key), v => Options.Set(key, v)));
 
             var g = Hw?.Main;
             var auto = Card("Configurazione automatica", g == null ? "Rilevamento dell'hardware in corso…" : "Rilevati: " + g.Name + (g.Vram > 0 ? " con " + Util.Size(g.Vram) : "") + ", " + Util.Size(Hw.Ram) + " di RAM, schermo " + Hw.ScreenW + "×" + Hw.ScreenH + ".",
@@ -675,10 +627,14 @@ namespace GimzzyLauncher
                     Info("Configurazione applicata", "• " + string.Join("\n• ", done)); Show("graphics");
                 }, true, "")));
 
+            var extendedFps = Options.SupportsExtendedFrameRates(Updater.Installed().version);
+            var frameRates = extendedFps
+                ? new[] { ("default", "Dal menu F10") }.Concat(CommonFps(Options.Get("frame_rate")).Select(fps => (fps.ToString(), fps + " FPS")))
+                : new[] { ("30", "30 FPS"), ("40", "40 FPS"), ("60", "60 FPS") };
             var screen = Card("Schermo", "Risoluzione, modalità finestra e limite dei fotogrammi.",
-                Row("Risoluzione", "Usata all'avvio (prevale su quella del menu F10).", Combo(new[] { ("default", "Dal gioco / menu F10") }.Concat(Sizes.Select(x => (x, x.Replace("x", " × ")))), Resolution, v => Cfg["resolution"] = v)),
+                Only("resolution", Verified(Row("Risoluzione", "Usata all'avvio (prevale su quella del menu F10).", Combo(new[] { ("default", "Dal gioco / menu F10") }.Concat(Sizes.Select(x => (x, x.Replace("x", " × ")))), Resolution, v => Cfg["resolution"] = v)))),
                 S("fullscreen"),
-                O("frame_rate", new[] { ("30", "30 FPS"), ("40", "40 FPS"), ("60", "60 FPS") }, "Limite FPS", "Fotogrammi al secondo che il gioco cerca di mantenere (prevale sul menu F10)."),
+                O("frame_rate", frameRates.ToArray(), "Limite FPS", "Fotogrammi al secondo che il gioco cerca di mantenere (prevale sul menu F10)."),
                 S("sync_interval"));
             var up = Card("Upscaling e generazione dei fotogrammi", "Le stesse opzioni del menu F10 nel gioco: le modifiche fatte lì compaiono anche qui.",
                 S("upscaler"), S("upscaler_mode"), S("upscaler_sharpening"),
@@ -690,25 +646,26 @@ namespace GimzzyLauncher
                 S("texture_detail"),
                 O("recording_threads", new[] { ("default", "Predefinito (8)"), ("5", "5 (configurazione del gioco)"), ("6", "6"), ("7", "7"), ("8", "8") }, "Thread di rendering", "Se il gioco si blocca per secondi in zone affollate prova 5."),
                 O("cores", new[] { ("fast", "Core più veloci (predefinito)"), ("title", "Come la console"), ("free", "Liberi (gestiti da Windows)") }, "Assegnazione dei core", "Come i thread del gioco vengono assegnati ai core del processore."),
-                Row("Pannello prestazioni all'avvio", "FPS, tempi e memoria (F9 lo mostra o nasconde durante il gioco).", Toggle(Options.Get("perf_overlay") == "on", v => Options.Set("perf_overlay", v ? "on" : "off"))));
+                Only("perf_overlay", Row("Pannello prestazioni all'avvio", "FPS, tempi e memoria (F9 lo mostra o nasconde durante il gioco).", Toggle(Options.Get("perf_overlay") == "on", v => Options.Set("perf_overlay", v ? "on" : "off")))));
             var pic = Advanced("Immagine", "Antialiasing, sfocatura di movimento, gamma: valori letti dal codice del gioco.", S("scaling_mode"), S("taa"), S("motion_blur"), S("motion_blur_limit"), S("motion_blur_scale"), S("gamma"));
-            var audio = Card("Audio", null,
-                O("audio_gain", new[] { ("default", "Predefinito (2)"), ("0.5", "0,5"), ("1", "1 (consigliato)"), ("1.5", "1,5"), ("2", "2"), ("3", "3") }, "Volume di TV e telefoni", "Valori alti possono causare distorsione e crepitii."),
-                Row("Riverbero (TV e telefoni)", "Spento contro i crepitii: TV e telefoni restano muti.", Toggle(Options.Get("audio_reverb") != "off", v => Options.Set("audio_reverb", v ? "on" : "off"))));
 
-            var shown = new HashSet<string> { "resolution", "frame_rate", "fullscreen", "sync_interval", "upscaler", "upscaler_mode", "upscaler_sharpening", "frame_generation", "frame_generator", "mfg_unlocker", "reflex", "texture_detail", "scaling_mode", "taa", "motion_blur", "motion_blur_limit", "motion_blur_scale", "gamma" };
             var untested = all.Values.Where(s => !shown.Contains(s.Key)).OrderBy(s => s.Key.StartsWith("rt_") || s.Key == "bvh_quality" ? 0 : It.ContainsKey(s.Key) ? 1 : 2).ThenBy(s => s.Key).ToList();
             var advCard = Advanced("Qualità avanzata e ray tracing", "Valori che il gioco legge ma il cui effetto su PC non è ancora verificato dagli autori del motore: da usare con cautela.", untested.Select(s => S(s.Key)).ToArray());
 
-            return PageOf("Impostazioni grafiche", "Impostazioni supportate dal motore GIMZZY, salvate subito. Le principali sono qui sotto; quelle avanzate restano chiuse finché non le apri.", auto, screen, up, audio, Wide(mem), Wide(pic), Wide(advCard));
+            var found = Options.OtherVariables().Select(v => (UIElement)Row(v, "Letta dal motore di " + (P.Port?.Name ?? "GIMZZY") + ": il launcher la passa così com'è. Vuota: valore del motore.",
+                Field(Options.Get(v) == "default" ? "" : Options.Get(v), t => Options.Set(v, string.IsNullOrWhiteSpace(t) ? "default" : t.Trim())))).ToArray();
+            var other = found.Length == 0 ? null : Advanced("Variabili rilevate nel motore", "Opzioni che questo motore dichiara e per cui il launcher non ha una pagina: rilevate a ogni cambio di port o di versione.", found);
+            return PageOf("Grafica", "Impostazioni supportate dal motore " + (P.Port?.Name ?? "GIMZZY") + ", salvate subito. Le principali sono qui sotto; quelle avanzate restano chiuse finché non le apri.", ProfilePane(all), auto, screen, up, Wide(mem), Wide(pic), Wide(advCard), other == null ? null : Wide(other));
         }
 
         // ---------- CONTROLLER E TASTIERA ----------
         UIElement InputPage()
         {
             var pads = new StackPanel(); pads.Children.Add(T("Rilevamento…", "Muted"));
+            var hero = ControllerHero();
             Action refresh = () => Bg(() => Hw.Pads(), list =>
             {
+                hero.pads(list);
                 pads.Children.Clear();
                 if (list.Count == 0) pads.Children.Add(Check(false, "Nessun controller collegato", "Collega un DualSense, un DualShock 4 o un controller Xbox via USB o Bluetooth.", true));
                 foreach (var p in list) pads.Children.Add(Check(true, p.Name, p.Connection + (p.Kind == "dualsense" ? " · icone PlayStation e touchpad attivi" : p.Kind == "xbox" ? " · supporto nativo" : "")));
@@ -716,10 +673,10 @@ namespace GimzzyLauncher
             refresh();
             var detected = Card("Controller rilevati", null, pads, Buttons(Btn("Aggiorna", refresh, false, "")));
 
-            var mods = Card("Modifiche ai controlli", "Stato reale nel motore installato; si attivano e disattivano in Gestione Fix.",
+            var mods = Card("Modifiche ai controlli", "Stato reale nel motore installato; si attivano e disattivano in Fix e miglioramenti.",
                 FixStates("Controller", "Mouse"),
                 Check(true, "Supporto DualSense, DualShock 4 e Xbox", "Tramite SDL3, via USB e Bluetooth."),
-                Buttons(Btn("Gestione Fix", () => Show("fixes"), false, "\ue90f")));
+                Buttons(Btn("Fix e miglioramenti", () => Show("fixes"), false, "\ue90f")));
 
             double sens; if (!double.TryParse(Options.Get("mouse_sensitivity"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out sens)) sens = 0.0015;
             var slider = new Slider { Minimum = 0.0005, Maximum = 0.005, Value = sens, Width = 230, SmallChange = 0.0001, LargeChange = 0.0005 };
@@ -728,10 +685,10 @@ namespace GimzzyLauncher
             slider.PreviewMouseUp += (s, e) => { Options.Set("mouse_sensitivity", slider.Value.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture)); Toast("Salvato"); };
             var sensPanel = new StackPanel(); sensPanel.Children.Add(slider); sensPanel.Children.Add(sval);
             var kb = Card("Mouse e tastiera", null,
-                Row("Gioca con mouse e tastiera", "WASD, mouse per la visuale, clic per sparare e mirare. Spento se usi solo il controller.", Toggle(Options.Get("keyboard") == "on", v => Options.Set("keyboard", v ? "on" : "off"))),
-                Row("Sensibilità del mouse", "Velocità di rotazione della visuale.", sensPanel),
-                Row("", null, Btn("Ripristina sensibilità predefinita", () => { Options.Set("mouse_sensitivity", "default"); Show("input"); })),
-                Row("Inverti asse verticale", null, Toggle(Options.Get("mouse_invert_y") == "on", v => Options.Set("mouse_invert_y", v ? "on" : "off"))));
+                Only("keyboard", Row("Gioca con mouse e tastiera", "WASD, mouse per la visuale, clic per sparare e mirare. Spento se usi solo il controller.", Toggle(Options.Get("keyboard") == "on", v => Options.Set("keyboard", v ? "on" : "off")))),
+                Only("mouse_sensitivity", Row("Sensibilità del mouse", "Velocità di rotazione della visuale.", sensPanel)),
+                Only("mouse_sensitivity", Row("", null, Btn("Ripristina sensibilità predefinita", () => { Options.Set("mouse_sensitivity", "default"); Show("input"); }))),
+                Only("mouse_invert_y", Row("Inverti asse verticale", null, Toggle(Options.Get("mouse_invert_y") == "on", v => Options.Set("mouse_invert_y", v ? "on" : "off")))));
 
             var keys = new Grid();
             keys.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -747,7 +704,7 @@ namespace GimzzyLauncher
                 Grid.SetRow(row, i / 2); Grid.SetColumn(row, i % 2); keys.Children.Add(row);
             }
             var keyCard = Card("Comandi da tastiera", "Assegnazione fissa del motore GIMZZY: questa versione non supporta la riassegnazione dei tasti. Guida: Bloc Maiusc.", keys);
-            return PageOf("Controller e tastiera", "Tutte le modifiche ai controlli restano attive.", detected, mods, kb, keyCard);
+            return PageOf("Controlli", "Controller, mouse e tastiera. Collega il controller prima di avviare il gioco.", hero.pane, detected, mods, kb, keyCard);
         }
         static readonly Dictionary<string, string> KeyIt = new Dictionary<string, string>
         {
@@ -787,16 +744,28 @@ namespace GimzzyLauncher
         UIElement FilesPage()
         {
             Game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe);
-            var info = new StackPanel();
-            info.Children.Add(Row("Cartella del gioco", Cfg["game_dir", "Game"] == "Game" ? "Cartella Game del pacchetto (percorso relativo)" : (System.IO.Path.IsPathRooted(Cfg["game_dir", "Game"]) ? "Percorso assoluto (altro disco o cartella esterna)" : "Percorso relativo al pacchetto"),
-                new TextBlock { Text = Game.Dir, Foreground = Brushes.White, FontSize = 13, MaxWidth = 520, TextWrapping = TextWrapping.Wrap }));
-            if (Game.Ok)
-            {
-                info.Children.Add(Check(true, (Game.Title ?? "Titolo") + (Game.Publisher != null ? " · " + Game.Publisher : ""), "Eseguibile " + Game.ExeName + " · TitleId " + Game.TitleId + " · versione " + Game.Version));
-            }
-            else info.Children.Add(Check(false, "Gioco non pronto", Game.Problem));
-            info.Children.Add(Buttons(
-                Btn("Cartella del gioco…", () => { ChooseGameDir(); Show("files"); }, true, "\ue8b7"),
+
+            // Motore installato: what the game starts with, its package checked against its own fingerprints, and a new one from a ZIP
+            var integ = new StackPanel();
+            var engineCard = Card("Motore installato", "Il motore con cui parte il gioco e i file del suo pacchetto.", EngineRow(),
+                Row("Integrità del pacchetto", "Motore, librerie e shader confrontati con le impronte SHA-256 del pacchetto.", Btn("Verifica integrità", () =>
+                {
+                    integ.Children.Clear(); var pb = new ProgressBar { Maximum = 1, Margin = new Thickness(0, 6, 0, 6) }; integ.Children.Add(pb);
+                    Bg(() => Integrity.CheckBin((i, n) => pb.Dispatcher.BeginInvoke(new Action(() => { pb.Maximum = n; pb.Value = i; }))), r =>
+                    {
+                        integ.Children.Clear();
+                        integ.Children.Add(r.bad.Count == 0 ? Check(true, "Integri: " + r.ok + " file su " + r.total, null) : Check(false, r.bad.Count + " problemi su " + r.total + " file", string.Join("\n", r.bad.Take(20)) + "\nEstrai di nuovo il pacchetto o ripristina un backup del motore."));
+                    });
+                })), integ,
+                Row("Importa un port o un motore", "Da un file ZIP. Il launcher ne controlla il contenuto prima di sostituire qualcosa.", Btn("Scegli file ZIP…", () => InstallFromFile(null), true)));
+
+            // File del gioco: the folder, its state, the other ways to point at it, then the checks on its files
+            var where = Cfg["game_dir", "Game"] == "Game" ? "cartella Game del pacchetto" : (System.IO.Path.IsPathRooted(Cfg["game_dir", "Game"]) ? "percorso assoluto" : "percorso relativo al pacchetto");
+            var folder = Row("Cartella del gioco", Game.Dir + " · " + where, Btn("Cambia…", () => { ChooseGameDir(); Show("files"); }));
+            var state = Game.Ok
+                ? Check(true, (Game.Title ?? "Titolo") + (Game.Publisher != null ? " · " + Game.Publisher : ""), "Eseguibile " + Game.ExeName + " · TitleId " + Game.TitleId + " · versione " + Game.Version)
+                : Check(false, "Gioco non pronto", Game.Problem);
+            var ways = Buttons(
                 Btn("Seleziona eseguibile", () =>
                 {
                     using (var d = new WinForms.OpenFileDialog { Title = "Seleziona l'eseguibile compatibile della tua copia autorizzata", Filter = "Eseguibili (*.exe)|*.exe", InitialDirectory = Directory.Exists(Game.Dir) ? Game.Dir : P.Root })
@@ -807,58 +776,42 @@ namespace GimzzyLauncher
                         { Error("Eseguibile non compatibile", "Il file scelto non è indicato in MicrosoftGame.Config accanto a esso come eseguibile per Xbox Series." + (g.Problem != null ? "\n\n" + g.Problem : "")); return; }
                         Cfg.GameDir = dir; Cfg.GameExe = g.ExeName; Game = g; Toast("Eseguibile memorizzato"); Show("files");
                     }
-                }, false, ""),
+                }, false, ""),
                 Btn("Usa la cartella Game del pacchetto", () => { Cfg["game_dir"] = "Game"; Cfg.GameExe = ""; Directory.CreateDirectory(System.IO.Path.Combine(P.Root, "Game")); Show("files"); }),
-                Btn("Apri", () => Open(Game.Dir), false, "")));
-            var contentCard = Card("Gestione contenuti", "La cartella del gioco e il suo eseguibile, memorizzati automaticamente.", info);
-
+                Btn("Apri", () => Open(Game.Dir), false, ""));
             var verifyOut = new StackPanel();
-            var verify = Card("Verifica file", "Controlli eseguiti sui file presenti, senza modificarli.", verifyOut,
-                Buttons(Btn("Verifica file", () =>
+            var verify = Row("Verifica file", "Controlla che i file elencati dal layout del gioco ci siano tutti, senza modificarli.", Btn("Verifica", () =>
+            {
+                if (!Game.Ok) { Error("Gioco non pronto", Game.Problem); return; }
+                verifyOut.Children.Clear(); verifyOut.Children.Add(T("Verifica in corso…", "Muted"));
+                var g = Game;
+                Bg(() => g.CheckLayout(), r =>
                 {
-                    if (!Game.Ok) { Error("Gioco non pronto", Game.Problem); return; }
-                    verifyOut.Children.Clear(); verifyOut.Children.Add(T("Verifica in corso…", "Muted"));
-                    var g = Game;
-                    Bg(() => g.CheckLayout(), r =>
-                    {
-                        verifyOut.Children.Clear();
-                        if (r.layout == null) verifyOut.Children.Add(Check(false, "File di layout assente", "Il contenuto non include un file layout*.xml: verificati solo configurazione ed eseguibile.", true));
-                        else if (r.missing.Count == 0) verifyOut.Children.Add(Check(true, "Tutti i " + r.listed + " file elencati sono presenti", r.layout));
-                        else verifyOut.Children.Add(Check(false, r.missing.Count + " file mancanti su " + r.listed, string.Join("\n", r.missing.Take(30)) + (r.missing.Count > 30 ? "\n…" : "")));
-                    });
-                }, true, ""),
-                Btn("Verifica compatibilità con il motore", () =>
+                    verifyOut.Children.Clear();
+                    if (r.layout == null) verifyOut.Children.Add(Check(false, "File di layout assente", "Il contenuto non include un file layout*.xml: verificati solo configurazione ed eseguibile.", true));
+                    else if (r.missing.Count == 0) verifyOut.Children.Add(Check(true, "Tutti i " + r.listed + " file elencati sono presenti", r.layout));
+                    else verifyOut.Children.Add(Check(false, r.missing.Count + " file mancanti su " + r.listed, string.Join("\n", r.missing.Take(30)) + (r.missing.Count > 30 ? "\n…" : "")));
+                });
+            }));
+            var compat = Row("Compatibilità con il motore", "Il motore prepara e collega l'eseguibile senza avviare il gioco.", Btn("Verifica", () =>
+            {
+                if (!Game.Ok) { Error("Gioco non pronto", Game.Problem); return; }
+                if (Run.Running) { Toast("Chiudi prima il gioco"); return; }
+                verifyOut.Children.Clear(); verifyOut.Children.Add(T("Il motore prepara e collega l'eseguibile senza avviarlo (può richiedere un minuto)…", "Muted"));
+                var g = Game; var env = Runner.BuildEnv(Cfg, Options.Load(), null); var args = Runner.BuildArgs(g.Exe, Cfg, Options.Load(), false);
+                Bg(() => Runner.RunTool(args, env, 180000), r =>
                 {
-                    if (!Game.Ok) { Error("Gioco non pronto", Game.Problem); return; }
-                    if (Run.Running) { Toast("Chiudi prima il gioco"); return; }
-                    verifyOut.Children.Clear(); verifyOut.Children.Add(T("Il motore prepara e collega l'eseguibile senza avviarlo (può richiedere un minuto)…", "Muted"));
-                    var g = Game; var env = Runner.BuildEnv(Cfg, Options.Load(), null); var args = Runner.BuildArgs(g.Exe, Cfg, Options.Load(), false);
-                    Bg(() => Runner.RunTool(args, env, 180000), r =>
-                    {
-                        verifyOut.Children.Clear();
-                        var lines = r.output.Split('\n').Where(l => l.Trim().Length > 0).ToList();
-                        var tips = Runner.Diagnose(r.output);
-                        bool ok = r.code == 0 && tips.Count == 0;
-                        verifyOut.Children.Add(Check(ok, ok ? "Compatibile: il motore ha preparato e collegato l'eseguibile" : "Non compatibile con questa build del motore (codice " + r.code + ")",
-                            ok ? string.Join("\n", lines.Where(x => x.StartsWith("bound") || x.StartsWith("title") || x.StartsWith("console"))) : string.Join("\n", tips.Select(x => "• " + x))));
-                    });
-                }, false, "")));
+                    verifyOut.Children.Clear();
+                    var lines = r.output.Split('\n').Where(l => l.Trim().Length > 0).ToList();
+                    var tips = Runner.Diagnose(r.output);
+                    bool ok = r.code == 0 && tips.Count == 0;
+                    verifyOut.Children.Add(Check(ok, ok ? "Compatibile: il motore ha preparato e collegato l'eseguibile" : "Non compatibile con questa build del motore (codice " + r.code + ")",
+                        ok ? string.Join("\n", lines.Where(x => x.StartsWith("bound") || x.StartsWith("title") || x.StartsWith("console"))) : string.Join("\n", tips.Select(x => "• " + x))));
+                });
+            }));
+            var gameCard = Card("File del gioco", "La cartella del gioco e il suo eseguibile, memorizzati automaticamente.", folder, state, ways, verify, compat, verifyOut);
 
-            var integ = new StackPanel();
-            var engineCard = Card("Componenti del pacchetto", "Motore, librerie NVIDIA/AMD/Microsoft/SDL e shader GIMZZY confrontati con le impronte SHA-256 del pacchetto.", integ,
-                Buttons(Btn("Verifica integrità", () =>
-                {
-                    integ.Children.Clear(); var pb = new ProgressBar { Maximum = 1, Margin = new Thickness(0, 6, 0, 6) }; integ.Children.Add(pb);
-                    Bg(() => Integrity.CheckBin((i, n) => pb.Dispatcher.BeginInvoke(new Action(() => { pb.Maximum = n; pb.Value = i; }))), r =>
-                    {
-                        integ.Children.Clear();
-                        integ.Children.Add(r.bad.Count == 0 ? Check(true, "Integri: " + r.ok + " file su " + r.total, null) : Check(false, r.bad.Count + " problemi su " + r.total + " file", string.Join("\n", r.bad.Take(20)) + "\nEstrai di nuovo il pacchetto o ripristina un backup (Aggiornamenti)."));
-                    });
-                }, true, "")));
-
-            var saves = Card("Salvataggi", "In UserData, separati dal programma: gli aggiornamenti non li toccano.",
-                Row("Salvataggi, profili e backup", null, Btn("Salvataggi", () => Show("saves"), false, "\ue74e")));
-            return PageOf("File di gioco", "Percorsi memorizzati automaticamente: relativi dentro il pacchetto, assoluti per cartelle su altri dischi.", contentCard, verify, engineCard, saves);
+            return PageOf("Motore e file", "Cosa è installato sul disco: motore, file del gioco e backup del motore.", DiskPane(), engineCard, gameCard, BackupLink());
         }
 
         // ---------- SHADER E CACHE ----------
@@ -875,10 +828,13 @@ namespace GimzzyLauncher
             var sizes = new StackPanel(); sizes.Children.Add(Loading("Calcolo dello spazio occupato…"));
             var total = T("", "Body");
             var checks = new Dictionary<string, CheckBox>();
-            Bg(() => CacheParts.Select(p => (p, Util.DirSize(System.IO.Path.Combine(dir, p.dir)))).ToList(), list =>
+            var hero = CacheHero();
+            Bg(() => (CacheParts.Select(p => (p, Util.DirSize(System.IO.Path.Combine(dir, p.dir)))).ToList(), NewestFile(System.IO.Path.Combine(dir, "pipelines"))), res =>
             {
+                var list = res.Item1;
                 sizes.Children.Clear();
                 long sum = list.Sum(x => x.Item2.bytes); long max = Math.Max(1, list.Max(x => x.Item2.bytes));
+                hero.show(sum, Util.FreeBytes(dir), list.First(x => x.p.dir == "pipelines").Item2.files, res.Item2);
                 total.Text = "Totale " + Util.Size(sum) + " · liberi sul disco " + Util.Size(Util.FreeBytes(dir));
                 foreach (var x in list)
                 {
@@ -914,11 +870,11 @@ namespace GimzzyLauncher
                             f => { Toast("Liberati " + Util.Size(f)); Show("cache"); })), ("Annulla", false, null));
                 }, false, "")));
             var opts = Advanced("Opzioni avanzate della cache", "Il comportamento all'avvio (attendere o no gli shader) si sceglie nella pagina Gioca.",
-                Row("Spazio massimo per DirectStorage", "Limite della parte dstorage della cache.", Combo(new[] { ("default", "256 GB (predefinito)"), ("128", "128 GB"), ("64", "64 GB"), ("32", "32 GB"), ("16", "16 GB") }, Options.Get("dstorage_cache_gb"), v => Options.Set("dstorage_cache_gb", v))));
+                Only("dstorage_cache_gb", Row("Spazio massimo per DirectStorage", "Limite della parte dstorage della cache.", Combo(new[] { ("default", "256 GB (predefinito)"), ("128", "128 GB"), ("64", "64 GB"), ("32", "32 GB"), ("16", "16 GB") }, Options.Get("dstorage_cache_gb"), v => Options.Set("dstorage_cache_gb", v)))));
             var pipe = T(Run.Running ? "" : "Il monitoraggio è attivo mentre il gioco è in esecuzione.", "Muted"); var st = T("", "Body");
             if (Run.Running) StartLive(st, pipe);
             var mon = Card("Monitoraggio della compilazione", "Conteggio delle pipeline compilate durante la sessione.", st, pipe);
-            return PageOf("Shader e cache", "La cache rende i caricamenti successivi più rapidi; i dati sono riutilizzati a ogni avvio.", where, mon, Wide(clean), Wide(opts));
+            return PageOf("Shader e cache", "Gli shader si compilano al primo avvio e restano in cache: svuotarla allunga il prossimo avvio.", hero.pane, where, mon, Wide(clean), Wide(opts));
         }
         void MoveCache(ProgressBar prog, TextBlock text)
         {
@@ -961,17 +917,18 @@ namespace GimzzyLauncher
         void AutoUpdateCheck()
         {
             var url = Cfg["update_url", ""];
-            if (string.IsNullOrWhiteSpace(url) || !Cfg.Flag("update_auto", true)) return;
+            if (string.IsNullOrWhiteSpace(url) || !Cfg.Flag("update_auto", true) || Updater.GimzzyPort == null) return;
             long last; long.TryParse(Cfg["update_last", "0"], out last);
             if (DateTime.UtcNow.Ticks - last < TimeSpan.FromHours(24).Ticks) return;
             Bg(() => Updater.Fetch(url), m =>
             {
                 Cfg["update_last"] = DateTime.UtcNow.Ticks.ToString();
                 var r = Updater.Latest(m);
-                if (r != null && Util.CompareVersions(r.version, Updater.Installed().version) > 0)
+                if (r != null && Util.CompareVersions(r.version, Updater.GimzzyPort?.Version ?? Updater.Installed().version) > 0)
                 {
                     PendingUpdate = r; PendingUpdateUrl = url;
                     Toast("Disponibile GIMZZY " + r.version + (Updater.Incompatible(r) == null ? "" : " (non compatibile con le nostre modifiche)"));
+                    Note("info", "Motore GIMZZY " + r.version + " disponibile", Updater.Incompatible(r) == null ? "Si installa da Aggiornamenti." : "Non ancora compatibile con le modifiche GIMZZY.", "updates");
                 }
             }, ex => Log.W("auto update check: " + ex.Message));
         }
@@ -1030,9 +987,9 @@ namespace GimzzyLauncher
                     Btn("Ripristina", () => Ask("Ripristinare la versione " + bb.version + "?", "La versione attuale viene salvata in un nuovo backup prima del ripristino. Salvataggi, cache e impostazioni non vengono toccati.",
                         ("Ripristina", true, () => Bg(() => { Updater.Restore(bb.dir); return true; }, _ => { Info("Ripristino completato", "È di nuovo installata la versione " + bb.version + "."); Show("updates"); FixAfterUpdate(); }, ex => PackageError(ex))), ("Annulla", false, null)), false, "")));
             }
-            var back = Card("Backup e ripristino del motore", "Copie di bin\\ e dei file del pacchetto che un aggiornamento ha sostituito.", bl,
+            var back = Card("Backup e ripristino del motore", "Copie del motore di " + (P.Port?.Name ?? "GIMZZY") + " e dei file del pacchetto che un aggiornamento ha sostituito.", bl,
                 Buttons(Btn("Crea backup ora", () => Bg(() => Updater.Backup("manuale"), d => { Toast("Backup creato"); Show("updates"); }), false, ""), Btn("Apri cartella backup", () => Open(P.Backups), false, "")));
-            return PageOf("Aggiornamenti", "Due aggiornamenti indipendenti: il launcher, da GitHub e automatico, e il motore GIMZZY, dal pacchetto ZIP originale.", LauncherCard(), EngineCard(source, prog, result), back);
+            return PageOf("Aggiornamenti", "Il launcher si aggiorna da GitHub, da solo. I port si installano e si aggiornano dal loro ZIP originale, uno accanto all'altro.", LauncherTrack(), LauncherCard(), PortsCard(), EngineCard(source, prog, result), back);
         }
 
         // ---------- DIAGNOSTICA ----------
@@ -1093,7 +1050,7 @@ namespace GimzzyLauncher
                         return f;
                     }, f => { Toast("Report esportato"); Process.Start("explorer.exe", "/select,\"" + f + "\""); });
                 }, true, "")));
-            return PageOf("Diagnostica", "Hardware, driver, dipendenze, log ed errori di avvio.", Card("Sistema", null, sys), Card("Dipendenze", null, deps), Card("Suggerimenti", null, sugg), logCard, engine, export);
+            return PageOf("Diagnostica e riparazione", "Se il gioco non parte o si chiude da solo, inizia da qui.", DiagSummary(), Card("Sistema", null, sys), Card("Dipendenze", null, deps), Card("Suggerimenti", null, sugg), logCard, engine, export);
         }
 
         // ---------- IMPOSTAZIONI GENERALI ----------
@@ -1121,11 +1078,10 @@ namespace GimzzyLauncher
                 catch (System.ComponentModel.Win32Exception) { Toast("Operazione annullata: servono i permessi di amministratore"); }
             };
             nvState.Text = !hasNv ? "Driver NVIDIA non presente: non necessario." : File.Exists(System.IO.Path.Combine(P.UserData, "nvidia-profile.txt")) ? "Applicato da questo launcher." : "Non applicato.";
-            var behaviour = Card("Comportamento", null,
-                Row("Animazioni", "Transizioni e sfondo animato. Spente: meno uso di CPU e GPU.", Toggle(Cfg.Flag("animations", true), v => { Cfg.SetFlag("animations", v); if (v) Ambient(); else StopAmbient(); })),
+            var behaviour = Card("Generale", null,
+                Row("Animazioni", "Transizioni e sfondo animato. Spente: meno uso di CPU e GPU.", Toggle(Cfg.Flag("animations", true), v => { Cfg.SetFlag("animations", v); Motion.Mode = v ? "full" : "none"; })),
                 Row("Controlla aggiornamenti all'apertura", "Cerca una nuova versione del pacchetto ogni volta che apri il launcher.", Toggle(Cfg.Flag("update_auto", true), v => Cfg.SetFlag("update_auto", v))),
-                Row("Lingua", "Lingua dell'interfaccia del launcher.", T("Italiano", "Body")),
-                Row("Larghezza del menu laterale", "Trascina il bordo destro del menu; doppio clic sul bordo per adattarla ai titoli.", Btn("Adatta ai titoli", () => { Cfg["sidebar_width"] = ""; FitSidebar(); }, false, "")));
+                Row("Lingua", "Lingua dell'interfaccia del launcher.", T("Italiano", "Body")));
             var nvCard = Advanced("Profilo driver NVIDIA", "Impostazione del driver 0x001abc0f per larp.exe, indicata dagli autori di GIMZZY contro i crash. Richiede i permessi di amministratore; nessuna finestra di console viene mostrata.",
                 nvState, Buttons(Btn("Applica", () => nv("apply"), true, ""), Btn("Rimuovi", () => nv("remove"), false)));
             if (!hasNv) nvCard.IsEnabled = false;
@@ -1133,10 +1089,42 @@ namespace GimzzyLauncher
                 Row("Pacchetto", P.Root, Btn("Apri", () => Open(P.Root), false, "")),
                 Row("Dati utente", "Salvataggi, impostazioni, log, backup", Btn("Apri", () => Open(P.UserData), false, "")),
                 Row("Ripristina le impostazioni del launcher", "Percorsi e scelte del launcher tornano ai valori iniziali. Salvataggi e cache restano.", Btn("Ripristina", () => Ask("Ripristinare le impostazioni del launcher?", "Verrà eliminato UserData\\launcher.ini.", ("Ripristina", true, () => { File.Delete(P.LauncherIni); Cfg = new Config(); Game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe); Show("general"); Toast("Impostazioni ripristinate"); }), ("Annulla", false, null)))));
-            return PageOf("Impostazioni generali", "Comportamento del launcher. Driver, cartelle e ripristino sono tra le opzioni avanzate.", behaviour, Wide(nvCard), Wide(folders));
+            return PageOf("Impostazioni del launcher", "Come si comporta il launcher. Le impostazioni del gioco sono nelle altre pagine.", MaterialPane(), behaviour, Wide(nvCard), Wide(folders));
         }
 
         // ---------- testing aid: render each page to an image ----------
+        // A long use of the window, compressed: every page opened in turn, many times; after each round the memory still
+        // held once the collector has run. A figure that keeps climbing round after round is a leak.
+        public void Soak(string file, int rounds)
+        {
+            HideSplash();
+            var lines = new List<string>();
+            Func<string> mem = () =>
+            {
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                var pr = Process.GetCurrentProcess(); pr.Refresh();
+                return "gestita_mb=" + (GC.GetTotalMemory(true) >> 20) + " privata_mb=" + (pr.PrivateMemorySize64 >> 20) + " working_set_mb=" + (pr.WorkingSet64 >> 20);
+            };
+            lines.Add("giro 0 " + mem());
+            var sw = Stopwatch.StartNew(); int shown = 0;
+            var built = new List<(string key, WeakReference page)>();
+            for (int r = 1; r <= rounds; r++)
+            {
+                foreach (var p in Pages)
+                {
+                    Show(p.key); shown++;
+                    if (pageHost.Children.Count > 0) built.Add((p.key, new WeakReference(pageHost.Children[0])));
+                    for (var until = DateTime.Now.AddMilliseconds(250); DateTime.Now < until; ) { Pump(); Thread.Sleep(15); }
+                }
+                var m = mem();
+                // pages that were left but are still reachable: anything beyond the one on screen is held by something
+                built.RemoveAll(b => !b.page.IsAlive);
+                lines.Add("giro " + r + " " + m + " pagine_vive=" + built.Count + (built.Count > 1 ? " (" + string.Join(", ", built.GroupBy(b => b.key).Select(g => g.Key + "×" + g.Count())) + ")" : ""));
+            }
+            lines.Add("pagine_aperte=" + shown + " ms_per_pagina=" + (sw.ElapsedMilliseconds / Math.Max(1, shown)));
+            File.WriteAllLines(file, lines);
+        }
+
         public void RenderAll(string outDir, int w, int h)
         {
             Directory.CreateDirectory(outDir);
@@ -1144,8 +1132,12 @@ namespace GimzzyLauncher
             foreach (var p in Pages)
             {
                 Show(p.key);
-                Pump(); Thread.Sleep(150); Pump();
-                if (p.key == "graphics" || p.key == "home" || p.key == "diag" || p.key == "fixes" || p.key == "saves" || p.key == "input") { Thread.Sleep(1500); Pump(); }
+                // the page enters with a transition (up to about 0.6 s): pump frames until it has settled, longer for pages that read files
+                int settle = p.key == "graphics" || p.key == "home" || p.key == "diag" || p.key == "fixes" || p.key == "saves" || p.key == "input" || p.key == "perf" ? 2000 : 1000;
+                // the first page of a size is still in the window's opening (the Home reveals itself in stages): let it finish
+                if (p.key == Pages[0].key) settle = 5000;
+                for (var until = DateTime.Now.AddMilliseconds(settle); DateTime.Now < until; ) { Pump(); Thread.Sleep(30); }
+                Pump();
                 var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)W.ActualWidth, (int)W.ActualHeight, 96, 96, PixelFormats.Pbgra32);
                 rtb.Render((Visual)W.Content);
                 var enc = new System.Windows.Media.Imaging.PngBitmapEncoder(); enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
@@ -1177,17 +1169,22 @@ namespace GimzzyLauncher
             searchBox.Text = "dlss"; RunSearch(); snap("search-dlss");
             searchBox.Text = "salvataggi backup"; RunSearch(); snap("search-salvataggi");
             searchBox.Text = ""; Show("home"); Pump();
-            HomeLayoutDialog(); snap("dialog-layout"); CloseDialog();
+            SessionSummary(TimeSpan.FromMinutes(74), 0); snap("dialog-summary"); CloseDialog();
+            Note("info", "Prova di rendering delle notifiche", "Testo di prova per controllare l'impaginazione del pannello.", "updates");
+            ((Button)W.FindName("BtnNotes")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); snap("notes"); ((Border)W.FindName("NotesPanel")).Visibility = Visibility.Collapsed;
             AskStyled("Arresto forzato", "Prova di rendering della finestra di conferma con testo lungo che deve andare a capo senza essere troncato. Vengono chiusi solo i processi avviati da questo launcher per il gioco.", ("Termina subito", "DangerButton", null), ("Annulla", "BaseButton", null));
             snap("dialog-confirm"); CloseDialog(); Pump();
 
         }
+        // Lets the window work as it would with nobody touching it: everything queued runs, down to the idle work WPF keeps
+        // for when the window is still (stopping at ContextIdle left that work queued for the whole soak, and the pages it
+        // refers to looked held when a still window lets them go)
         static void Pump()
         {
             for (int i = 0; i < 6; i++)
             {
                 var frame = new DispatcherFrame();
-                Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => frame.Continue = false));
+                Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.SystemIdle, new Action(() => frame.Continue = false));
                 Dispatcher.PushFrame(frame);
                 Thread.Sleep(40);
             }

@@ -10,6 +10,7 @@
     <ApplicationIcon>..\tools\gimzzy.ico</ApplicationIcon>
     <EnableDefaultItems>false</EnableDefaultItems>
     <DebugType>none</DebugType>
+    <WarningsAsErrors>CS0649</WarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
@@ -23,6 +24,7 @@
   <ItemGroup>
     <Compile Include="Updater.cs" />
     <Compile Include="..\launcher\Packages.cs" Link="Packages.cs" />
+    <Compile Include="..\launcher\FileLocks.cs" Link="FileLocks.cs" />
     <Compile Include="..\launcher\SelfUpdate.cs" Link="SelfUpdate.cs" />
   </ItemGroup>
 </Project>

@@ -10,7 +10,8 @@
     <ApplicationIcon>..\tools\gimzzy.ico</ApplicationIcon>
     <EnableDefaultItems>false</EnableDefaultItems>
     <DebugType>none</DebugType>
-    <WarningLevel>3</WarningLevel>
+    <WarningLevel>4</WarningLevel>
+    <WarningsAsErrors>CS0649</WarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
@@ -31,11 +32,16 @@
     <Reference Include="Microsoft.CSharp" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="Core.cs;UI.cs;Program.cs;FixEngine.cs;Custom.cs;Saves.cs;Pages.cs;Session.cs;Design.cs;SelfTest2.cs;GraphicsDiag.cs;Packages.cs;SelfUpdate.cs;LauncherUpdates.cs" />
+    <Compile Include="Core.cs;UI.cs;Program.cs;FixEngine.cs;Custom.cs;Saves.cs;Pages.cs;Session.cs;Design.cs;SelfTest2.cs;GraphicsDiag.cs;Packages.cs;SelfUpdate.cs;LauncherUpdates.cs;Shell2.cs;Home4D.cs;Perf.cs;PerfCards.cs;Boost.cs;BenchResult.cs;Profiles.cs;ProfilePane.cs;InputHero.cs;PlayFlow.cs;UpdateTrack.cs;SavesTimeline.cs;CacheHero.cs;DiagSummary.cs;DiskPane.cs;EnginePane.cs;FixHero.cs;MaterialPane.cs;WeakViews.cs;Downloads.cs;Look.cs;Motion.cs;World.cs;Glass.cs;Icons.cs;Chrome.cs;Keys.cs;Ports.cs;PortsUi.cs;FileLocks.cs;SelfTestPorts.cs" />
     <EmbeddedResource Include="MainWindow.xaml" LogicalName="MainWindow.xaml" />
     <EmbeddedResource Include="..\tools\gimzzy.ico" LogicalName="app.ico" />
     <EmbeddedResource Include="..\distribution\bin\settings-template.ini" LogicalName="settings-template.ini" />
     <EmbeddedResource Include="..\fixes\gimzzy-fixes.gfix" LogicalName="fix/gimzzy-fixes.gfix" />
     <EmbeddedResource Include="..\fixes\files\*" LogicalName="fix/%(Filename)%(Extension)" />
+    <!-- Archivo (SIL OFL 1.1) at the widths of the approved design: 108, 112, 118 and 125 % -->
+    <EmbeddedResource Include="fonts\*.ttf" LogicalName="fonts/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="fonts\OFL-Archivo.txt" LogicalName="fonts/OFL-Archivo.txt" />
+    <!-- glass shaders, compiled by build.ps1 with fxc (Windows SDK) -->
+    <EmbeddedResource Include="shaders\bin\*.ps" LogicalName="shaders/%(Filename)%(Extension)" Condition="Exists('shaders\bin')" />
   </ItemGroup>
 </Project>
