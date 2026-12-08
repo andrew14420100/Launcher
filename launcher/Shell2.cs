@@ -35,105 +35,6 @@ namespace GimzzyLauncher
         };
 
         // =====================================================================================================
-        // rail
-        // =====================================================================================================
-        readonly List<(TextBlock label, Border icon, RadioButton item)> railItems = new List<(TextBlock, Border, RadioButton)>();
-        readonly List<FrameworkElement> railGroupLabels = new List<FrameworkElement>();
-        bool compactRail;
-        void BuildRail()
-        {
-            foreach (var group in RailGroups)
-            {
-                var gl = new TextBlock { Text = group, Style = (Style)W.FindResource("GroupLabel") };
-                railGroupLabels.Add(gl); nav.Children.Add(gl);
-                foreach (var p in Pages.Where(x => x.group == group))
-                {
-                    var g = new Grid();
-                    g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    var icon = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(9), Background = Brushes.Transparent,
-                        Child = new TextBlock { Text = p.glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
-                    g.Children.Add(icon);
-                    var lbl = new TextBlock { Text = p.label, Margin = new Thickness(11, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-                    Grid.SetColumn(lbl, 1); g.Children.Add(lbl);
-                    var rb = new RadioButton { Content = g, Style = (Style)W.FindResource("RailItem"), GroupName = "nav", Tag = p.key };
-                    AutomationProps(rb, p.label);
-                    string key = p.key;
-                    rb.Click += (s, e) => Show(key);
-                    rb.Checked += (s, e) => icon.Background = (Brush)W.FindResource("SunsetBrush");
-                    rb.Unchecked += (s, e) => icon.Background = Brushes.Transparent;
-                    navButtons[p.key] = rb; nav.Children.Add(rb);
-                    railItems.Add((lbl, icon, rb));
-                }
-            }
-            ((ContentControl)W.FindName("RailPlay")).Content = RailPlay();
-            ((FrameworkElement)W.FindName("RailState")).MouseLeftButtonUp += (s, e) => Show(Run.State == RunState.Ready ? "home" : "play");
-            W.SizeChanged += (s, e) => FitChrome();
-            FitChrome();
-        }
-        static void AutomationProps(FrameworkElement e, string name) { System.Windows.Automation.AutomationProperties.SetName(e, name); }
-
-        // The window decides how much room the rail and the search take: narrow windows keep the icons only.
-        void FitChrome()
-        {
-            double w = W.ActualWidth > 0 ? W.ActualWidth : W.Width;
-            bool compact = w < 1180;
-            var search = (Border)W.FindName("SearchWrap");
-            search.Width = w < 1180 ? 300 : w < 1500 ? 400 : 460;
-            ((TextBlock)W.FindName("SearchHint")).Text = w < 1500 ? "Cerca un'impostazione o una pagina" : "Cerca un'impostazione, una pagina o un'azione";
-            ((TextBlock)W.FindName("TopTitle")).Visibility = w < 1100 ? Visibility.Collapsed : Visibility.Visible;
-            if (compact == compactRail && sideCol.Width.Value > 0) return;
-            compactRail = compact;
-            sideCol.Width = new GridLength(compact ? 84 : 250);
-            foreach (var r in railItems)
-            {
-                r.label.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-                r.item.ToolTip = compact ? (object)r.label.Text : null;
-                r.item.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
-            }
-            foreach (var gl in railGroupLabels) { gl.Visibility = Visibility.Visible; ((TextBlock)gl).Text = compact ? "" : RailGroups[railGroupLabels.IndexOf(gl)]; gl.Margin = compact ? new Thickness(0, 6, 0, 4) : new Thickness(24, 14, 12, 6); }
-            ((TextBlock)W.FindName("SideName")).Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            ((TextBlock)W.FindName("SideSub")).Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            ((FrameworkElement)W.FindName("Brand")).Margin = new Thickness(compact ? 29 : 22, 0, 0, 0);
-            ((FrameworkElement)W.FindName("StatusText")).Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            ((FrameworkElement)W.FindName("StatusRight")).Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            ((FrameworkElement)W.FindName("RailState")).HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
-            ((FrameworkElement)W.FindName("RailState")).Margin = compact ? new Thickness(0, 0, 0, 10) : new Thickness(8, 0, 4, 10);
-            ((FrameworkElement)W.FindName("RailFoot")).Margin = compact ? new Thickness(9, 6, 9, 12) : new Thickness(12, 6, 12, 12);
-            ((ContentControl)W.FindName("RailPlay")).Content = RailPlay();
-        }
-
-        // GIOCA in the rail: the same action as on the Home, on every page.
-        FrameworkElement RailPlay()
-        {
-            var btn = new Button { Style = (Style)W.FindResource("PlayButton"), MinHeight = compactRail ? 52 : 50, HorizontalContentAlignment = HorizontalAlignment.Center };
-            if (compactRail) btn.Width = 52;
-            var sp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-            var icon = new TextBlock { FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 13, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
-            var text = new TextBlock { FontFamily = (FontFamily)W.FindResource("Display"), FontSize = 15, FontWeight = FontWeights.Black, Foreground = Brushes.White, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            sp.Children.Add(icon); if (!compactRail) sp.Children.Add(text);
-            btn.Content = sp;
-            btn.Click += (s, e) =>
-            {
-                switch (Run.State)
-                {
-                    case RunState.Starting: case RunState.Compiling: case RunState.Running: AskStop(); break;
-                    case RunState.Stopping: break;
-                    default: Run.Acknowledge(); Launch(); break;
-                }
-            };
-            RegisterRunView(btn, () =>
-            {
-                var st = Run.State; bool active = Run.Running && st != RunState.Stopping;
-                btn.Background = st == RunState.Ready || st == RunState.Stopped ? (Brush)W.FindResource("SunsetBrush") : st == RunState.Stopping ? BusyBrush : active ? StopBrush : FailBrush;
-                text.Text = active ? "ARRESTA" : st == RunState.Stopping ? "CHIUSURA…" : "GIOCA";
-                icon.Text = active ? "" : st == RunState.Stopping ? "" : "";
-                btn.IsEnabled = st != RunState.Stopping;
-                btn.ToolTip = active ? "Chiusura sicura del gioco" : compactRail ? "Gioca" : null;
-            });
-            return btn;
-        }
-
-        // =====================================================================================================
         // glass: a soft, tinted copy of the background behind every panel, taken once per size or picture
         // =====================================================================================================
         readonly List<Border> glassPanels = new List<Border>();
@@ -147,8 +48,6 @@ namespace GimzzyLauncher
         }
         void SetupGlass()
         {
-            var side = (Border)W.FindName("Sidebar"); Glass(side);
-            if (!GlassOn && Cfg["material", "vetro"] == "opaco") side.Background = (Brush)W.FindResource("CardSolid");
             W.SizeChanged += (s, e) => RefreshGlassSoon(120);
             W.LayoutUpdated += (s, e) => PlaceGlassSoon();
         }

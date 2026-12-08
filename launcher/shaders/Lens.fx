@@ -5,7 +5,7 @@
 sampler2D Backdrop : register(s0);
 float4 Size : register(c0);     // x,y = element size in px
 float4 Shape : register(c1);    // x = corner radius, y = bezel width, z = displacement scale (px), w = saturation
-float4 Fringe : register(c2);   // x = chromatic aberration (0..0.1)
+float4 Fringe : register(c2);   // x = chromatic aberration (0..0.1), y = brightness (0 = unchanged)
 
 float sdf(float2 p)
 {
@@ -42,5 +42,6 @@ float4 main(float2 uv : TEXCOORD) : COLOR
         c.r = r.r;
     }
     c.rgb = saturate3(c.rgb, Shape.w);
+    if (Fringe.y > 0) c.rgb *= Fringe.y;
     return c;
 }

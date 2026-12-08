@@ -70,21 +70,19 @@ namespace GimzzyLauncher
             };
             var inst = Updater.Installed();
             statusRight.Text = "Motore " + inst.version + " · launcher " + AppInfo.LauncherVersion;
-            ApplyBranding();
             W.SourceInitialized += (s, e) => { try { Custom.ApplyWindowIcons(W); } catch (Exception ex) { Log.W("window icons: " + ex.Message); } };
 
             sideCol = (ColumnDefinition)W.FindName("SideCol");
-            BuildRail(); SetupGlass(); SetupNotes();
+            Motion.Mode = Cfg["motion", Cfg.Flag("animations", true) ? "full" : "none"];
+            BuildWorld(); BuildChrome(); ApplyBranding(); BuildRail(); SetupGlass(); SetupNotes();
             if (Custom.LastDrop.applied != null && Custom.LastDrop.applied.Count > 0) Note("ok", "Immagini aggiornate dalla cartella Immagini", string.Join(", ", Custom.LastDrop.applied), "custom");
             if (Custom.LastDrop.problems != null) foreach (var pr in Custom.LastDrop.problems) Note("warn", "Un file della cartella Immagini non è stato usato", pr, "custom");
-            W.SizeChanged += (s, e) => LayoutArt();
-            W.Loaded += (s, e) => { LayoutArt(); Ambient(); if (splash) Splash(); };
-            SetupSearch();
+            W.Loaded += (s, e) => { DrawRibbons(); if (splash) Splash(); };
+            SetupSearch(); SetupKeys();
             // pages drawn for the space there is: the Home follows the window's size
             var resize = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) }; Size laid = Size.Empty;
             resize.Tick += (s, e) => { resize.Stop(); if ((current == "home" || current == "play") && dialog == null) { var sz = new Size(pageHost.ActualWidth, pageHost.ActualHeight); if (laid.IsEmpty || Math.Abs(sz.Width - laid.Width) > 40 || Math.Abs(sz.Height - laid.Height) > 60) { laid = sz; Rebuild(); } } };
             pageHost.SizeChanged += (s, e) => { resize.Stop(); resize.Start(); };
-            W.StateChanged += (s, e) => { if (W.WindowState == WindowState.Minimized) StopAmbient(); else if (!Run.Running) Ambient(); };
             W.Closing += (s, e) =>
             {
                 if (Run.Running && !reloading)
@@ -105,93 +103,24 @@ namespace GimzzyLauncher
             W.ContentRendered += (s, e) => { if (!splash) return; Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms"); LauncherUpdatesStartup(); AutoUpdateCheck(); FixStartup(); };
         }
 
-        // ---------- background art (drawn here; no third-party images) ----------
-        void LayoutArt()
-        {
-            double w = W.ActualWidth, h = W.ActualHeight; if (w <= 0) return;
-            var sky = (Rectangle)W.FindName("Sky"); sky.Width = w; sky.Height = h;
-            var haze = (Rectangle)W.FindName("Haze"); haze.Width = w; haze.Height = h;
-            var sun = (Ellipse)W.FindName("Sun"); double sd = Math.Min(h * 0.62, w * 0.36); sun.Width = sun.Height = sd;
-            double horizon = h * 0.80;
-            Canvas.SetLeft(sun, w * 0.70 - sd / 2); Canvas.SetTop(sun, horizon - sd * 0.80);
-            Skyline(w, h, horizon);
-            var palms = (System.Windows.Shapes.Path)W.FindName("Palms");
-            var g = new GeometryGroup { FillRule = FillRule.Nonzero };
-            g.Children.Add(Palm(w * 0.93, horizon + 2, h * 0.70, -0.10));
-            g.Children.Add(Palm(w * 0.985, horizon + 2, h * 0.55, 0.12));
-            g.Children.Add(Palm(w * 0.47, horizon + 2, h * 0.42, -0.18));
-            g.Children.Add(new RectangleGeometry(new Rect(0, horizon + 1, w, h - horizon)));
-            palms.Data = g;
-            var art = (Canvas)W.FindName("Art");
-            foreach (var old in art.Children.OfType<Rectangle>().Where(r => (r.Tag as string) == "wave").ToList()) art.Children.Remove(old);
-            for (int i = 0; i < 7; i++)
-            {
-                double y = horizon + 10 + i * i * 4.2; double len = sd * (0.9 - i * 0.1);
-                var r = new Rectangle { Tag = "wave", Width = len, Height = 2 + i * 0.4, RadiusX = 2, RadiusY = 2, Opacity = 0.55 - i * 0.06, IsHitTestVisible = false,
-                    Fill = new LinearGradientBrush(Color.FromArgb(0, Primary.R, Primary.G, Primary.B), Color.FromArgb(0, Primary.R, Primary.G, Primary.B), 0) { GradientStops = { new GradientStop(Color.FromArgb(0, 255, 120, 80), 0), new GradientStop(Color.FromArgb(255, 255, 110, 90), 0.5), new GradientStop(Color.FromArgb(0, Primary.R, Primary.G, Primary.B), 1) } } };
-                Canvas.SetLeft(r, w * 0.70 - len / 2); Canvas.SetTop(r, y);
-                art.Children.Insert(art.Children.IndexOf(haze), r);
-            }
-        }
-        static Geometry Palm(double x, double y, double height, double lean)
-        {
-            var sg = new StreamGeometry();
-            using (var c = sg.Open())
-            {
-                double topX = x + lean * height, topY = y - height, tw = height * 0.028;
-                // trunk: a curved, tapering band
-                c.BeginFigure(new Point(x - tw * 1.4, y), true, true);
-                c.QuadraticBezierTo(new Point(x + lean * height * 0.2 - tw, y - height * 0.55), new Point(topX - tw * 0.6, topY), true, true);
-                c.LineTo(new Point(topX + tw * 0.6, topY), true, true);
-                c.QuadraticBezierTo(new Point(x + lean * height * 0.2 + tw, y - height * 0.55), new Point(x + tw * 1.4, y), true, true);
-                // fronds: curved leaves drooping from the crown
-                double[] angles = { -170, -140, -110, -75, -45, -15, 10, 200, 160 };
-                foreach (var a in angles)
-                {
-                    double rad = a * Math.PI / 180, len = height * (0.34 + 0.05 * Math.Sin(a));
-                    var tip = new Point(topX + Math.Cos(rad) * len, topY + Math.Sin(rad) * len * 0.55 + len * 0.42);
-                    var mid = new Point(topX + Math.Cos(rad) * len * 0.55, topY + Math.Sin(rad) * len * 0.55 - len * 0.12);
-                    double wdt = len * 0.09;
-                    c.BeginFigure(new Point(topX, topY), true, true);
-                    c.QuadraticBezierTo(new Point(mid.X, mid.Y - wdt), tip, true, true);
-                    c.QuadraticBezierTo(new Point(mid.X, mid.Y + wdt), new Point(topX, topY + tw), true, true);
-                }
-            }
-            sg.Freeze();
-            return sg;
-        }
-        Storyboard ambient;
-        void Ambient()
-        {
-            ambient?.Stop();
-            if (!Cfg.Flag("animations", true)) return;
-            var stop = (GradientStop)W.FindName("SkyMid");
-            var a = new ColorAnimation(Color.FromRgb(0x8A, 0x1E, 0x6E), Color.FromRgb(0xB0, 0x2A, 0x5E), TimeSpan.FromSeconds(9)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
-            // Slow colour drift of the sky only, at a low frame rate: the sun's blurred glow stays still (re-blurring it each frame costs).
-            Timeline.SetDesiredFrameRate(a, 8);
-            stop.BeginAnimation(GradientStop.ColorProperty, a);
-        }
-        void StopAmbient()
-        {
-            ((GradientStop)W.FindName("SkyMid")).BeginAnimation(GradientStop.ColorProperty, null);
-            ((Ellipse)W.FindName("Sun")).BeginAnimation(UIElement.OpacityProperty, null);
-        }
-
         // ---------- navigation ----------
         public void Show(string key)
         {
             if (key == "search") { RunSearch(); return; }
             ((Border)W.FindName("NotesPanel")).Visibility = Visibility.Collapsed;
+            Remember(current, key);
             current = key;
             var rb = navButtons[RailKey(key)]; if (rb.IsChecked != true) rb.IsChecked = true;
             var label = Pages.First(p => p.key == key).label;
-            SetTopTitle(key == "home" ? null : LauncherPages.Contains(key) && key != "general" ? "Impostazioni del launcher   ›   " + label : label);
+            var grp = Pages.First(p => p.key == RailKey(key)).group;
+            SetTopTitle(key == "home" ? null : label, grp == null ? null : grp.Substring(0, 1) + grp.Substring(1).ToLowerInvariant());
+            RailFootFor(key); FitChrome();
             liveTimer?.Stop();
             UIElement page;
             try { page = Build(key); }
             catch (Exception e) { Log.W("page " + key + ": " + e); page = PageOf("Errore", "La sezione non è stata caricata.", Card(T(e.Message, "Body"))); }
             pageHost.Children.Clear(); pageHost.Children.Add(page);
-            UpdateBackdrop(key);
+            ApplyWorld(key, true);
             if (Cfg.Flag("animations", true))
             {
                 var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
@@ -448,7 +377,7 @@ namespace GimzzyLauncher
                 try { var ir = EngineIcon.SyncNow(); if (ir != null) Log.W("engine icon before launch: " + ir); } catch (Exception e) { Log.W("engine icon: " + e.Message); }
                 Run.Start(Game, Cfg, Resolution);
                 Toast("Avvio del gioco…", "info");
-                StopAmbient();
+                Gaming(true);
                 var after = Cfg["after_launch", "minimize"];
                 if (after == "minimize") W.WindowState = WindowState.Minimized;
                 else if (after == "close") { TeardownRunUi(); Run = new Runner(); W.Close(); return; }
@@ -461,7 +390,7 @@ namespace GimzzyLauncher
             {
                 if (W.WindowState == WindowState.Minimized) W.WindowState = WindowState.Normal;
                 W.Activate();
-                Ambient();
+                Gaming(false);
                 RefreshRun();
                 AfterEngineExit();
                 if (problem != null) Note("err", "Il gioco si è chiuso con un errore", problem.Split('\n')[0], "diag");
@@ -1085,7 +1014,7 @@ namespace GimzzyLauncher
             };
             nvState.Text = !hasNv ? "Driver NVIDIA non presente: non necessario." : File.Exists(System.IO.Path.Combine(P.UserData, "nvidia-profile.txt")) ? "Applicato da questo launcher." : "Non applicato.";
             var behaviour = Card("Comportamento", null,
-                Row("Animazioni", "Transizioni e sfondo animato. Spente: meno uso di CPU e GPU.", Toggle(Cfg.Flag("animations", true), v => { Cfg.SetFlag("animations", v); if (v) Ambient(); else StopAmbient(); })),
+                Row("Animazioni", "Transizioni e sfondo animato. Spente: meno uso di CPU e GPU.", Toggle(Cfg.Flag("animations", true), v => { Cfg.SetFlag("animations", v); Motion.Mode = v ? "full" : "none"; })),
                 Row("Controlla aggiornamenti all'apertura", "Cerca una nuova versione del pacchetto ogni volta che apri il launcher.", Toggle(Cfg.Flag("update_auto", true), v => Cfg.SetFlag("update_auto", v))),
                 Row("Lingua", "Lingua dell'interfaccia del launcher.", T("Italiano", "Body")),
                 Row("Pannelli", "Vetro: i pannelli lasciano intravedere lo sfondo, sfocato. Opaco: pannelli pieni, il rendering più leggero.", Combo(new[] { ("vetro", "Vetro"), ("opaco", "Opaco") }, Cfg["material", "vetro"], v => { Cfg["material"] = v; Reload(); })));

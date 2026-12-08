@@ -6,7 +6,7 @@
         Background="#08060F" FontFamily="Segoe UI Variable Text, Segoe UI" Foreground="#F4EFFF" UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Ideal" SnapsToDevicePixels="True">
   <shell:WindowChrome.WindowChrome>
-    <shell:WindowChrome CaptionHeight="52" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    <shell:WindowChrome CaptionHeight="56" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
   </shell:WindowChrome.WindowChrome>
   <Window.Resources>
     <!-- ===== design tokens: colours (pink and purple follow Personalizzazione) ===== -->
@@ -182,6 +182,55 @@
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#E0E5374B"/><Setter Property="Foreground" Value="White"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- 4D title bar: .bell (40x36, radius 12, margin-right 8) and .wb (46x56; close turns #C42B1C) -->
+    <Style x:Key="BellButton" TargetType="Button">
+      <Setter Property="Width" Value="40"/><Setter Property="Height" Value="36"/><Setter Property="Margin" Value="0,0,8,0"/>
+      <Setter Property="Foreground" Value="#D3CAE6"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="b" Background="Transparent" CornerRadius="12">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#17FFFFFF"/><Setter Property="Foreground" Value="#F8F4FF"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="Background" Value="#17FFFFFF"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="WinButton" TargetType="Button">
+      <Setter Property="Width" Value="46"/><Setter Property="Height" Value="56"/>
+      <Setter Property="Foreground" Value="#D3CAE6"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="b" Background="Transparent">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#14FFFFFF"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="WinClose" TargetType="Button" BasedOn="{StaticResource WinButton}">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="b" Background="Transparent">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#C42B1C"/><Setter Property="Foreground" Value="White"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -553,166 +602,103 @@
   </Window.Resources>
 
   <Grid x:Name="RootGrid" ClipToBounds="True" Background="#08060F">
-    <Grid x:Name="Backdrop" IsHitTestVisible="False">
-    <!-- The user's own background picture (Personalizzazione), sharp on Home and softened elsewhere -->
-    <Image x:Name="BgImage" Stretch="UniformToFill" Visibility="Collapsed" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality"/>
-    <!-- Original artwork, drawn here (no third-party images): sunset over the sea, a skyline and palms -->
-    <Canvas x:Name="Art" IsHitTestVisible="False">
-      <Rectangle x:Name="Sky" Canvas.Left="0" Canvas.Top="0">
-        <Rectangle.Fill>
-          <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-            <GradientStop Color="#08060F" Offset="0"/>
-            <GradientStop Color="#240D44" Offset="0.38"/>
-            <GradientStop x:Name="SkyMid" Color="#8A1E6E" Offset="0.62"/>
-            <GradientStop Color="#FF6A3D" Offset="0.80"/>
-            <GradientStop Color="#180A22" Offset="0.81"/>
-            <GradientStop Color="#08060F" Offset="1"/>
-          </LinearGradientBrush>
-        </Rectangle.Fill>
-      </Rectangle>
-      <Ellipse x:Name="Sun" Width="380" Height="380" Opacity="0.95">
-        <Ellipse.Fill>
-          <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-            <GradientStop Color="#FFE27A" Offset="0"/>
-            <GradientStop Color="#FF8A3D" Offset="0.45"/>
-            <GradientStop Color="#FF3D8B" Offset="1"/>
-          </LinearGradientBrush>
-        </Ellipse.Fill>
-        <Ellipse.OpacityMask>
-          <LinearGradientBrush StartPoint="0,0" EndPoint="0,1" SpreadMethod="Pad">
-            <GradientStop Color="White" Offset="0"/><GradientStop Color="White" Offset="0.52"/>
-            <GradientStop Color="Transparent" Offset="0.52"/><GradientStop Color="Transparent" Offset="0.56"/>
-            <GradientStop Color="White" Offset="0.56"/><GradientStop Color="White" Offset="0.64"/>
-            <GradientStop Color="Transparent" Offset="0.64"/><GradientStop Color="Transparent" Offset="0.69"/>
-            <GradientStop Color="White" Offset="0.69"/><GradientStop Color="White" Offset="0.76"/>
-            <GradientStop Color="Transparent" Offset="0.76"/><GradientStop Color="Transparent" Offset="0.82"/>
-            <GradientStop Color="White" Offset="0.82"/><GradientStop Color="White" Offset="0.88"/>
-            <GradientStop Color="Transparent" Offset="0.88"/>
-          </LinearGradientBrush>
-        </Ellipse.OpacityMask>
-        <Ellipse.Effect><DropShadowEffect Color="#FF3D8B" BlurRadius="90" ShadowDepth="0" Opacity="0.9"/></Ellipse.Effect>
-      </Ellipse>
-      <Path x:Name="Skyline" Opacity="0.97">
-        <Path.Fill>
-          <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#2A1240" Offset="0"/><GradientStop Color="#120820" Offset="1"/></LinearGradientBrush>
-        </Path.Fill>
-      </Path>
-      <Path x:Name="SkyWindows" Fill="#FFC27A" Opacity="0.55"/>
-      <Path x:Name="Palms" Fill="#08060F" Opacity="0.96"/>
-      <Rectangle x:Name="Haze" Opacity="0.85">
-        <Rectangle.Fill>
-          <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-            <GradientStop Color="#F208060F" Offset="0"/>
-            <GradientStop Color="#C408060F" Offset="0.32"/>
-            <GradientStop Color="#3008060F" Offset="0.75"/>
-            <GradientStop Color="#1008060F" Offset="1"/>
-          </LinearGradientBrush>
-        </Rectangle.Fill>
-      </Rectangle>
-    </Canvas>
-    <Rectangle x:Name="BgShade" Visibility="Collapsed" IsHitTestVisible="False">
-      <Rectangle.Fill>
-        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.35">
-          <GradientStop Color="#F208060F" Offset="0"/><GradientStop Color="#BC08060F" Offset="0.38"/><GradientStop Color="#4408060F" Offset="0.8"/><GradientStop Color="#3008060F" Offset="1"/>
-        </LinearGradientBrush>
-      </Rectangle.Fill>
-    </Rectangle>
-    <!-- a cinematic vignette: darker edges, the picture breathes in the middle -->
-    <Rectangle IsHitTestVisible="False">
-      <Rectangle.Fill>
-        <RadialGradientBrush Center="0.62,0.42" GradientOrigin="0.62,0.42" RadiusX="0.85" RadiusY="0.9">
-          <GradientStop Color="#0008060F" Offset="0.45"/><GradientStop Color="#9908060F" Offset="1"/>
-        </RadialGradientBrush>
-      </Rectangle.Fill>
-    </Rectangle>
-
-    </Grid>
+    <!-- the world behind the glass: built in World.cs -->
+    <Grid x:Name="Backdrop" IsHitTestVisible="False"/>
 
     <Grid x:Name="Layout">
-      <Grid.RowDefinitions>
-        <RowDefinition Height="60"/>
-        <RowDefinition Height="*"/>
-      </Grid.RowDefinitions>
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition x:Name="SideCol" Width="250"/>
-        <ColumnDefinition Width="*"/>
-      </Grid.ColumnDefinitions>
-
-      <!-- brand: the launcher's name as the user set it, with its logo mark -->
-      <StackPanel x:Name="Brand" Orientation="Horizontal" VerticalAlignment="Center" Margin="22,0,0,0">
-        <Border x:Name="LogoBox" Width="26" Height="26" CornerRadius="8" Background="{StaticResource SunsetBrush}" VerticalAlignment="Center">
-          <Grid>
-            <TextBlock x:Name="LogoLetter" Text="G" FontFamily="{StaticResource Display}" FontSize="14" FontWeight="Black" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            <Image x:Name="LogoImage" Stretch="Uniform" Visibility="Collapsed" RenderOptions.BitmapScalingMode="HighQuality"/>
-          </Grid>
-        </Border>
-        <TextBlock x:Name="SideName" Text="GIMZZY" Margin="10,0,0,0" FontFamily="{StaticResource Display}" FontSize="14.5" FontWeight="Bold" Foreground="White" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="150"/>
-        <TextBlock x:Name="SideSub" Text=" · Launcher" FontSize="13" Foreground="#A89DC0" VerticalAlignment="Center"/>
-      </StackPanel>
-
-      <!-- top bar: where you are, search in the middle, the game's state, notifications, window buttons -->
-      <Grid Grid.Column="1" Margin="18,0,8,0">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
-        </Grid.ColumnDefinitions>
-        <TextBlock x:Name="TopTitle" VerticalAlignment="Center" FontSize="12.5" Foreground="#A89DC0" TextTrimming="CharacterEllipsis" Margin="0,0,16,0"/>
-        <Border x:Name="SearchWrap" Grid.Column="1" shell:WindowChrome.IsHitTestVisibleInChrome="True" Width="460" Height="38" CornerRadius="19" Background="#99120C1E" BorderBrush="#33FFFFFF" BorderThickness="1" VerticalAlignment="Center">
-          <Grid>
-            <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="#A89DC0" VerticalAlignment="Center" Margin="15,0,0,0" IsHitTestVisible="False"/>
-            <TextBlock x:Name="SearchHint" Text="Cerca un'impostazione, una pagina o un'azione" FontSize="13" Foreground="#B3A9C9" VerticalAlignment="Center" Margin="40,0,64,0" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
-            <Border HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0" Padding="6,2" CornerRadius="6" BorderBrush="#33FFFFFF" BorderThickness="1" IsHitTestVisible="False">
-              <TextBlock x:Name="SearchKey" Text="Ctrl K" FontSize="10.5" Foreground="#A89DC0"/>
-            </Border>
-            <TextBox x:Name="SearchBox" Background="Transparent" BorderThickness="0" MinHeight="0" Padding="36,0,64,0" VerticalContentAlignment="Center" FontSize="13" CaretBrush="White">
-              <TextBox.Template>
-                <ControlTemplate TargetType="TextBox"><ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/></ControlTemplate>
-              </TextBox.Template>
-            </TextBox>
-          </Grid>
-        </Border>
-        <!-- the game's live state, on every page -->
-        <Border x:Name="RunPill" Grid.Column="3" shell:WindowChrome.IsHitTestVisibleInChrome="True" Visibility="Collapsed" Height="34" CornerRadius="17" Padding="14,0,5,0" Margin="12,0,8,0" VerticalAlignment="Center" Background="#22FFFFFF" BorderBrush="#33FFFFFF" BorderThickness="1" Cursor="Hand">
-          <StackPanel Orientation="Horizontal">
-            <Grid Width="12" Height="12" VerticalAlignment="Center">
-              <Ellipse x:Name="RunPillPulse" Fill="#3DDC97" Opacity="0.5" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform x:Name="RunPillPulseScale"/></Ellipse.RenderTransform></Ellipse>
-              <Ellipse x:Name="RunPillDot" Width="8" Height="8" Fill="#3DDC97"/>
-            </Grid>
-            <TextBlock x:Name="RunPillText" Margin="9,0,10,0" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="White"/>
-            <Button x:Name="RunPillStop" Style="{StaticResource DangerButton}" MinHeight="0" Padding="10,3" Margin="0" FontSize="11.5" VerticalAlignment="Center" Content="Arresta"/>
+      <!-- the rail (liquid glass, built around RailContent in Chrome.cs): pages in three groups, then the game's state and GIOCA -->
+      <Grid x:Name="Sidebar" HorizontalAlignment="Left" Margin="14,64,0,14" Width="236">
+        <DockPanel x:Name="RailContent" Margin="10,12,10,10">
+          <StackPanel x:Name="RailFoot" DockPanel.Dock="Bottom">
+            <Border x:Name="RailLine" Height="1" Background="#17FFFFFF" Margin="0,0,0,12"/>
+            <StackPanel x:Name="RailState" Orientation="Horizontal" Margin="10,0,10,10" Cursor="Hand" Background="Transparent">
+              <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#3DDC97" VerticalAlignment="Center">
+                <Ellipse.Effect><DropShadowEffect Color="#3DDC97" BlurRadius="10" ShadowDepth="0" Opacity="0.9"/></Ellipse.Effect>
+              </Ellipse>
+              <TextBlock x:Name="StatusText" Margin="8,0,0,0" FontSize="12" Foreground="#D3CAE6" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+            <ContentControl x:Name="RailPlay" Focusable="False" Margin="4,0,4,2"/>
+            <TextBlock x:Name="StatusRight" Visibility="Collapsed"/>
           </StackPanel>
-        </Border>
-        <Button x:Name="BtnNotes" Grid.Column="4" Style="{StaticResource ChromeButton}" ToolTip="Notifiche" Margin="0,0,6,0">
-          <Grid>
-            <TextBlock FontFamily="{StaticResource Icons}" Text="&#xEA8F;" FontSize="15"/>
-            <Ellipse x:Name="NotesDot" Width="8" Height="8" Fill="#FF3D8B" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-3,-4,0" Visibility="Collapsed"/>
-          </Grid>
-        </Button>
-        <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center">
-          <Button x:Name="BtnMin" Style="{StaticResource ChromeButton}" ToolTip="Riduci a icona"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE921;" FontSize="10"/></Button>
-          <Button x:Name="BtnMax" Style="{StaticResource ChromeButton}" ToolTip="Ingrandisci"><TextBlock x:Name="MaxGlyph" FontFamily="Segoe MDL2 Assets" Text="&#xE922;" FontSize="10"/></Button>
-          <Button x:Name="BtnClose" Style="{StaticResource CloseButton}" ToolTip="Chiudi"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8BB;" FontSize="10"/></Button>
-        </StackPanel>
-      </Grid>
-
-      <!-- the rail: pages in three groups, the game's state and GIOCA always at hand -->
-      <Border x:Name="Sidebar" Grid.Row="1" Margin="14,0,0,14" CornerRadius="26" Style="{StaticResource Glass}">
-        <DockPanel>
-          <StackPanel x:Name="RailFoot" DockPanel.Dock="Bottom" Margin="12,6,12,12">
-            <Grid x:Name="RailState" Margin="8,0,4,10" Cursor="Hand" Background="Transparent">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#3DDC97" VerticalAlignment="Center"/>
-              <TextBlock x:Name="StatusText" Grid.Column="1" Margin="9,0,0,0" FontSize="12" Foreground="#C4B9DA" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+          <ScrollViewer x:Name="NavScroll" VerticalScrollBarVisibility="Hidden" Focusable="False">
+            <Grid x:Name="NavLayer">
+              <StackPanel x:Name="Nav"/>
             </Grid>
-            <ContentControl x:Name="RailPlay" Focusable="False"/>
-            <TextBlock x:Name="StatusRight" Margin="8,10,4,0" FontSize="10.5" Foreground="#776C8E" TextTrimming="CharacterEllipsis"/>
-          </StackPanel>
-          <ScrollViewer x:Name="NavScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
-            <StackPanel x:Name="Nav" Margin="0,10,0,8"/>
           </ScrollViewer>
         </DockPanel>
-      </Border>
+      </Grid>
 
-      <Grid x:Name="PageHost" Grid.Row="1" Grid.Column="1" Margin="18,0,14,14"/>
+      <Grid x:Name="PageHost" Margin="266,64,14,14"/>
+
+      <!-- title bar: the launcher's name, where you are, shortcuts, notifications, window buttons -->
+      <Grid x:Name="TopBar" Height="56" VerticalAlignment="Top">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition x:Name="SideCol" Width="250"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel x:Name="Brand" Orientation="Horizontal" VerticalAlignment="Center" Margin="24,0,0,0">
+          <Border x:Name="LogoBox" Width="20" Height="20" CornerRadius="7" VerticalAlignment="Center">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#7B2FF7" Offset="0"/><GradientStop Color="#FF3D8B" Offset="0.6"/><GradientStop Color="#FF8A3D" Offset="1"/></LinearGradientBrush>
+            </Border.Background>
+            <Grid>
+              <Path x:Name="LogoLetter" Data="M7.5,5.5 L7.5,14.5 L14.5,10 Z" Fill="White" Margin="-0.5,0,0,0"/>
+              <Image x:Name="LogoImage" Stretch="Uniform" Visibility="Collapsed" RenderOptions.BitmapScalingMode="HighQuality"/>
+            </Grid>
+          </Border>
+          <ContentControl x:Name="BrandText" Margin="10,0,0,0" VerticalAlignment="Center" Focusable="False"/>
+          <TextBlock x:Name="SideName" Visibility="Collapsed"/>
+          <TextBlock x:Name="SideSub" Visibility="Collapsed"/>
+        </StackPanel>
+        <StackPanel x:Name="Crumb" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock x:Name="CrumbGroup" FontSize="13" Foreground="#ABA0C4" VerticalAlignment="Center"/>
+          <Path x:Name="CrumbChev" Data="M9,6 L15,12 L9,18" Stroke="#ABA0C4" StrokeThickness="2.4" Width="10" Height="10" Stretch="Uniform" Margin="8,1,8,0" VerticalAlignment="Center" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+          <TextBlock x:Name="TopTitle" FontSize="13" FontWeight="SemiBold" Foreground="#F8F4FF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+        <StackPanel x:Name="Win" Grid.Column="2" Orientation="Horizontal">
+          <Border x:Name="RunPill" Visibility="Collapsed" shell:WindowChrome.IsHitTestVisibleInChrome="True" Height="28" CornerRadius="12" Padding="10,0" Margin="0,0,12,0" VerticalAlignment="Center" Background="#0FFFFFFF" BorderBrush="#1AFFFFFF" BorderThickness="1">
+            <StackPanel Orientation="Horizontal">
+              <Grid Width="6" Height="6" VerticalAlignment="Center">
+                <Ellipse x:Name="RunPillPulse" Fill="#3DDC97" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform x:Name="RunPillPulseScale"/></Ellipse.RenderTransform></Ellipse>
+                <Ellipse x:Name="RunPillDot" Fill="#3DDC97"/>
+              </Grid>
+              <TextBlock x:Name="RunPillText" Margin="8,0,0,0" FontSize="12" Foreground="#D3CAE6" VerticalAlignment="Center"/>
+              <Button x:Name="RunPillStop" Visibility="Collapsed" Content="Arresta"/>
+            </StackPanel>
+          </Border>
+          <Button x:Name="BtnKeys" Style="{StaticResource BellButton}" ToolTip="Scorciatoie da tastiera (?)" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+            <Viewbox Width="18" Height="18"><Canvas Width="24" Height="24"><Path Data="M3,6 H21 V18 H3 Z M7,10 h.01 M11,10 h.01 M15,10 h.01 M7,14 H17" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/></Canvas></Viewbox>
+          </Button>
+          <Button x:Name="BtnNotes" Style="{StaticResource BellButton}" ToolTip="Notifiche" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+            <Grid Width="18" Height="18">
+              <Viewbox Width="18" Height="18"><Canvas Width="24" Height="24"><Path Data="M6,16 V11 A6,6 0 0 1 18,11 V16 L19.5,18 H4.5 Z M10,20.5 A2,2 0 0 0 14,20.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/></Canvas></Viewbox>
+              <Ellipse x:Name="NotesDot" Width="8" Height="8" Fill="#FF3D8B" Stroke="#0A0712" StrokeThickness="0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,-2,-2,0" Visibility="Collapsed" IsHitTestVisible="False">
+                <Ellipse.Effect><DropShadowEffect Color="#FF3D8B" BlurRadius="10" ShadowDepth="0" Opacity="1"/></Ellipse.Effect>
+              </Ellipse>
+            </Grid>
+          </Button>
+          <Button x:Name="BtnMin" Style="{StaticResource WinButton}" ToolTip="Riduci a icona" shell:WindowChrome.IsHitTestVisibleInChrome="True"><Path Data="M1,6 H11" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1" Width="11" Height="11" SnapsToDevicePixels="True"/></Button>
+          <Button x:Name="BtnMax" Style="{StaticResource WinButton}" ToolTip="Ingrandisci" shell:WindowChrome.IsHitTestVisibleInChrome="True"><Path x:Name="MaxGlyph" Data="M1.5,3.5 A2,2 0 0 1 3.5,1.5 H8.5 A2,2 0 0 1 10.5,3.5 V8.5 A2,2 0 0 1 8.5,10.5 H3.5 A2,2 0 0 1 1.5,8.5 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1" Width="11" Height="11"/></Button>
+          <Button x:Name="BtnClose" Style="{StaticResource WinClose}" ToolTip="Chiudi" shell:WindowChrome.IsHitTestVisibleInChrome="True"><Path Data="M1.5,1.5 L10.5,10.5 M10.5,1.5 L1.5,10.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1" Width="11" Height="11"/></Button>
+        </StackPanel>
+      </Grid>
+      <!-- search, centred in the title bar (liquid glass pill, built around SearchInner in Chrome.cs) -->
+      <Grid x:Name="SearchWrap" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,10,0,0" Height="36" Width="432" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+        <Grid x:Name="SearchInner" Cursor="IBeam">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Canvas Width="15" Height="15" Margin="14,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False">
+            <Path Data="M11,4.5 A6.5,6.5 0 1 0 11,17.5 A6.5,6.5 0 1 0 11,4.5 Z M16,16 L20.5,20.5" Stroke="#D3CAE6" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" RenderTransformOrigin="0,0"><Path.RenderTransform><ScaleTransform ScaleX="0.625" ScaleY="0.625"/></Path.RenderTransform></Path>
+          </Canvas>
+          <TextBlock x:Name="SearchHint" Grid.Column="1" Text="Cerca un'impostazione, una pagina o un'azione" FontSize="13.5" Foreground="#B4AACB" VerticalAlignment="Center" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+          <TextBox x:Name="SearchBox" Grid.Column="1" Background="Transparent" BorderThickness="0" MinHeight="0" Padding="0" VerticalContentAlignment="Center" FontSize="13.5" Foreground="#F8F4FF" CaretBrush="White">
+            <TextBox.Template>
+              <ControlTemplate TargetType="TextBox"><ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/></ControlTemplate>
+            </TextBox.Template>
+          </TextBox>
+          <Border Grid.Column="2" Margin="10,0,8,0" Padding="7,1" CornerRadius="6" BorderBrush="#2EFFFFFF" Background="#0DFFFFFF" BorderThickness="1" VerticalAlignment="Center" IsHitTestVisible="False">
+            <TextBlock x:Name="SearchKey" Text="Ctrl K" FontSize="11" LineHeight="16" Foreground="#D3CAE6"/>
+          </Border>
+        </Grid>
+      </Grid>
     </Grid>
 
     <!-- notifications: what happened while you were away -->

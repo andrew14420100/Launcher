@@ -60,16 +60,12 @@ namespace GimzzyLauncher
         void ApplyBranding()
         {
             W.Title = Custom.LauncherTitle;
-            SetTopTitle(null);
-            var name = Custom.SidebarName;
-            ((TextBlock)W.FindName("SideName")).Text = name;
-            ((TextBlock)W.FindName("LogoLetter")).Text = name.Length > 0 ? name.Substring(0, 1).ToUpperInvariant() : "G";
-            ((TextBlock)W.FindName("SideSub")).Text = " · Launcher";
+            ApplyBrandText();
             var logo = Custom.Load(Custom.ImagePath("logo"), 192);
             if (logo != null)
             {
                 var img = (Image)W.FindName("LogoImage"); img.Source = logo; img.Visibility = Visibility.Visible;
-                ((TextBlock)W.FindName("LogoLetter")).Visibility = Visibility.Collapsed;
+                ((FrameworkElement)W.FindName("LogoLetter")).Visibility = Visibility.Collapsed;
                 ((Border)W.FindName("LogoBox")).Background = Brushes.Transparent;
             }
         }
@@ -104,7 +100,7 @@ namespace GimzzyLauncher
                 ((TextBlock)W.FindName("SplashLetter")).Visibility = Visibility.Collapsed;
                 ((Border)W.FindName("SplashLogoBox")).Background = Brushes.Transparent;
             }
-            else ((TextBlock)W.FindName("SplashLetter")).Text = ((TextBlock)W.FindName("LogoLetter")).Text;
+            else ((TextBlock)W.FindName("SplashLetter")).Text = Custom.SidebarName.Length > 0 ? Custom.SidebarName.Substring(0, 1).ToUpperInvariant() : "G";
             ((TextBlock)W.FindName("SplashName")).Text = Custom.LauncherName;
             sp.Visibility = Visibility.Visible; sp.Opacity = 1;
             ((TranslateTransform)W.FindName("SplashBarShift")).BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-80, 220, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = RepeatBehavior.Forever });
@@ -121,56 +117,6 @@ namespace GimzzyLauncher
             var sp = (Grid)W.FindName("Splash");
             sp.BeginAnimation(UIElement.OpacityProperty, null); sp.Visibility = Visibility.Collapsed;
             ((TranslateTransform)W.FindName("SplashBarShift")).BeginAnimation(TranslateTransform.XProperty, null);
-        }
-
-        // ---------- background ----------
-        string bgPath; BitmapImage bgFull, bgSoft;
-        void UpdateBackdrop(string key)
-        {
-            var art = (Canvas)W.FindName("Art"); var img = (Image)W.FindName("BgImage"); var shade = (Rectangle)W.FindName("BgShade");
-            bool hero = key == "home";
-            var p = Custom.ImagePath("home_bg") ?? Custom.ImagePath("cover");
-            RefreshGlassSoon(460);
-            if (p == null)
-            {
-                img.Visibility = Visibility.Collapsed; shade.Visibility = Visibility.Collapsed; art.Visibility = Visibility.Visible;
-                Fade(art, hero ? 1 : 0.42);
-                return;
-            }
-            if (p != bgPath) { bgPath = p; bgFull = Custom.Load(p, 3840); bgSoft = Custom.Load(p, 72); }
-            if (bgFull == null) { img.Visibility = Visibility.Collapsed; art.Visibility = Visibility.Visible; return; }
-            art.Visibility = Visibility.Collapsed; img.Visibility = Visibility.Visible; shade.Visibility = Visibility.Visible;
-            // Elsewhere the picture is drawn from a tiny copy: soft like a blur, at no cost while the page moves.
-            img.Source = hero ? bgFull : bgSoft;
-            var dim = HomeLayout.Load().BgDim;
-            Fade(img, hero ? 1 : 0.6); shade.Opacity = hero ? (dim == "leggera" ? 0.55 : dim == "forte" ? 1 : 0.8) : 1;
-        }
-        void Fade(UIElement e, double to)
-        {
-            if (Cfg.Flag("animations", true)) e.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(380)) { EasingFunction = new CubicEase() });
-            else { e.BeginAnimation(UIElement.OpacityProperty, null); e.Opacity = to; }
-        }
-        void Skyline(double w, double h, double horizon)
-        {
-            var rnd = new Random(20261206);
-            var city = new GeometryGroup(); var lights = new GeometryGroup();
-            double x = w * 0.15; int lit = 0;
-            while (x < w)
-            {
-                double bw = w * (0.016 + rnd.NextDouble() * 0.028);
-                double near = Math.Max(0, 1 - Math.Abs(x + bw / 2 - w * 0.6) / (w * 0.32));
-                double bh = h * (0.05 + rnd.NextDouble() * 0.07 + near * near * 0.20 * (0.5 + rnd.NextDouble()));
-                city.Children.Add(new RectangleGeometry(new Rect(x, horizon - bh, bw, bh + 2)));
-                if (rnd.NextDouble() < 0.22) city.Children.Add(new RectangleGeometry(new Rect(x + bw * 0.45, horizon - bh - h * 0.035, Math.Max(1.5, bw * 0.07), h * 0.035)));
-                double ws = Math.Max(2, h * 0.0045);
-                for (double wy = horizon - bh + ws * 3; wy < horizon - ws * 2 && lit < 700; wy += ws * 3.2)
-                    for (double wx = x + ws * 1.5; wx < x + bw - ws * 1.5; wx += ws * 2.6)
-                        if (rnd.NextDouble() < 0.16) { lights.Children.Add(new RectangleGeometry(new Rect(wx, wy, ws, ws))); lit++; }
-                x += bw + w * 0.0025 * rnd.NextDouble();
-            }
-            city.Freeze(); lights.Freeze();
-            ((System.Windows.Shapes.Path)W.FindName("Skyline")).Data = city;
-            ((System.Windows.Shapes.Path)W.FindName("SkyWindows")).Data = lights;
         }
 
         // ---------- pictures in pages ----------

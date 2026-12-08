@@ -52,7 +52,8 @@ function Snap([string]$root) {
 function Compare-Snap($a, $b) {
     $diff = @()
     foreach ($k in $a.Keys) { if (-not $b.Contains($k)) { $diff += "sparito: $k" } elseif ($a[$k] -ne $b[$k]) { $diff += "cambiato: $k" } }
-    foreach ($k in $b.Keys) { if (-not $a.Contains($k)) { $diff += "nuovo: $k" } }
+    # the one file a newer launcher may add: the guide it writes into the pictures folder (Immagini\LEGGIMI.txt); anything else new counts
+    foreach ($k in $b.Keys) { if (-not $a.Contains($k) -and $k -ne 'Immagini\LEGGIMI.txt') { $diff += "nuovo: $k" } }
     $diff
 }
 

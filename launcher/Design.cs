@@ -184,19 +184,17 @@ namespace GimzzyLauncher
                 default: return LaunchSummary();
             }
         }
+        // .fxoff: while the game runs, the title bar says the launcher has put its effects to rest (hidden in a compact window)
         void UpdatePill()
         {
             var pill = (Border)W.FindName("RunPill"); var st = Run.State;
-            if (st == RunState.Ready) { pill.Visibility = Visibility.Collapsed; return; }
-            pill.Visibility = Visibility.Visible;
-            var c = StateColor(st);
-            ((Ellipse)W.FindName("RunPillDot")).Fill = c; var pulse = (Ellipse)W.FindName("RunPillPulse"); pulse.Fill = c;
-            var text = Run.LabelNow(st);
-            if (st == RunState.Compiling && Run.CompileProgress >= 0) text += " " + (Run.CompileProgress * 100).ToString("0") + "%";
-            if (st == RunState.Running) text += " · " + Fmt(DateTime.Now - Run.Started);
-            ((TextBlock)W.FindName("RunPillText")).Text = text;
-            ((Button)W.FindName("RunPillStop")).Visibility = Run.Running && st != RunState.Stopping ? Visibility.Visible : Visibility.Collapsed;
-            pill.ToolTip = Run.LabelNow(st) + (Run.StateDetail.Length > 0 ? ": " + Run.StateDetail : "") + "\nClic: Avvio e audio";
+            bool show = st == RunState.Running && !compactRail;
+            pill.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) return;
+            var pulse = (Ellipse)W.FindName("RunPillPulse");
+            ((TextBlock)W.FindName("RunPillText")).Text = "Effetti sospesi mentre giochi";
+            ((Button)W.FindName("RunPillStop")).Visibility = Visibility.Collapsed;
+            pill.ToolTip = null;
             var sc = (ScaleTransform)W.FindName("RunPillPulseScale");
             bool live = Run.Running && Cfg.Flag("animations", true);
             if (live && pulse.Tag as string != "on")
@@ -489,10 +487,6 @@ namespace GimzzyLauncher
                 }));
             }));
         }
-        void SetTopTitle(string page)
-        {
-            topTitle.Text = Custom.LauncherTitle + (page != null ? "   ›   " + page : "");
-        }
 
         // =====================================================================================================
         // Home: a cinematic header from the user's pictures, each kept in its proportions
@@ -518,7 +512,7 @@ namespace GimzzyLauncher
         }
         double ViewW => Math.Max(560, pageHost.ActualWidth > 0 ? pageHost.ActualWidth - 16 : W.Width - sideColWidth - 60);
         double ViewH => Math.Max(480, pageHost.ActualHeight > 0 ? pageHost.ActualHeight : W.Height - 110);
-        double sideColWidth => sideCol != null ? sideCol.ActualWidth : 260;
+        double sideColWidth => railWidth + 14 + gap;
 
         // =====================================================================================================
         // dialogs
