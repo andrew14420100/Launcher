@@ -229,7 +229,7 @@ namespace GimzzyLauncher
             ((ColumnDefinition)W.FindName("SideCol")).Width = new GridLength(compact ? 44 : railWidth + 14);
             // .home: left rail + 14 + 52 (40 when compact), right and bottom 28 (40 from 1700 px); .stage: left rail + 14 + gap, top 64, right and bottom 14
             double edge = w >= 1700 ? 40 : 28;
-            pageHost.Margin = current == "home" ? new Thickness(14 + railWidth + (compact ? 40 : 52), 64, edge, edge) : new Thickness(14 + railWidth + gap, 64, 14, 14);
+            pageHost.Margin = current == "home" ? (w >= 1440 && h >= 820 ? new Thickness(14 + railWidth + (compact ? 40 : 52), 64, edge, edge) : new Thickness(14 + railWidth + (compact ? 40 : 52), 64, 16, 0)) : new Thickness(14 + railWidth + gap, 64, 14, 14);
             ((FrameworkElement)W.FindName("RailContent")).Margin = compact ? new Thickness(8, 12, 8, 12) : new Thickness(10, 12, 10, 10);
             FitSearch(((TextBox)W.FindName("SearchBox")).IsKeyboardFocused);
             if (compact == compactRail && shortW == shortWindow && railItems.Count > 0 && railItems[0].Button.Tag as string != null && fitted) return;
