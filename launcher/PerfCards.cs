@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace GimzzyLauncher
 {
@@ -107,7 +108,42 @@ namespace GimzzyLauncher
                     : "Questo PC offre solo il piano bilanciato (comune sui portatili con standby moderno): non c'è un piano da attivare.", power),
                 Row("Priorità alta al gioco", "Sopra il normale, solo per la durata della sessione.", prio),
                 Row("Effetti del launcher", "Sospesi da soli mentre giochi: niente parallasse, sfondo attenuato, nessuna animazione; ridotto a icona il launcher non disegna nulla.",
-                    new TextBlock { Text = "Automatico", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Ok }));
+                    StatePill("Automatico", Ok)));
+        }
+
+        // a state, not a control: dot and word in the state's colour on a faint pill of the same colour
+        Border StatePill(string text, Brush tone)
+        {
+            var c = tone is SolidColorBrush sb ? sb.Color : Colors.White;
+            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            sp.Children.Add(new System.Windows.Shapes.Ellipse { Width = 7, Height = 7, Fill = tone, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+            sp.Children.Add(new TextBlock { Text = text, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = tone, VerticalAlignment = VerticalAlignment.Center });
+            return new Border { Child = sp, Padding = new Thickness(11, 5, 13, 6), CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(Color.FromArgb(0x1E, c.R, c.G, c.B)), BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, c.R, c.G, c.B)), BorderThickness = new Thickness(1) };
+        }
+
+        // under the rings: the average of the last benchmarks, oldest on the left, each bar with its 5% low marked
+        FrameworkElement BenchChart()
+        {
+            var h = Bench.History(); var last = h.Skip(Math.Max(0, h.Count - 12)).ToList();
+            if (last.Count == 0)
+                return new TextBlock { Text = "Nessun benchmark ancora: il grafico compare dopo la prima misura.", FontSize = 12.5, Foreground = Ink3, Margin = new Thickness(0, 14, 0, 0) };
+            double top = Math.Max(1, last.Max(r => r.Avg));
+            var bars = new StackPanel { Orientation = Orientation.Horizontal, Height = 46, VerticalAlignment = VerticalAlignment.Bottom };
+            var it = CultureInfo.GetCultureInfo("it-IT");
+            foreach (var r in last)
+            {
+                var col = new Grid { Width = 16, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Bottom, Height = 46,
+                    ToolTip = r.At.ToString("d MMMM, HH:mm", it) + "\n" + BenchText(r) + "\n" + r.Settings };
+                col.Children.Add(new Border { Height = Math.Max(3, 46 * r.Avg / top), VerticalAlignment = VerticalAlignment.Bottom, CornerRadius = new CornerRadius(3), Background = MeterBrush, Opacity = .85 });
+                col.Children.Add(new Border { Height = 2, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, Math.Max(0, 46 * r.Low / top - 1)), Background = Ink });
+                bars.Children.Add(col);
+            }
+            var lr = last[last.Count - 1];
+            var caption = new TextBlock { FontSize = 12.5, Foreground = Ink3, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(10, 0, 0, 0), TextWrapping = TextWrapping.Wrap,
+                Text = "Ultimi " + (last.Count == 1 ? "benchmark" : last.Count + " benchmark") + " · media in blu, 5% più bassi in bianco · l'ultimo: " + BenchText(lr) };
+            var row = new DockPanel { Margin = new Thickness(0, 14, 0, 0) };
+            DockPanel.SetDock(bars, Dock.Left); row.Children.Add(bars); row.Children.Add(caption);
+            return row;
         }
 
         // ---------- Performance Engine: one change at a time, from what the benchmark measured ----------

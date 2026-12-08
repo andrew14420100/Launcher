@@ -144,21 +144,31 @@ namespace GimzzyLauncher
             var hw = Hw;
             var gpu = hw?.Main;
             var rings = new Grid();
-            rings.ColumnDefinitions.Add(new ColumnDefinition()); rings.ColumnDefinitions.Add(new ColumnDefinition());
-            rings.RowDefinitions.Add(new RowDefinition()); rings.RowDefinitions.Add(new RowDefinition());
             var rGpu = PerfRing("Scheda video", gpu?.Name ?? "Rilevamento…");
             var rVram = PerfRing("Memoria video", gpu != null && gpu.Vram > 0 ? "di " + Util.Size(gpu.Vram) : "Dedicata");
             var rCpu = PerfRing("Processore", hw?.Cpu ?? "Rilevamento…");
             var rRam = PerfRing("Memoria", "di " + Util.Size(hw?.Ram ?? 0));
-            int k = 0;
-            foreach (var r in new[] { rGpu, rVram, rCpu, rRam }) { Grid.SetColumn(r.root, k % 2); Grid.SetRow(r.root, k / 2); rings.Children.Add(r.root); k++; }
+            var ringList = new[] { rGpu, rVram, rCpu, rRam };
+            foreach (var r in ringList) rings.Children.Add(r.root);
+            // four in a row when the page is wide, as in the design; two by two otherwise
+            int laid = 0;
+            Action<double> layRings = w =>
+            {
+                int cols = w >= 920 ? 4 : 2; if (cols == laid) return; laid = cols;
+                rings.ColumnDefinitions.Clear(); rings.RowDefinitions.Clear();
+                for (int i = 0; i < cols; i++) rings.ColumnDefinitions.Add(new ColumnDefinition());
+                for (int i = 0; i < 4 / cols; i++) rings.RowDefinitions.Add(new RowDefinition());
+                for (int i = 0; i < 4; i++) { Grid.SetColumn(ringList[i].root, i % cols); Grid.SetRow(ringList[i].root, i / cols); }
+            };
+            layRings(0);
+            rings.SizeChanged += (s, e) => layRings(e.NewSize.Width);
 
             var now = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Ink2 };
             var note = new TextBlock { FontSize = 12.5, Foreground = Ink3, HorizontalAlignment = HorizontalAlignment.Right, Text = "Letture di Windows · ogni secondo" };
             var head = new Grid { Margin = new Thickness(0, 0, 0, 10) }; head.Children.Add(now); head.Children.Add(note);
             var missing = new TextBlock { FontSize = 12.5, Foreground = Ink3, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed,
                 Text = "Questo Windows non espone l'uso della scheda video: i valori della GPU compaiono con Windows 10 1709 o successivo e un driver WDDM 2.0." };
-            var top = new StackPanel(); top.Children.Add(head); top.Children.Add(rings); top.Children.Add(missing);
+            var top = new StackPanel(); top.Children.Add(head); top.Children.Add(rings); top.Children.Add(missing); top.Children.Add(BenchChart());
             var topPane = Wide(new Pane(this, Mat.Lg, 26, LensSpec.Ready, .56) { Padding = new Thickness(22, 18, 22, 18), Child = top, Margin = new Thickness(0, 0, 0, 16) });
 
             var bGpu = PerfBar(); var bVram = PerfBar(); var bCpu = PerfBar(); var bRam = PerfBar();
