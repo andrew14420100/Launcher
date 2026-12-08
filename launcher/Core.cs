@@ -676,18 +676,18 @@ namespace GimzzyLauncher
             var sb = new StringBuilder();
             if (code != 0) sb.AppendLine(dur.TotalSeconds < 20 ? "Il motore si è chiuso durante l'avvio (codice " + code + ")." : "Il motore si è chiuso con il codice " + code + ".");
             foreach (var t in tips) sb.AppendLine("• " + t);
-            if (tips.Count == 0) sb.AppendLine("• Apri Diagnostica > Log per leggere le ultime righe di play.log.");
+            if (tips.Count == 0) sb.AppendLine("• Apri Diagnostica e riparazione > Log per leggere le ultime righe di play.log.");
             return sb.ToString().Trim();
         }
         public static List<string> Diagnose(string log)
         {
             var tips = new List<string>(); string l = log.ToLowerInvariant();
             if (l.Contains("device removed") || l.Contains("device_removed") || l.Contains("dxgi_error_device_hung"))
-                tips.Add("La scheda video ha interrotto il lavoro (device removed): applica il profilo NVIDIA in Impostazioni generali, abbassa risoluzione o generazione dei fotogrammi, aggiorna il driver.");
+                tips.Add("La scheda video ha interrotto il lavoro (device removed): applica il profilo NVIDIA in Impostazioni del launcher, abbassa risoluzione o generazione dei fotogrammi, aggiorna il driver.");
             if (l.Contains("panicked"))
                 tips.Add("Errore interno del motore (panic): esporta il report diagnostico e allega play.log a chi mantiene GIMZZY.");
             if (Regex.IsMatch(l, @"(out of memory|e_outofmemory|not enough memory)"))
-                tips.Add("Memoria esaurita: imposta un budget di streaming più basso o riduci il dettaglio delle texture (Impostazioni grafiche).");
+                tips.Add("Memoria esaurita: imposta un budget di streaming più basso o riduci il dettaglio delle texture (Grafica).");
             var err = Regex.Match(log, @"(?m)^Error:\s*(.+)$");
             if (err.Success) tips.Add("Errore del motore: " + err.Groups[1].Value.Trim());
             if (l.Contains("hook: none for this build") && err.Success)
@@ -696,7 +696,7 @@ namespace GimzzyLauncher
             if (bound.Success && bound.Groups[2].Value != "0")
                 tips.Add("L'eseguibile " + bound.Groups[1].Value + " usa " + bound.Groups[2].Value + " funzioni che il motore non fornisce: non e' un titolo per Xbox Series compatibile.");
             if (Regex.IsMatch(log, @"(?mi)^(?!\s*missing\s).*\.dll.{0,80}(not found|cannot find|could not load|failed to load)"))
-                tips.Add("Una libreria non è stata trovata: esegui Diagnostica > Controlla dipendenze; se manca un file in bin\\ estrai di nuovo il pacchetto.");
+                tips.Add("Una libreria non è stata trovata: esegui Diagnostica e riparazione > Controlla dipendenze; se manca un file in bin\\ estrai di nuovo il pacchetto.");
             if (l.Contains("d3d12") && (l.Contains("not supported") || l.Contains("feature level")))
                 tips.Add("La scheda video o il driver non offre le funzioni DirectX 12 richieste: aggiorna il driver; il motore è pensato per schede NVIDIA RTX e AMD RDNA recenti.");
             if (l.Contains("access is denied") || l.Contains("accesso negato") || l.Contains("permission denied"))
@@ -907,7 +907,7 @@ namespace GimzzyLauncher
                 if (g.DriverDate != null && DateTime.TryParseExact(g.DriverDate, "dd/MM/yyyy", null, System.Globalization.DateTimeStyles.None, out d) && (DateTime.Now - d).TotalDays > 180)
                     s.Add("Il driver NVIDIA " + v + " ha più di sei mesi: installane uno recente da nvidia.com.");
                 if (!File.Exists(Path.Combine(P.Root, "UserData", "nvidia-profile.txt")))
-                    s.Add("Applica il profilo NVIDIA consigliato dagli autori contro i crash (Impostazioni generali).");
+                    s.Add("Applica il profilo NVIDIA consigliato dagli autori contro i crash (Impostazioni del launcher).");
             }
             if (g != null && g.Vendor == "AMD") s.Add("Su schede AMD usa FSR come upscaler; DLSS e Reflex non sono disponibili.");
             if (g != null && g.Vram > 0 && g.Vram < (8L << 30)) s.Add("Con " + Util.Size(g.Vram) + " di memoria video imposta budget di streaming 3977 MB (come Series S) o dettaglio texture ridotto.");

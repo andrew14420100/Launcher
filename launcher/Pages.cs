@@ -60,7 +60,7 @@ namespace GimzzyLauncher
             var name = Custom.SidebarName;
             ((TextBlock)W.FindName("SideName")).Text = name;
             ((TextBlock)W.FindName("LogoLetter")).Text = name.Length > 0 ? name.Substring(0, 1).ToUpperInvariant() : "G";
-            ((TextBlock)W.FindName("SideSub")).Text = "LAUNCHER";
+            ((TextBlock)W.FindName("SideSub")).Text = " · Launcher";
             var logo = Custom.Load(Custom.ImagePath("logo"), 192);
             if (logo != null)
             {
@@ -124,8 +124,9 @@ namespace GimzzyLauncher
         void UpdateBackdrop(string key)
         {
             var art = (Canvas)W.FindName("Art"); var img = (Image)W.FindName("BgImage"); var shade = (Rectangle)W.FindName("BgShade");
-            bool hero = key == "home" || key == "play";
-            var p = Custom.ImagePath("home_bg");
+            bool hero = key == "home";
+            var p = Custom.ImagePath("home_bg") ?? Custom.ImagePath("cover");
+            RefreshGlassSoon(460);
             if (p == null)
             {
                 img.Visibility = Visibility.Collapsed; shade.Visibility = Visibility.Collapsed; art.Visibility = Visibility.Visible;
@@ -239,7 +240,7 @@ namespace GimzzyLauncher
         }
         UIElement HomeMods()
         {
-            var c = Card("Modifiche attive", "Lette dal motore installato. Si gestiscono in Gestione Fix.", FixStates("Controller", "Mouse", "Finestra", "Avvio"), Buttons(Btn("Gestione Fix", () => Show("fixes"), false, "")));
+            var c = Card("Modifiche attive", "Lette dal motore installato. Si gestiscono in Fix e miglioramenti.", FixStates("Controller", "Mouse", "Finestra", "Avvio"), Buttons(Btn("Fix e miglioramenti", () => Show("fixes"), false, "")));
             return c;
         }
 
@@ -272,7 +273,7 @@ namespace GimzzyLauncher
                 if (r.pending != null) { engineInfo = null; Toast("Completata l'operazione sui fix rimandata alla chiusura del gioco"); }
                 if (!r.changed) return;
                 if (home.Get("auto", "off") == "on") { Toast("Nuovo motore " + r.Version + ": verifica e applicazione automatica dei fix"); StartFixJob(true); }
-                else Toast("Nuovo motore " + r.Version + " rilevato: verifica i fix in Gestione Fix");
+                else Toast("Nuovo motore " + r.Version + " rilevato: verifica i fix in Fix e miglioramenti");
             }, ex => Log.W("fix startup: " + ex.Message));
         }
         void AfterEngineExit()
@@ -281,7 +282,7 @@ namespace GimzzyLauncher
             if (home.Get("icon_pending") == "1")
                 Bg(() => { Thread.Sleep(1200); return EngineIcon.SyncNow(); }, r => { if (r == "applied") Toast("Icone del gioco applicate al motore"); }, ex => Log.W("engine icon after exit: " + ex.Message));
             if (!FixSystem.HasPending(home)) return;
-            Bg(() => { Thread.Sleep(1500); return FixSystem.RunPending(home); }, r => { engineInfo = null; if (r != null) Info("Gestione Fix", "Il gioco è stato chiuso: è stata completata l'operazione sui fix rimasta in attesa."); if (current == "fixes") Show("fixes"); },
+            Bg(() => { Thread.Sleep(1500); return FixSystem.RunPending(home); }, r => { engineInfo = null; if (r != null) Info("Fix e miglioramenti", "Il gioco è stato chiuso: è stata completata l'operazione sui fix rimasta in attesa."); if (current == "fixes") Show("fixes"); },
                 ex => Error("Operazione sui fix non completata", ex.Message));
         }
         public void FixAfterUpdate()
@@ -302,7 +303,7 @@ namespace GimzzyLauncher
             Task.Run(() =>
             {
                 var src = FixSystem.DefaultSource(home);
-                if (!FixSystem.IsSource(src)) throw new InvalidOperationException("Sorgente della build non trovato. Indica in Gestione Fix la cartella del sorgente del motore installato (quella con Cargo.toml).");
+                if (!FixSystem.IsSource(src)) throw new InvalidOperationException("Sorgente della build non trovato. Indica in Fix e miglioramenti la cartella del sorgente del motore installato (quella con Cargo.toml).");
                 FixSay("Sorgente: " + src);
                 return FixSystem.ApplyAll(home, c, src, c.Fixes.Where(f => f.Kind == "source").Select(f => f.Id), true, true, FixSay, ct);
             }).ContinueWith(t =>
@@ -322,7 +323,7 @@ namespace GimzzyLauncher
                     foreach (var s in a.Skipped) lines.Add("Non applicato: " + s);
                     lines.Add(r.NothingToDo ? "Il motore installato è già aggiornato." : r.Deferred ? "Il gioco è aperto: il nuovo motore sarà installato alla sua chiusura." : r.Installed != null ? (r.Backup == null ? "Motore già identico." : "Motore installato (backup del precedente in UserData\\fix\\backups).") : "");
                     srcReport = r.After; srcInfo = "Versione " + r.Version + (r.Comparison != null ? " · " + r.Comparison : "");
-                    Info("Gestione Fix", string.Join("\n\n", lines.Where(l => l.Length > 0)));
+                    Info("Fix e miglioramenti", string.Join("\n\n", lines.Where(l => l.Length > 0)));
                     var inst = Updater.Installed(); statusRight.Text = "Motore " + inst.version + " · " + Custom.LauncherName + " " + AppInfo.LauncherVersion;
                 }
                 if (current == "fixes") Show("fixes");
@@ -388,7 +389,7 @@ namespace GimzzyLauncher
                         Ask("Importa pacchetto Fix", "Un pacchetto è un archivio ZIP o una cartella con un file .gfix (anche il vecchio GIMZZY-FIX-DA-CONDIVIDERE, che viene riconosciuto ma i suoi script non vengono eseguiti).",
                             ("Archivio ZIP…", true, () => { using (var d = new WinForms.OpenFileDialog { Filter = "Archivio ZIP (*.zip)|*.zip" }) if (d.ShowDialog() == WinForms.DialogResult.OK) ImportFix(d.FileName); }),
                             ("Cartella…", false, () => { var d = PickFolder("Cartella del pacchetto Fix", null); if (d != null) ImportFix(d); }), ("Annulla", false, null)), false, ""),
-                    Btn("Ripristina modifiche", () => Ask("Ripristinare il motore precedente?", "Torna il motore com'era prima dell'ultima modifica fatta dalla Gestione Fix (il motore attuale viene salvato prima).",
+                    Btn("Ripristina modifiche", () => Ask("Ripristinare il motore precedente?", "Torna il motore com'era prima dell'ultima modifica fatta da Fix e miglioramenti (il motore attuale viene salvato prima).",
                         ("Ripristina", true, () => Bg(() => FixSystem.Restore(home, false), m => { engineInfo = null; Info("Ripristino", m); Show("fixes"); })), ("Annulla", false, null)), false, ""),
                     Btn("Ripristina versione originale", () => Ask("Ripristinare la versione originale?", "Torna il motore della build com'era prima di qualsiasi fix applicato da qui (il motore attuale viene salvato prima).",
                         ("Ripristina", true, () => Bg(() => FixSystem.Restore(home, true), m => { engineInfo = null; Info("Ripristino", m); Show("fixes"); })), ("Annulla", false, null)), false, ""),
@@ -435,7 +436,7 @@ namespace GimzzyLauncher
                 list.Children.Add(g);
             }
             var fixes = Card("Fix", "Stati possibili: Applicata, Non applicata, Già integrata nella build, Incompatibile, Aggiornamento necessario. Gli interruttori valgono dal prossimo avvio del gioco.", list);
-            return PageOf("Gestione Fix", "Le modifiche GIMZZY al motore: verifica, applicazione sicura alle nuove build, ripristino.", eng, actions, fixes, src);
+            return PageOf("Fix e miglioramenti", "Le modifiche GIMZZY al motore: verifica, applicazione sicura alle nuove build, ripristino.", eng, actions, fixes, src);
         }
         void ImportFix(string path)
         {
@@ -559,7 +560,7 @@ namespace GimzzyLauncher
                 var key = kv.Key;
                 var box = new TextBox { Text = Custom.Get(key), Width = 360 };
                 if (key == "game_name" && !Custom.IsSet(key)) box.Text = "";
-                string help = key == "game_title" ? "Sostituisce per tutta la sessione «Americas | … | FPS». Vuoto: il titolo del motore, con l'attribuzione GIMZZY." + (titleOk ? "" : " Richiede il motore con i fix applicati (Gestione Fix).")
+                string help = key == "game_title" ? "Sostituisce per tutta la sessione «Americas | … | FPS». Vuoto: il titolo del motore, con l'attribuzione GIMZZY." + (titleOk ? "" : " Richiede il motore con i fix applicati (Fix e miglioramenti).")
                     : key == "game_name" ? "Mostrato in Home e Gioca. Vuoto: il nome letto dai file del gioco."
                     : key == "launcher_title" ? "Barra delle applicazioni, Alt+Tab e intestazione del launcher." : key == "sidebar_name" ? "Accanto al logo, in alto a sinistra." : "Schermata iniziale, Home e barra di stato.";
                 var row = new StackPanel { Orientation = Orientation.Horizontal };
@@ -614,8 +615,9 @@ namespace GimzzyLauncher
                 sc != null ? Btn("Rimuovi", () => { Custom.RemoveShortcut(); Toast("Collegamento rimosso"); Show("custom"); }, false, "")
                            : Btn("Crea", () => { try { Custom.MakeShortcut(); Toast("Collegamento creato sul desktop"); } catch (Exception e) { Error("Collegamento non creato", e.Message); } Show("custom"); }, true, ""));
             var iconsCard = Card("Icone e collegamenti", "Dove compaiono le icone personalizzate fuori dal launcher.", oneRow, engRow, scRow);
-            var layoutCard = Card("Disposizione della Home", "Posizione, dimensione e adattamento di copertina, poster e logo, con anteprima dal vivo prima di salvare.",
-                Buttons(Btn("Modifica disposizione…", () => HomeLayoutDialog(), true, "")));
+            var lay = HomeLayout.Load();
+            var layoutCard = Card("Home", "Lo sfondo della Home è l'immagine «Sfondo della Home» (o, se manca, la copertina); il logo prende il posto del nome del gioco.",
+                Row("Oscuramento dello sfondo", "Quanto lo sfondo viene scurito dietro al testo e al pulsante GIOCA.", Combo(new[] { ("leggera", "Leggero"), ("media", "Medio"), ("forte", "Forte") }, lay.BgDim, v => { var l = HomeLayout.Load(); l.BgDim = v; l.Save(); })));
             var preview = Card("Anteprima della finestra del gioco", "Come appariranno titolo e icone al prossimo avvio del gioco.", GamePreview());
             var reset = Card("Ripristina tutto", "Nomi, titoli, colori e immagini tornano ai valori predefiniti.",
                 Buttons(Btn("Ripristina tutte le personalizzazioni", () => Ask("Ripristinare tutto?", "Tutte le personalizzazioni vengono eliminate da UserData\\Personalizzazione.", ("Ripristina", true, () => { Custom.ResetAll(); Reload(); }), ("Annulla", false, null)), false, ""),
@@ -684,7 +686,7 @@ namespace GimzzyLauncher
             }
             else
             {
-                double w = slot.Key == "poster" ? 80 : slot.Kind == "logo" ? 90 : 178, h = slot.Key == "poster" ? 120 : slot.Kind == "logo" ? 90 : 100;
+                double w = slot.Kind == "logo" ? 90 : 178, h = slot.Kind == "logo" ? 90 : 100;
                 var img = Custom.Load(path, 400);
                 var b = new Border { Width = w, Height = h, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromArgb(0x44, 255, 255, 255)), HorizontalAlignment = HorizontalAlignment.Left, ClipToBounds = true };
                 if (img != null) b.Background = new ImageBrush(img) { Stretch = slot.Kind == "logo" ? Stretch.Uniform : Stretch.UniformToFill };
@@ -697,7 +699,7 @@ namespace GimzzyLauncher
             mid.Children.Add(T(slot.Help, "Muted"));
             var srcName = Custom.SourceName(slot.Key);
             mid.Children.Add(T(path == null ? "Predefinita" : "Personalizzata" + (srcName != null ? ": " + srcName : ""), "Muted"));
-            if (needsFix) { var n = T("Per la finestra del gioco serve il motore con i fix applicati (Gestione Fix).", "Muted"); n.Foreground = Warn; mid.Children.Add(n); }
+            if (needsFix) { var n = T("Per la finestra del gioco serve il motore con i fix applicati (Fix e miglioramenti).", "Muted"); n.Foreground = Warn; mid.Children.Add(n); }
             Grid.SetColumn(mid, 1); g.Children.Add(mid);
             var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var pick = Btn("Scegli…", () =>
@@ -734,7 +736,7 @@ namespace GimzzyLauncher
                 try { Custom.ApplyExeIcon(); }
                 catch (Exception e) { Error("Icona dell'eseguibile non cambiata", e.Message); }
             }
-            if (key.StartsWith("game_") || key == "cover" || key == "poster" || key == "launcher_icon_exe") { Toast(key.StartsWith("game_") ? "Salvata: vale dal prossimo avvio del gioco" : "Immagine aggiornata"); Show("custom"); }
+            if (key.StartsWith("game_") || key == "cover" || key == "launcher_icon_exe") { Toast(key.StartsWith("game_") ? "Salvata: vale dal prossimo avvio del gioco" : "Immagine aggiornata"); Show("custom"); }
             else Reload();
         }
 
@@ -747,7 +749,7 @@ namespace GimzzyLauncher
                 T("Nomi, titoli e immagini scelti in Personalizzazione sono solo tuoi e restano su questo PC.", "Muted"));
             var content = Card("Contenuti del gioco", null,
                 T("Il pacchetto non contiene file del gioco: usa solo una copia di tua proprietà. Il launcher non scarica né modifica i file del gioco e non aggira DRM, licenze, controlli di autorizzazione o altre protezioni.", "Body"),
-                T("Le immagini importate (logo, icone, copertina, poster, sfondi) devono essere tue o usate nel rispetto dei relativi diritti d'uso.", "Muted"));
+                T("Le immagini importate (logo, icone, copertina, sfondi) devono essere tue o usate nel rispetto dei relativi diritti d'uso.", "Muted"));
             var engine = Card("Motore e attribuzione", null,
                 T("Motore: larp, build modificata da GIMZZY (GPL-3.0-or-later), con codice portato da Darner (GPL-3.0). Il sorgente completo è nella cartella source del pacchetto.", "Body"),
                 T("Per licenza (GPL sezione 7(b)) le copie e le versioni modificate conservano l'attribuzione «GIMZZY»: il titolo predefinito della finestra, la riga «GIMZZY build» del menu F10 e del log, COPYRIGHT-GIMZZY.txt. Un titolo personalizzato scelto qui vale solo per il tuo uso su questo PC; il pacchetto distribuito mantiene il titolo con l'attribuzione.", "Muted"),

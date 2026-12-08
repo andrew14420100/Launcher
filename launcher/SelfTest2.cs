@@ -79,8 +79,8 @@ namespace GimzzyLauncher
             Custom.Import("home_bg", jpg);
             var bg = Custom.Load(Custom.ImagePath("home_bg"));
             Ok(bg != null && bg.PixelWidth == 3840 && bg.PixelHeight == 1536, "immagine oltre 4K ridotta a 3840 px mantenendo le proporzioni", bg == null ? "non letta" : bg.PixelWidth + "x" + bg.PixelHeight);
-            Custom.Import("logo", png); Custom.Import("poster", png); Custom.Import("cover", jpg); Custom.Import("splash_bg", jpg);
-            Ok(Custom.ImagePath("logo").EndsWith(".png") && Custom.ImagePath("poster").EndsWith(".jpg"), "logo in PNG (trasparenza), poster in JPG");
+            Custom.Import("logo", png); Custom.Import("splash_bg", png); Custom.Import("cover", jpg);
+            Ok(Custom.ImagePath("logo").EndsWith(".png") && Custom.ImagePath("splash_bg").EndsWith(".jpg"), "logo in PNG (trasparenza), sfondo in JPG");
             var bad = Path.Combine(testRoot, "falsa.png"); File.WriteAllText(bad, "non è un'immagine");
             string msg = null; try { Custom.Import("logo", bad); } catch (InvalidDataException e) { msg = e.Message; }
             Ok(msg != null && Custom.ImagePath("logo") != null, "file non valido rifiutato senza perdere l'immagine attuale", msg);

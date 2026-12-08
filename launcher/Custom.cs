@@ -49,9 +49,8 @@ namespace GimzzyLauncher
             new ImageSlot("launcher_icon_exe", "icon", "Icona dell'eseguibile del launcher", "Icona di «GIMZZY Launcher.exe» in Esplora file e nei collegamenti."),
             new ImageSlot("launcher_icon_taskbar", "icon", "Icona del launcher nella barra delle applicazioni", "Pulsante del launcher sulla barra delle applicazioni."),
             new ImageSlot("launcher_icon_alttab", "icon", "Icona del launcher in Alt+Tab", "Selettore delle finestre Alt+Tab."),
-            new ImageSlot("cover", "picture", "Immagine di copertina", "Banner orizzontale in Home e Gioca.", 3840, 2160),
-            new ImageSlot("poster", "picture", "Poster del gioco", "Immagine verticale in Home e Gioca.", 1600, 2400),
-            new ImageSlot("home_bg", "picture", "Sfondo della Home", "Sfondo a tutta finestra; sfocato nelle altre sezioni.", 3840, 2160),
+            new ImageSlot("home_bg", "picture", "Sfondo della Home", "Sfondo a tutta finestra; sfocato nelle altre sezioni e dietro i pannelli.", 3840, 2160),
+            new ImageSlot("cover", "picture", "Immagine di copertina", "Usata come sfondo della Home quando lo sfondo non è impostato.", 3840, 2160),
             new ImageSlot("splash_bg", "picture", "Sfondo della schermata iniziale", "Mostrato per un istante all'apertura del launcher.", 3840, 2160),
         };
         public static ImageSlot Slot(string key) { return Slots.First(s => s.Key == key); }
