@@ -63,7 +63,7 @@ jobs:
           $zip = Join-Path $env:RUNNER_TEMP "GIMZZY-Launcher-$pub-FULL-win-x64.zip"
           Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$pub/GIMZZY-Launcher-$pub-FULL-win-x64.zip" -OutFile $zip
           ./tools/release/benchmark.ps1 -Full $zip -Report "prestazioni/pubblicata-$pub.txt"
-          ./tools/release/benchmark.ps1 -Full (Get-Item dist/*-FULL-win-x64.zip).FullName -Report "prestazioni/questa-${{ steps.version.outputs.version }}.txt"
+          ./tools/release/benchmark.ps1 -Full (Get-Item dist/*-FULL-win-x64.zip).FullName -Report "prestazioni/questa-${{ steps.version.outputs.version }}.txt" -Attribute
       - name: Schermate di tutte le pagine
         shell: pwsh
         run: |
@@ -77,8 +77,8 @@ jobs:
           $pers = Join-Path $root 'UserData\Personalizzazione'; New-Item -ItemType Directory -Force $pers | Out-Null
           Set-Content -LiteralPath (Join-Path $pers 'personalizzazione.ini') -Encoding UTF8 -Value @('game_name = Grand Theft Auto VI', 'game_title = Grand Theft Auto VI', 'launcher_name = Grand Theft Auto VI', 'sidebar_name = Grand Theft Auto VI', 'launcher_title = Grand Theft Auto VI')
           $out = Join-Path $PWD 'schermate'
-          $p = Start-Process -FilePath (Join-Path $root 'GIMZZY Launcher.exe') -ArgumentList @('--render', "`"$out`"", '1440x900', '1920x1080', '1280x720', '1024x700', '--open') -WorkingDirectory $root -PassThru
-          if (-not $p.WaitForExit(720000)) { $p.Kill(); throw 'Schermate non completate entro 12 minuti' }
+          $p = Start-Process -FilePath (Join-Path $root 'GIMZZY Launcher.exe') -ArgumentList @('--render', "`"$out`"", '1440x900', '1920x1080', '1280x720', '--open') -WorkingDirectory $root -PassThru
+          if (-not $p.WaitForExit(1500000)) { $p.Kill(); throw 'Schermate non completate entro 25 minuti' }
           Get-ChildItem $out | ForEach-Object { "$($_.Name)  $($_.Length)" }
       - uses: actions/upload-artifact@v4
         if: always()

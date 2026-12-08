@@ -231,13 +231,32 @@ namespace GimzzyLauncher
     public partial class Shell
     {
         internal Grid RootGrid => rootGrid;
+        // Qualità degli effetti: liquid glass, light glass (blur without refraction) or opaque panes. Automatica chooses from
+        // the graphics card, the battery, a remote desktop and high contrast, once per start of the window.
+        string autoMaterial;
         internal string Material
         {
             get
             {
                 var m = Cfg["material", "auto"];
-                return m == "leggero" ? "leggero" : m == "opaco" ? "opaco" : "liquido"; // Automatica is liquid glass where the renderer can bend light
+                if (m == "liquido" || m == "leggero" || m == "opaco") return m;
+                return autoMaterial ?? (autoMaterial = AutoMaterial(out _));
             }
+        }
+        static string MaterialName(string m) { return m == "liquido" ? "vetro liquido" : m == "leggero" ? "vetro leggero" : "opaco"; }
+        string AutoWhy() { var m = Cfg["material", "auto"]; if (m == "liquido" || m == "leggero" || m == "opaco") return "scelta tua"; AutoMaterial(out var why); return why; }
+        internal static string AutoMaterial(out string why)
+        {
+            if (SystemParameters.HighContrast) { why = "contrasto elevato attivo"; return "opaco"; }
+            if ((RenderCapability.Tier >> 16) < 2) { why = "la scheda video non accelera il disegno della finestra"; return "leggero"; }
+            if (SystemParameters.IsRemoteSession) { why = "desktop remoto"; return "leggero"; }
+            try
+            {
+                var ps = System.Windows.Forms.SystemInformation.PowerStatus;
+                if (ps.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline && ps.BatteryChargeStatus != System.Windows.Forms.BatteryChargeStatus.NoSystemBattery) { why = "a batteria"; return "leggero"; }
+            }
+            catch (Exception e) { Log.W("power status: " + e.Message); }
+            why = "accelerazione della scheda video disponibile"; return "liquido";
         }
         internal bool ReduceTransparency => Cfg.Flag("transp", false);
 

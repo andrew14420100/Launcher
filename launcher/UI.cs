@@ -108,8 +108,11 @@ namespace GimzzyLauncher
             StartPart("ports");
             Show("home"); StartPart("home");
             if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in Motore e file", Game.Ok ? "ok" : "warn");
-            Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "home" || current == "diag" || current == "graphics" || current == "input") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
-            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("layout and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + ")"); LauncherUpdatesStartup(); AutoUpdateCheck(); FixStartup(); };
+            Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "diag" || current == "graphics" || current == "input" || current == "perf") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
+            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("layout and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + ")"); LauncherUpdatesStartup(); AutoUpdateCheck(); FixStartup();
+                // a power plan left switched by a session the launcher did not see end goes back now
+                if (!string.IsNullOrEmpty(Cfg["boost_power_restore", ""])) Bg(() => Runner.EngineAlreadyRunning(), running => { if (!running && !Run.Running) { var r = Booster.End(Cfg); if (r != null) Log.W("game booster at start: " + r); } });
+            };
         }
 
         // ---------- navigation ----------
@@ -396,6 +399,9 @@ namespace GimzzyLauncher
                 // the chosen game icons go into the engine's executable first (only when something changed)
                 try { var ir = EngineIcon.SyncNow(); if (ir != null) Log.W("engine icon before launch: " + ir); } catch (Exception e) { Log.W("engine icon: " + e.Message); }
                 Run.Start(Game, Cfg, Resolution);
+                boostedPids = false;
+                var boost = Booster.Begin(Cfg, Cfg["after_launch", "minimize"] != "close");
+                if (boost.Length > 0) Log.W("game booster: " + boost);
                 Toast("Avvio del gioco…", "info");
                 Gaming(true);
                 var after = Cfg["after_launch", "minimize"];
@@ -411,6 +417,7 @@ namespace GimzzyLauncher
                 if (W.WindowState == WindowState.Minimized) W.WindowState = WindowState.Normal;
                 W.Activate();
                 Gaming(false);
+                var unboost = Booster.End(Cfg); if (unboost != null) Log.W("game booster: " + unboost);
                 RefreshRun();
                 AfterEngineExit();
                 PortAfterSession(code, dur, problem);
@@ -1043,7 +1050,8 @@ namespace GimzzyLauncher
                 Row("Animazioni", "Transizioni e sfondo animato. Spente: meno uso di CPU e GPU.", Toggle(Cfg.Flag("animations", true), v => { Cfg.SetFlag("animations", v); Motion.Mode = v ? "full" : "none"; })),
                 Row("Controlla aggiornamenti all'apertura", "Cerca una nuova versione del pacchetto ogni volta che apri il launcher.", Toggle(Cfg.Flag("update_auto", true), v => Cfg.SetFlag("update_auto", v))),
                 Row("Lingua", "Lingua dell'interfaccia del launcher.", T("Italiano", "Body")),
-                Row("Pannelli", "Vetro: i pannelli lasciano intravedere lo sfondo, sfocato. Opaco: pannelli pieni, il rendering più leggero.", Combo(new[] { ("vetro", "Vetro"), ("opaco", "Opaco") }, Cfg["material", "vetro"], v => { Cfg["material"] = v; Reload(); })));
+                Row("Qualità degli effetti", "Automatica sceglie in base a scheda video, batteria, desktop remoto e contrasto elevato: ora " + MaterialName(Material) + " (" + AutoWhy() + ").",
+                    Combo(new[] { ("auto", "Automatica"), ("liquido", "Vetro liquido"), ("leggero", "Vetro leggero"), ("opaco", "Opaco") }, Cfg["material", "auto"] == "vetro" ? "auto" : Cfg["material", "auto"], v => { Cfg["material"] = v; autoMaterial = null; Reload(); })));
             var nvCard = Advanced("Profilo driver NVIDIA", "Impostazione del driver 0x001abc0f per larp.exe, indicata dagli autori di GIMZZY contro i crash. Richiede i permessi di amministratore; nessuna finestra di console viene mostrata.",
                 nvState, Buttons(Btn("Applica", () => nv("apply"), true, ""), Btn("Rimuovi", () => nv("remove"), false)));
             if (!hasNv) nvCard.IsEnabled = false;

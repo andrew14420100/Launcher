@@ -39,10 +39,10 @@ namespace GimzzyLauncher
         // =====================================================================================================
         readonly List<Border> glassPanels = new List<Border>();
         BitmapSource glassSnap; bool glassPending, glassPlacePending;
-        bool GlassOn => Cfg["material", "vetro"] != "opaco";
+        bool GlassOn => Material != "opaco";
         void Glass(Border b)
         {
-            if (!GlassOn) { if (Cfg["material", "vetro"] == "opaco") b.Background = (Brush)W.FindResource("CardSolid"); return; }
+            if (!GlassOn) { if (Material == "opaco") b.Background = (Brush)W.FindResource("CardSolid"); return; }
             b.Loaded += (s, e) => { if (!glassPanels.Contains(b)) glassPanels.Add(b); PlaceGlassSoon(); };
             b.Unloaded += (s, e) => glassPanels.Remove(b);
         }

@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)] [string]$Full,     # pacchetto completo da misurare
     [Parameter(Mandatory)] [string]$Report,   # file dei risultati (testo, una riga per misura)
     [int]$Runs = 5,
-    [int]$IdleSeconds = 30
+    [int]$IdleSeconds = 30,
+    [switch]$Attribute                        # also measure each effects quality on its own (launcher 2.0 and later)
 )
 $ErrorActionPreference = 'Stop'
 $name = [IO.Path]::GetFileNameWithoutExtension($Full)
@@ -34,6 +35,22 @@ $lines += "avvio_a_caldo_primo_fotogramma_ms_valori = $(($warm | ForEach-Object 
 $lines += "memoria_working_set_mb_mediana = $(Median ($warm | ForEach-Object { $_.working_set_mb }))"
 $lines += "memoria_privata_mb_mediana = $(Median ($warm | ForEach-Object { $_.private_mb }))"
 $lines += "cpu_prime_6_s_dopo_il_primo_fotogramma_ms_mediana = $(Median ($warm | ForEach-Object { $_.cpu_ms }))"
+
+# where the time and memory go: the same starts with each effects quality forced, to attribute the cost of the glass;
+# the version itself is measured above with its settings as they come (Automatica)
+$ini = Join-Path $root 'UserData\launcher.ini'
+if ($Attribute) {
+    $had = Test-Path $ini
+    $saved = if ($had) { Get-Content -LiteralPath $ini -Raw } else { '' }
+    foreach ($q in 'liquido', 'leggero', 'opaco') {
+        $kept = ($saved -split "`r?`n" | Where-Object { $_ -notmatch '^\s*material\s*=' }) -join "`n"
+        Set-Content -LiteralPath $ini -Value ($kept.TrimEnd() + "`nmaterial = $q`n") -NoNewline
+        $m = @(); for ($i = 0; $i -lt 3; $i++) { $m += Measure-Start }
+        $lines += "effetti_${q}_primo_fotogramma_ms_mediana = $(Median ($m | ForEach-Object { $_.first_frame_ms }))"
+        $lines += "effetti_${q}_working_set_mb_mediana = $(Median ($m | ForEach-Object { $_.working_set_mb }))"
+    }
+    if ($had) { Set-Content -LiteralPath $ini -Value $saved -NoNewline } else { Remove-Item -LiteralPath $ini }
+}
 
 # at rest: the window open on the Home, nobody touching it
 $p = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru

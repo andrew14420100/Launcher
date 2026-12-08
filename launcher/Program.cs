@@ -46,6 +46,8 @@ namespace GimzzyLauncher
                 MessageBox.Show("La cartella del launcher non è scrivibile:\n" + P.Root + "\n\n" + e.Message + "\n\nEstrai il pacchetto in una cartella tua (non in Programmi).", "GIMZZY Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
                 return 1;
             }
+            // the methods the last start compiled are compiled again on spare cores while this one runs (multicore JIT)
+            if (!cli) try { System.Runtime.ProfileOptimization.SetProfileRoot(P.Logs); System.Runtime.ProfileOptimization.StartProfile("avvio.jitprofile"); } catch (Exception e) { Log.W("jit profile: " + e.Message); }
             if (args.Length >= 2 && args[0] == "--selftest") return SelfTest.Run(args[1], args.Skip(2).ToArray());
             if (args.Length >= 1 && args[0] == "--engine-icon") { try { var r = EngineIcon.SyncNow(); Console.WriteLine((r ?? "unchanged") + " | " + EngineIcon.State()); return 0; } catch (Exception e) { Console.WriteLine("error: " + e.Message); return 2; } }
             if (args.Length >= 2 && args[0] == "--graphics-dump") { var text = SelfTest.GraphicsDump(args.Skip(2).ToArray()); File.WriteAllText(args[1], text, new UTF8Encoding(false)); return text.Contains("\nERRORE") ? 3 : 0; }

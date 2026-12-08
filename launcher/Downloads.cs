@@ -62,7 +62,7 @@ namespace GimzzyLauncher
                 if (luOn)
                 {
                     luTitle.Text = Custom.LauncherName + (luAvail != null ? " " + luAvail.Version : "");
-                    luText.Text = StatusText() + (DetailText() is string d && d.Length > 0 ? " · " + d : "");
+                    luText.Text = (luState == Lu.Downloading && dlPauseInGame && Run.Running ? "In pausa mentre giochi" : StatusText() + (DetailText() is string d && d.Length > 0 ? " · " + d : ""));
                     luBar.IsIndeterminate = luState != Lu.Downloading || luProgress == null;
                     if (luProgress != null) { luBar.Maximum = 100; luBar.Value = luProgress.Percent; }
                     luBar.Visibility = luState == Lu.Waiting ? Visibility.Collapsed : Visibility.Visible;
@@ -81,7 +81,12 @@ namespace GimzzyLauncher
             refresh();
             var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(400) };
             timer.Tick += (s, e) => refresh();
-            var page = PageOf("Download", "Pacchetti da scaricare e installare. Si scarica solo ciò che è cambiato, e puoi continuare a usare il launcher.", actPane, availCard);
+            var opts = Card("Opzioni di download", null,
+                Row("Velocità massima", "Utile se scarichi mentre qualcun altro usa la rete. Vale anche per un download già in corso.",
+                    Combo(new[] { ("0", "Senza limite"), ("50", "50 MB/s"), ("20", "20 MB/s"), ("5", "5 MB/s") }, Cfg["download_limit_mb", "0"], v => { Cfg["download_limit_mb"] = v; ReadDownloadOptions(); })),
+                Row("Metti in pausa mentre giochi", "Riprende da dove era rimasto quando chiudi il gioco.",
+                    Toggle(Cfg.Flag("download_pause_in_game", true), v => { Cfg.SetFlag("download_pause_in_game", v); ReadDownloadOptions(); })));
+            var page = PageOf("Download", "Pacchetti da scaricare e installare. Si scarica solo ciò che è cambiato, e puoi continuare a usare il launcher.", actPane, availCard, opts);
             if (page is FrameworkElement fe) { fe.Loaded += (s, e) => timer.Start(); fe.Unloaded += (s, e) => timer.Stop(); }
             return page;
         }

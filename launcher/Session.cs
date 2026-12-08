@@ -29,6 +29,7 @@ namespace GimzzyLauncher
         public string WritesNote { get; private set; }      // after the end: what was checked on disk
         public DateTime StateSince { get; private set; } = DateTime.Now;
         public event Action StateChanged;                   // raised on any thread
+        public event Action<double> FpsReported;            // each frame rate the engine writes to its log, on its reader thread
 
         public bool Running { get { var s = State; return s == RunState.Starting || s == RunState.Compiling || s == RunState.Running || s == RunState.Stopping; } }
         public bool Stopping => State == RunState.Stopping;
@@ -105,7 +106,7 @@ namespace GimzzyLauncher
             if (l.Contains("pipelines: every queued one is made")) { PipeLeft = 0; SetState(RunState.Running, ""); return; }
             if ((m = FpsRe.Match(l)).Success)
             {
-                double f; if (double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out f)) Fps = f;
+                double f; if (double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out f)) { Fps = f; try { FpsReported?.Invoke(f); } catch (Exception e) { Log.W("fps listener: " + e.Message); } }
                 var b = BeingMade.Match(l); if (b.Success) PipeLeft = int.Parse(b.Groups[1].Value);
                 if (PipeLeft > 0) { if (State != RunState.Compiling) SetState(RunState.Compiling, CompileText()); }
                 else SetState(RunState.Running, "");

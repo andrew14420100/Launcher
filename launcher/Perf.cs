@@ -26,6 +26,16 @@ namespace GimzzyLauncher
             public long RamUsed, RamTotal;
             public double Gpu = double.NaN;          // 0..1, busiest 3D engine summed per adapter
             public long VramUsed = -1;
+            public long GameBytes;                   // working set of the game's processes, when it runs
+        }
+
+        public static long WorkingSet(IEnumerable<int> pids)
+        {
+            long sum = 0;
+            foreach (var id in pids)
+                try { using (var p = Process.GetProcessById(id)) sum += p.WorkingSet64; }
+                catch (Exception e) when (e is ArgumentException || e is InvalidOperationException || e is System.ComponentModel.Win32Exception) { }
+            return sum;
         }
 
         [StructLayout(LayoutKind.Sequential)] struct FileTime { public uint Low, High; public ulong Value => ((ulong)High << 32) | Low; }
@@ -152,17 +162,35 @@ namespace GimzzyLauncher
             var topPane = new Pane(this, Mat.Lg, 26, LensSpec.Ready, .56) { Padding = new Thickness(22, 18, 22, 18), Child = top, Margin = new Thickness(0, 0, 0, 16) };
 
             var bGpu = PerfBar(); var bVram = PerfBar(); var bCpu = PerfBar(); var bRam = PerfBar();
+            var bFps = PerfBar(); var bGame = PerfBar();
+            var fpsRow = Row("Fotogrammi al secondo", "Riportati dal motore nel suo log, rispetto al limite impostato", bFps.root);
+            var gameRow = Row("Memoria del gioco", "Tutti i processi della sessione", bGame.root);
+            fpsRow.Visibility = gameRow.Visibility = Visibility.Collapsed;
             var detail = Card("Adesso", "Uso di ogni componente in questo momento",
+                fpsRow, gameRow,
                 Row("Scheda video", gpu == null ? null : gpu.Name + (gpu.Driver != null ? " · driver " + gpu.Driver : ""), bGpu.root),
                 Row("Memoria video", gpu != null && gpu.Vram > 0 ? Util.Size(gpu.Vram) + " dedicati" : null, bVram.root),
                 Row("Processore", hw == null ? null : hw.Cpu + " · " + hw.Cores + " core, " + hw.Threads + " thread", bCpu.root),
                 Row("Memoria di sistema", hw == null ? null : Util.Size(hw.Ram), bRam.root));
 
             var live = new LiveHw(); bool busy = false;
+            // the GPU's temperature from its driver (NVIDIA); the processor's is not readable without a kernel driver
+            var smi = gpu?.Vendor == "NVIDIA" ? new NvidiaSmi() : null;
+            string gpuPart = rGpu.part.Text;
             var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
             Action<LiveHw.Sample> show = s =>
             {
-                now.Text = Run.Running ? "In gioco" : "A riposo";
+                bool playing = Run.Running;
+                now.Text = playing ? (Run.Fps > 0 ? "In gioco · " + Math.Round(Run.Fps) + " FPS" : "In gioco") : "A riposo";
+                var t = smi?.Temperature;
+                rGpu.part.Text = t != null ? gpuPart + " · " + t + " °C" : gpuPart;
+                fpsRow.Visibility = gameRow.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
+                if (playing)
+                {
+                    double cap = double.TryParse(Options.Get("frame_rate"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var c) ? c : 60;
+                    bFps.set(Run.Fps > 0 ? Run.Fps / cap : double.NaN, Run.Fps > 0 ? Math.Round(Run.Fps) + " FPS" : "—");
+                    bGame.set(s.RamTotal > 0 && s.GameBytes > 0 ? (double)s.GameBytes / s.RamTotal : double.NaN, s.GameBytes > 0 ? Util.Size(s.GameBytes) : "—");
+                }
                 string Pct(double v) => double.IsNaN(v) ? "—" : Math.Round(v * 100) + "%";
                 rCpu.set(s.Cpu, Pct(s.Cpu)); bCpu.set(s.Cpu, Pct(s.Cpu));
                 double ram = s.RamTotal > 0 ? (double)s.RamUsed / s.RamTotal : double.NaN;
@@ -177,13 +205,15 @@ namespace GimzzyLauncher
             timer.Tick += (s, e) =>
             {
                 if (busy) return; busy = true;
-                Task.Run(() => live.Read()).ContinueWith(t => { busy = false; if (t.Status == TaskStatus.RanToCompletion && timer.IsEnabled) show(t.Result); }, TaskScheduler.FromCurrentSynchronizationContext());
+                var pids = Run.Running ? Run.TreePids() : null;
+                Task.Run(() => { var r = live.Read(); if (pids != null) r.GameBytes = LiveHw.WorkingSet(pids); return r; }).ContinueWith(t => { busy = false; if (t.Status == TaskStatus.RanToCompletion && timer.IsEnabled) show(t.Result); }, TaskScheduler.FromCurrentSynchronizationContext());
             };
-            var page = PageOf("Prestazioni e hardware", "Cosa sta facendo il PC. I valori si aggiornano ogni secondo, anche mentre il gioco è aperto.", topPane, detail);
+            var page = PageOf("Prestazioni e hardware", "Cosa sta facendo il PC. I valori si aggiornano ogni secondo, anche mentre il gioco è aperto.", topPane, detail, BenchCard(), BoosterCard(), EngineCard());
+            // readings only while the page is on screen: leaving it stops the timer, the counters and nvidia-smi
             if (page is FrameworkElement fe)
             {
-                fe.Loaded += (s, e) => { if (!timer.IsEnabled) { timer.Start(); Task.Run(() => live.Read()); } };
-                fe.Unloaded += (s, e) => { timer.Stop(); Task.Run(() => live.Dispose()); };
+                fe.Loaded += (s, e) => { if (!timer.IsEnabled) { timer.Start(); smi?.Start(); Task.Run(() => live.Read()); } };
+                fe.Unloaded += (s, e) => { timer.Stop(); smi?.Dispose(); Task.Run(() => live.Dispose()); };
             }
             return page;
         }
@@ -191,7 +221,7 @@ namespace GimzzyLauncher
         static string Gb(long bytes) { return (bytes / 1073741824.0).ToString(bytes >= 10L * 1073741824 ? "0" : "0.0", new System.Globalization.CultureInfo("it-IT")); }
 
         // .ring: 78 px, a 6 px track and the reading as an arc from the top, the value in the middle, name and part beside it
-        (FrameworkElement root, Action<double, string> set) PerfRing(string name, string part)
+        (FrameworkElement root, Action<double, string> set, TextBlock part) PerfRing(string name, string part)
         {
             var g = new Grid { Margin = new Thickness(0, 6, 16, 6) };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(78) }); g.ColumnDefinitions.Add(new ColumnDefinition());
@@ -209,7 +239,8 @@ namespace GimzzyLauncher
             g.Children.Add(box);
             var tx = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
             tx.Children.Add(new TextBlock { Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Ink });
-            tx.Children.Add(new TextBlock { Text = part, FontSize = 12.5, Foreground = Ink2, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) });
+            var partText = new TextBlock { Text = part, FontSize = 12.5, Foreground = Ink2, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
+            tx.Children.Add(partText);
             Grid.SetColumn(tx, 1); g.Children.Add(tx);
             Action<double, string> set = (v, text) =>
             {
@@ -220,7 +251,7 @@ namespace GimzzyLauncher
                 arcSeg.Point = new Point(size / 2 + rad * Math.Sin(a), size / 2 - rad * Math.Cos(a));
                 arcSeg.IsLargeArc = a > Math.PI;
             };
-            return (g, set);
+            return (g, set, partText);
         }
 
         // a 180 px bar with its value before it

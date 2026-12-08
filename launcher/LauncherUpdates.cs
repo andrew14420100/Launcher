@@ -30,6 +30,14 @@ namespace GimzzyLauncher
         LauncherManifest luAvail;
         DownloadProgress luProgress;
         bool luBusy, pkgBusy;
+        // Opzioni di download, read by the download's own thread
+        volatile bool dlPauseInGame = true; long dlLimit;
+        void ReadDownloadOptions()
+        {
+            long.TryParse(Cfg["download_limit_mb", "0"], out var mb);
+            System.Threading.Interlocked.Exchange(ref dlLimit, Math.Max(0, mb) * 1024 * 1024);
+            dlPauseInGame = Cfg.Flag("download_pause_in_game", true);
+        }
         DispatcherTimer luTimer;
         // Controls of the launcher card while the Updates page is open, updated in place.
         TextBlock luStatus, luDetail, luLatest, luLast; ProgressBar luBar; StackPanel luNotes; Button luInstall, luCheck;
@@ -51,6 +59,9 @@ namespace GimzzyLauncher
         void LauncherUpdatesStartup()
         {
             lu = new SelfUpdater(P.Root, AppInfo.LauncherVersion);
+            ReadDownloadOptions();
+            lu.MaxBytesPerSecond = () => dlLimit;
+            lu.Paused = () => dlPauseInGame && Run.Running;
             if (PostUpdateHealthFile != null)
             {
                 ConfirmLauncherUpdate();

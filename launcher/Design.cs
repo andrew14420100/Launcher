@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -110,11 +111,11 @@ namespace GimzzyLauncher
             ("configurazione automatica", "qualita"), ("qualit", "qualita"), ("schermo", "schermo"), ("anteprima", "schermo"), ("upscal", "upscaling"),
             ("immagini e icone", "aspetto"), ("icone", "aspetto"), ("colori", "aspetto"), ("immagine", "immagine"), ("memoria", "memoria"),
             ("driver", "driver"), ("controller", "controller"), ("tastiera", "mouse"), ("mouse", "mouse"), ("controlli", "controller"), ("audio", "audio"),
-            ("opzioni di avvio", "avv"), ("sessione", "avv"), ("port", "inst"), ("motore", "motoreupd"), ("launcher", "launcherupd"),
+            ("opzioni di download", "dlopt"), ("opzioni di avvio", "avv"), ("sessione", "avv"), ("port", "inst"), ("motore", "motoreupd"), ("launcher", "launcherupd"),
             ("dipendenze", "pacchetti"), ("componenti", "pacchetti"), ("sorgente", "pacchetti"), ("verifica", "stato"),
             ("monitoraggio", "comp"), ("compilazione", "comp"), ("shader", "comp"), ("pulizia", "pulizia"), ("posizione e spazio", "spazio"),
             ("salvataggi in uso", "inuso"), ("importa", "inuso"), ("salvataggi", "inuso"), ("backup", "ripristina"), ("ripristina", "repair"),
-            ("contenut", "files"), ("cartell", "cartelle"), ("file", "files"), ("report", "check"), ("log", "check"), ("sistema", "now"), ("adesso", "now"), ("pacchett", "pacchetti"),
+            ("contenut", "files"), ("cartell", "cartelle"), ("file", "files"), ("report", "check"), ("log", "check"), ("sistema", "now"), ("adesso", "now"), ("pacchett", "pacchetti"), ("benchmark", "bench"), ("booster", "booster"), ("performance engine", "perfeng"),
             ("suggeriment", "info"), ("comportamento", "gen"), ("nomi", "info"), ("licenze", "info"), ("novit", "novita"),
             ("modifiche", "repair"), ("fix", "repair"), ("azioni", "booster"), ("home", "aspetto"), ("sicurezza", "sicurezza"),
         };
@@ -160,7 +161,7 @@ namespace GimzzyLauncher
         // the game's live state: play control, title bar pill, status bar
         // =====================================================================================================
         readonly List<Action> runViews = new List<Action>();
-        Action runHandler; DispatcherTimer runTick; RunState lastShown = RunState.Ready;
+        Action runHandler; DispatcherTimer runTick; RunState lastShown = RunState.Ready; bool boostedPids;
         void SetupRunUi()
         {
             runHandler = () => W.Dispatcher.BeginInvoke(new Action(RefreshRun));
@@ -194,6 +195,8 @@ namespace GimzzyLauncher
         {
             var st = Run.State;
             if (st != RunState.Ready && !runTick.IsEnabled) runTick.Start();
+            // Game Booster: the engine's processes above normal priority, once they are all there
+            if ((st == RunState.Compiling || st == RunState.Running) && !boostedPids && Cfg.Flag("boost_prio", false)) { boostedPids = true; var pids = Run.TreePids(); Task.Run(() => Booster.Prioritise(pids)); }
             foreach (var u in runViews.ToList()) try { u(); } catch (Exception e) { Log.W("run view: " + e.Message); }
             UpdatePill();
             if (st != lastShown)
