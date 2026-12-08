@@ -46,7 +46,7 @@ namespace GimzzyLauncher
                     double side = ww >= 2300 ? 440 : ww >= 1700 ? 400 : 360;
                     root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(side) });
-                    hero.MaxWidth = 620; hero.Margin = new Thickness(0, 0, 24, 8); hero.VerticalAlignment = VerticalAlignment.Bottom;
+                    hero.MaxWidth = 620; hero.HorizontalAlignment = HorizontalAlignment.Left; hero.Margin = new Thickness(0, 0, 24, 8); hero.VerticalAlignment = VerticalAlignment.Bottom;
                     root.Children.Add(hero);
                     var col = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
                     stato.Margin = new Thickness(0, 0, 0, 14); tiles.Margin = new Thickness(0);
@@ -57,7 +57,7 @@ namespace GimzzyLauncher
                 {
                     // the hero takes the whole view (58 below it), then Stato and the tiles side by side (one column up to 1100 px)
                     var stack = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
-                    hero.MaxWidth = double.PositiveInfinity; hero.Margin = new Thickness(0, 0, 0, 58); hero.VerticalAlignment = VerticalAlignment.Bottom;
+                    hero.MaxWidth = double.PositiveInfinity; hero.HorizontalAlignment = HorizontalAlignment.Stretch; hero.Margin = new Thickness(0, 0, 0, 58); hero.VerticalAlignment = VerticalAlignment.Bottom;
                     stack.Children.Add(new Grid { MinHeight = Math.Max(0, root.ActualHeight - 58), Children = { hero } });
                     var below = new Grid { Margin = new Thickness(0, 6, 0, 64) };
                     stato.Margin = new Thickness(0); tiles.Margin = new Thickness(0);

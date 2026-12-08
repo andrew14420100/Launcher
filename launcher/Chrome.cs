@@ -227,6 +227,7 @@ namespace GimzzyLauncher
             var side = (Grid)W.FindName("Sidebar"); side.Width = railWidth;
             // compact: the brand keeps its mark (24 + 20 px), its name goes and the breadcrumb follows it
             ((ColumnDefinition)W.FindName("SideCol")).Width = new GridLength(compact ? 44 : railWidth + 14);
+            FitBrand();
             // .home: left rail + 14 + 52 (40 when compact), right and bottom 28 (40 from 1700 px); .stage: left rail + 14 + gap, top 64, right and bottom 14
             double edge = w >= 1700 ? 40 : 28;
             pageHost.Margin = current == "home" ? (w >= 1440 && h >= 820 ? new Thickness(14 + railWidth + (compact ? 40 : 52), 64, edge, edge) : new Thickness(14 + railWidth + (compact ? 40 : 52), 64, 16, 0)) : new Thickness(14 + railWidth + gap, 64, 14, 14);
@@ -356,6 +357,27 @@ namespace GimzzyLauncher
             brandText.Runs.Clear();
             brandText.Add(Custom.SidebarName, FontWeights.Bold, Ink, .08); // .brand b: .08em
             brandText.Add(" · Launcher", FontWeights.Normal, Ink2, .04);
+            FitBrand();
+        }
+        // a long game name never runs into the breadcrumb: " · Launcher" goes first, then the name is cut with an ellipsis
+        void FitBrand()
+        {
+            if (brandText == null) return;
+            double room = ((ColumnDefinition)W.FindName("SideCol")).Width.Value - 24 - 20 - 10 - 12;
+            if (room < 60) return;   // compact: only the mark shows
+            var name = Custom.SidebarName ?? "";
+            brandText.Runs.Clear();
+            brandText.Add(name, FontWeights.Bold, Ink, .08); brandText.Add(" · Launcher", FontWeights.Normal, Ink2, .04);
+            brandText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            if (brandText.DesiredSize.Width <= room) return;
+            brandText.Runs.Clear(); brandText.Add(name, FontWeights.Bold, Ink, .08);
+            brandText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            while (brandText.DesiredSize.Width > room && name.Length > 1)
+            {
+                name = name.Substring(0, name.Length - 1).TrimEnd();
+                brandText.Runs.Clear(); brandText.Add(name + "…", FontWeights.Bold, Ink, .08);
+                brandText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            }
         }
     }
 }

@@ -1071,7 +1071,9 @@ namespace GimzzyLauncher
             {
                 Show(p.key);
                 // the page enters with a transition (up to about 0.6 s): pump frames until it has settled, longer for pages that read files
-                int settle = p.key == "graphics" || p.key == "home" || p.key == "diag" || p.key == "fixes" || p.key == "saves" || p.key == "input" ? 2000 : 1000;
+                int settle = p.key == "graphics" || p.key == "home" || p.key == "diag" || p.key == "fixes" || p.key == "saves" || p.key == "input" || p.key == "perf" ? 2000 : 1000;
+                // the first page of a size is still in the window's opening (the Home reveals itself in stages): let it finish
+                if (p.key == Pages[0].key) settle = 5000;
                 for (var until = DateTime.Now.AddMilliseconds(settle); DateTime.Now < until; ) { Pump(); Thread.Sleep(30); }
                 Pump();
                 var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)W.ActualWidth, (int)W.ActualHeight, 96, 96, PixelFormats.Pbgra32);

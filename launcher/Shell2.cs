@@ -231,12 +231,17 @@ namespace GimzzyLauncher
                 foreach (var r in rel)
                 {
                     var p = Pages.FirstOrDefault(x => x.key == r); if (p.key == null) continue;
-                    var row = new Button { Style = (Style)W.FindResource("GhostButton"), HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(-8, 0, -8, 2), Padding = new Thickness(10, 8, 10, 8) };
+                    // .rel: icon, name and a chevron, left aligned; a quiet light under the pointer
+                    var row = new Button { Template = Bare, Cursor = Cursors.Hand, FocusVisualStyle = null, Margin = new Thickness(-10, 0, -10, 2), HorizontalAlignment = HorizontalAlignment.Stretch };
+                    var face = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 8, 10, 8), Background = Brushes.Transparent };
                     var g = new Grid(); g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); g.ColumnDefinitions.Add(new ColumnDefinition()); g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    g.Children.Add(new TextBlock { Text = p.glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 13, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) });
-                    var l = new TextBlock { Text = p.label, FontWeight = FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }; Grid.SetColumn(l, 1); g.Children.Add(l);
-                    var ch = new TextBlock { Text = "", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 10, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center }; Grid.SetColumn(ch, 2); g.Children.Add(ch);
-                    row.Content = g; var rr = r; row.Click += (s, e) => Show(rr);
+                    var icon = NavIcon.TryGetValue(p.key, out var ik) && Icons.Stroke.ContainsKey(ik) ? Icons.Draw(Icons.Stroke[ik], 15, Ink2, 1.8) : new TextBlock { Text = p.glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 13, Foreground = Ink2 };
+                    icon.VerticalAlignment = VerticalAlignment.Center; icon.Margin = new Thickness(0, 0, 12, 0); g.Children.Add(icon);
+                    var l = new TextBlock { Text = p.label, FontSize = 13.5, Foreground = Ink, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }; Grid.SetColumn(l, 1); g.Children.Add(l);
+                    var ch = Icons.Draw(Icons.Stroke["expand"], 12, Ink3, 2); ch.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(ch, 2); g.Children.Add(ch);
+                    face.Child = g; row.Content = face; var rr = r; row.Click += (s, e) => Show(rr);
+                    row.MouseEnter += (s, e) => face.Background = Frozen("#0FFFFFFF"); row.MouseLeave += (s, e) => face.Background = Brushes.Transparent;
+                    AutomationProps(row, p.label);
                     body.Children.Add(row);
                 }
             }
