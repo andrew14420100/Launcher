@@ -21,6 +21,8 @@ namespace GimzzyLauncher
             var body = new StackPanel();
             if (!preview.GimzzyShaders) body.Children.Add(Check(preview.BlockReason == null, preview.BlockReason == null ? "Struttura mod riconosciuta" : "Installazione automatica non disponibile",
                 preview.BlockReason ?? (preview.Files.Length + " file di dati da copiare in mods/ accanto all’eseguibile della copia di avvio.")));
+            if (preview.HasNativeProgram && !preview.GimzzyShaders)
+                body.Children.Add(T("Lo ZIP contiene un programma o un componente nativo. Il launcher lo conserva per consultare i documenti.", "Muted"));
             if (preview.GimzzyShaders) body.Children.Add(Check(true, "Shader sostitutivi per GIMZZY incluso", "Si applicano in una cartella separata al lancio."));
             var documents = preview.Instructions.Keys.ToArray();
             if (documents.Length > 0)
@@ -45,9 +47,10 @@ namespace GimzzyLauncher
             else ShowDialog("Importa mod ZIP", preview.Name, view, 760,
                 ("Salva nella libreria", "PrimaryButton", () => PortAction(() => ports.ImportMod(path, preview), imported =>
                 {
-                    QuickMod = Path.GetFileName(imported);
+                    bool supported = Cfg["quick_port"].Length == 0 ? preview.GimzzyShaders : preview.BlockReason == null;
+                    if (supported) QuickMod = Path.GetFileName(imported);
                     Show("home");
-                    Toast("Mod salvata nella libreria.");
+                    Toast(supported ? "Mod salvata e selezionata." : "Pacchetto salvato nella libreria. Attivazione non disponibile per il port selezionato.");
                 })), close);
         }
     }

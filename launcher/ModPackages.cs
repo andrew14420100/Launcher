@@ -15,6 +15,7 @@ namespace GimzzyLauncher
         public string Layout;
         public string BlockReason;
         public bool GimzzyShaders;
+        public bool HasNativeProgram;
         public string[] Files;
         public Dictionary<string, string> Instructions;
     }
@@ -83,7 +84,9 @@ namespace GimzzyLauncher
             var validLayout = files.Length != 0 && files.All(e => e.FullName.StartsWith(prefix + "mods/", StringComparison.OrdinalIgnoreCase));
             string reason = !validLayout ? "Per l’avvio automatico il pacchetto deve contenere i dati sotto mods/." :
                 files.Any(e => !ModAssets.Contains(Path.GetExtension(e.Name))) ? "Il pacchetto include tipi di file che questa modalità non applica." : null;
-            return new ModPreview { Layout = prefix, BlockReason = reason, GimzzyShaders = IsShaderPack(files), Instructions = instructions,
+            return new ModPreview { Layout = prefix, BlockReason = reason, GimzzyShaders = IsShaderPack(files),
+                HasNativeProgram = files.Any(e => new[] { ".exe", ".dll", ".asi", ".sys" }.Contains(Path.GetExtension(e.Name), StringComparer.OrdinalIgnoreCase)),
+                Instructions = instructions,
                 Files = files.Select(e => e.FullName).ToArray() };
         }
 

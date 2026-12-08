@@ -157,7 +157,7 @@ namespace GimzzyLauncher
             var executableMod = Path.Combine(root, "executable-mod.zip");
             using (var zip = ZipFile.Open(executableMod, ZipArchiveMode.Create)) zip.CreateEntry("mods/demo/loader.dll");
             var blocked = manager.InspectMod(executableMod);
-            Assert(blocked.BlockReason != null, "DLL della mod respinta");
+            Assert(blocked.BlockReason != null && blocked.HasNativeProgram && !blocked.GimzzyShaders, "Componente nativo distinto dagli shader");
             using (var zip = ZipFile.OpenRead(executableMod))
                 Reject<InvalidDataException>(() => PortManager.ApplyMod(modSandbox, zip));
             Reject<InvalidDataException>(() => manager.Identify(one));
