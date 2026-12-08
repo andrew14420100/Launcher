@@ -195,9 +195,9 @@ namespace Launcher.Tests
             var e = Assert.Throws<PackageException>(() => r.Install(zip, sha, prop, null, null, () => true, null));
             Assert.Equal(ProblemKind.Busy, e.Kind);
             Assert.Equal("0.5.0", new PortRegistry(f.Root).Load().Find("larp").Version);
-            // the engine file locked during the swap: the installer rolls back to 0.5.0
-            var exe = Path.Combine(r.BinOf(p), "version.ini");
-            using (new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.None))
+            // a file of the engine held open by another program (readable, not replaceable): the swap fails and 0.5.0 comes back
+            var held = Path.Combine(r.BinOf(p), "version.ini");
+            using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 if (Environment.OSVersion.Platform != PlatformID.Win32NT) return; // file locks only bind on Windows
                 Assert.Throws<PackageException>(() => r.Install(zip, sha, prop, null, null, () => false, null));
