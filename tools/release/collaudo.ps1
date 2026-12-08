@@ -45,6 +45,29 @@ if (Test-Path (Join-Path $root 'UserData\Salvataggi')) {
     $left = Get-ChildItem (Join-Path $root 'UserData\Salvataggi') -Recurse -File
     if ($left) { throw "Il self-test ha lasciato salvataggi di prova: $($left.Count) file" }
 }
+# A normal start of the window, as a user double-clicking it: it must open, settle and stay up without errors.
+$log = Join-Path $root 'UserData\logs\launcher.log'
+$seen = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
+$p = Start-Process -FilePath $exes[0] -WorkingDirectory $root -PassThru
+$until = (Get-Date).AddSeconds(90); $fresh = ''
+function Read-Fresh { if (-not (Test-Path $log)) { return '' }
+    $s = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite,Delete')
+    try { [void]$s.Seek($(if ($s.Length -ge $seen) { $seen } else { 0 }), 'Begin'); (New-Object IO.StreamReader($s)).ReadToEnd() } finally { $s.Dispose() } }
+while (-not $p.HasExited -and (Get-Date) -lt $until) {
+    $fresh = Read-Fresh
+    if ($fresh -match 'ui ready in (\d+) ms') { break }
+    Start-Sleep -Milliseconds 300
+}
+if ($fresh -match 'ui ready in (\d+) ms') { Write-Host "Finestra pronta in $($Matches[1]) ms"; Start-Sleep -Seconds 15; $fresh = Read-Fresh }
+$alive = -not $p.HasExited
+if ($alive) { [void]$p.CloseMainWindow(); if (-not $p.WaitForExit(15000)) { $p.Kill() } }
+$faults = @($fresh -split "`r?`n" | Where-Object { $_ -match '^\S+ \S+\s+(ui error|start|unhandled): ' })
+if (-not $alive -or $fresh -notmatch 'ui ready in' -or $faults.Count) {
+    Write-Host '== registro dell''avvio'; Write-Host $fresh
+    throw "Avvio normale della finestra non riuscito (aperta: $alive, errori: $($faults.Count))"
+}
+Write-Host 'Avvio normale della finestra riuscito, nessun errore in 15 s di funzionamento'
+
 # The updater's restart after an update must confirm the new version even where the engine is missing:
 # otherwise the previous version is put back and downloads the same update again, round and round.
 $bare = Join-Path $env:RUNNER_TEMP 'Cartella senza motore'

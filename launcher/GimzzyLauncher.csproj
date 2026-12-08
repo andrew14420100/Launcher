@@ -10,7 +10,8 @@
     <ApplicationIcon>..\tools\gimzzy.ico</ApplicationIcon>
     <EnableDefaultItems>false</EnableDefaultItems>
     <DebugType>none</DebugType>
-    <WarningLevel>3</WarningLevel>
+    <WarningLevel>4</WarningLevel>
+    <WarningsAsErrors>CS0649</WarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />

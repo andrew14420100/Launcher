@@ -137,6 +137,7 @@ namespace GimzzyLauncher
         {
             var it = new RailItem { Key = key };
             var rb = new RadioButton { Template = Bare, GroupName = "nav", Tag = key, Height = 40, Cursor = Cursors.Hand, FocusVisualStyle = null, Background = Brushes.Transparent };
+            it.Button = rb;
             var root = new Grid { Background = Brushes.Transparent, RenderTransformOrigin = new Point(.5, .5), RenderTransform = new ScaleTransform() };
             it.Hover = new Border { CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(Color.FromArgb(0, 255, 255, 255)) };
             root.Children.Add(it.Hover);
