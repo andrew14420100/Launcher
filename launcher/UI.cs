@@ -473,8 +473,7 @@ namespace GimzzyLauncher
                 pipelinesAtStart = -1;
                 try { var b = Saves.AutoBackup(Saves.TitleOf(Game)); if (b != null) Log.W("saves auto backup before launch: " + System.IO.Path.GetFileName(b.File)); }
                 catch (Exception e) { Log.W("saves auto backup: " + e.Message); }
-                // the chosen game icons go into the engine's executable first (only when something changed)
-                try { var ir = EngineIcon.SyncNow(); if (ir != null) Log.W("engine icon before launch: " + ir); } catch (Exception e) { Log.W("engine icon: " + e.Message); }
+
                 Run.Start(Game, Cfg, Resolution, shaderFolder);
                 Toast("Avvio del gioco…", "info");
                 StopAmbient();
@@ -690,10 +689,14 @@ namespace GimzzyLauncher
                     Info("Configurazione applicata", "• " + string.Join("\n• ", done)); Show("graphics");
                 }, true, "")));
 
+            var extendedFps = Options.SupportsExtendedFrameRates(Updater.Installed().version);
+            var frameRates = extendedFps
+                ? new[] { ("default", "Dal menu F10") }.Concat(Enumerable.Range(30, 115).Select(fps => (fps.ToString(), fps + " FPS")))
+                : new[] { ("30", "30 FPS"), ("40", "40 FPS"), ("60", "60 FPS") };
             var screen = Card("Schermo", "Risoluzione, modalità finestra e limite dei fotogrammi.",
                 Row("Risoluzione", "Usata all'avvio (prevale su quella del menu F10).", Combo(new[] { ("default", "Dal gioco / menu F10") }.Concat(Sizes.Select(x => (x, x.Replace("x", " × ")))), Resolution, v => Cfg["resolution"] = v)),
                 S("fullscreen"),
-                O("frame_rate", new[] { ("30", "30 FPS"), ("40", "40 FPS"), ("60", "60 FPS") }, "Limite FPS", "Fotogrammi al secondo che il gioco cerca di mantenere (prevale sul menu F10)."),
+                O("frame_rate", frameRates.ToArray(), "Limite FPS", "Fotogrammi al secondo che il gioco cerca di mantenere (prevale sul menu F10)."),
                 S("sync_interval"));
             var up = Card("Upscaling e generazione dei fotogrammi", "Le stesse opzioni del menu F10 nel gioco: le modifiche fatte lì compaiono anche qui.",
                 S("upscaler"), S("upscaler_mode"), S("upscaler_sharpening"),
@@ -1011,11 +1014,11 @@ namespace GimzzyLauncher
                     result.Children.Add(Buttons(Btn("Scarica e installa " + r.version, () =>
                     {
                         if (Run.Running) { Error("Gioco in esecuzione", "Chiudi il gioco prima di aggiornare."); return; }
-                        if (pkgBusy || luBusy) { Toast("Un'installazione è già in corso", "info"); return; }
+                        if (pkgBusy || luBusy || fixBusy || GimzzyFix.FixSystem.HasPending(FixHomeOf()) || ports.IsRunning) { Toast("Attendi che il gioco o le altre operazioni finiscano.", "info"); return; }
                         prog.Visibility = Visibility.Visible; prog.Value = 0; prog.Maximum = 100; pkgBusy = true;
                         var report = PkgReporter();
                         Bg(() => { var f = Updater.Download(r, src, p => prog.Dispatcher.BeginInvoke(new Action(() => prog.Value = p)), CancellationToken.None); return Updater.Install(f, r.sha256, r, report); },
-                            b => { pkgBusy = false; PkgDone(); prog.Visibility = Visibility.Collapsed; Info("Aggiornamento completato", "GIMZZY " + r.version + " è installato. Backup della versione precedente: " + System.IO.Path.GetFileName(b.BackupDir) + ".\nSalvataggi, impostazioni, shader, cache e personalizzazioni non sono stati toccati."); Show("updates"); FixAfterUpdate(); },
+                            b => { pkgBusy = false; PkgDone(); prog.Visibility = Visibility.Collapsed; Info("Aggiornamento completato", "GIMZZY " + r.version + " è installato. Backup della versione precedente: " + System.IO.Path.GetFileName(b.BackupDir) + ".\nSono in uso i file e i valori dello ZIP. Salvataggi e cache sono protetti."); Show("updates"); FixAfterUpdate(); },
                             ex => { pkgBusy = false; PkgDone(); prog.Visibility = Visibility.Collapsed; PackageError(ex); });
                     }, true, "")));
             };
@@ -1045,7 +1048,7 @@ namespace GimzzyLauncher
                     Btn("Ripristina", () => Ask("Ripristinare la versione " + bb.version + "?", "La versione attuale viene salvata in un nuovo backup prima del ripristino. Salvataggi, cache e impostazioni non vengono toccati.",
                         ("Ripristina", true, () => Bg(() => { Updater.Restore(bb.dir); return true; }, _ => { Info("Ripristino completato", "È di nuovo installata la versione " + bb.version + "."); Show("updates"); FixAfterUpdate(); }, ex => PackageError(ex))), ("Annulla", false, null)), false, "")));
             }
-            var back = Card("Backup e ripristino del motore", "Copie di bin\\ e dei file del pacchetto che un aggiornamento ha sostituito.", bl,
+            var back = Card("Backup e ripristino del motore", "Copie del motore e delle impostazioni sostituite dal pacchetto.", bl,
                 Buttons(Btn("Crea backup ora", () => Bg(() => Updater.Backup("manuale"), d => { Toast("Backup creato"); Show("updates"); }), false, ""), Btn("Apri cartella backup", () => Open(P.Backups), false, "")));
             return PageOf("Aggiornamenti", "Gestisci gli aggiornamenti del launcher e le versioni dei motori.", LauncherCard(), EngineCard(source, prog, result), back);
         }

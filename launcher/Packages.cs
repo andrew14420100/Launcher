@@ -292,17 +292,9 @@ namespace GimzzyLauncher.Packaging
         public string Updates => Path.Combine(UserData, "updates");
         public string OptionsIni => Path.Combine(Root, "options.ini");
 
-        // Folders of bin\ that hold third-party add-ons the user put there: carried over to the new engine.
-        public static readonly string[] KeepInBin = { "mfg", "ultrawide" };
-        // Top-level names a package never writes: the user's data and the launcher itself (updated from GitHub).
-        public static readonly string[] Protected = { "UserData", "cache", "Game", "GIMZZY Launcher.exe", "GIMZZY Updater.exe", "APPLICA-FIX.exe" };
-        // Settings files at the top: kept as the user left them (options.ini gets only the keys it lacks).
-        public static bool IsUserConfig(string rel)
-        {
-            if (rel.Contains("/")) return false;
-            var ext = Path.GetExtension(rel).ToLowerInvariant();
-            return ext == ".ini" || ext == ".cfg" || ext == ".json" || ext == ".toml" || rel.Equals("game-dir.txt", StringComparison.OrdinalIgnoreCase) || rel.Equals("cache-dir.txt", StringComparison.OrdinalIgnoreCase);
-        }
+        // Paths owned by the user or updated by the launcher updater.
+        public static readonly string[] Protected = { "UserData", "cache", "Game", "data", "saves", "Salvataggi",
+            "game-dir.txt", "cache-dir.txt", "GIMZZY Launcher.exe", "GIMZZY Updater.exe", "APPLICA-FIX.exe" };
     }
 
     // What the archive is and what installing it would do: shown to the user before anything changes.
@@ -540,8 +532,6 @@ namespace GimzzyLauncher.Packaging
     {
         public string BackupDir, Version, PreviousVersion;
         public int BinFiles, RootFiles, EmptyDirs;
-        public List<string> KeptUserFiles = new List<string>();
-        public List<string> AddedOptions = new List<string>();
     }
 
     // The install itself: one transaction. Nothing in the install folder changes until the whole archive has been
@@ -614,7 +604,7 @@ namespace GimzzyLauncher.Packaging
                 var larpHash = Sha256Text.OfFile(Path.Combine(stagedBin, "larp.exe"));
                 if (!File.Exists(Path.Combine(stagedBin, "version.ini")))
                     File.WriteAllText(Path.Combine(stagedBin, "version.ini"), "; Scritto dal launcher all'installazione: il pacchetto non ne conteneva uno.\r\nversion = " + result.Version +
-                        "\r\nbuild = " + Path.GetFileName(plan.Zip) + " (SHA-256 " + plan.Sha256.Substring(0, 16) + "…)\r\nfeatures = \r\n", new UTF8Encoding(false));
+                        "\r\nbuild = " + Path.GetFileName(plan.Zip) + " (SHA-256 " + plan.Sha256.Substring(0, 16) + "…)\r\nfeatures = " + string.Join(", ", plan.Features) + "\r\n", new UTF8Encoding(false));
                 if (!File.Exists(Path.Combine(stagedBin, "manifest.sha256"))) WriteManifest(stagedBin);
                 ct.ThrowIfCancellationRequested();
 
@@ -630,8 +620,6 @@ namespace GimzzyLauncher.Packaging
                     foreach (var f in plan.RootFiles)
                     {
                         var src = Path.Combine(staging, "root", f.rel.Replace('/', Path.DirectorySeparatorChar));
-                        if (f.rel.Equals("options.ini", StringComparison.OrdinalIgnoreCase)) { result.AddedOptions.AddRange(tx.MergeOptions(src)); continue; }
-                        if (InstallLayout.IsUserConfig(f.rel) && File.Exists(Path.Combine(L.Root, f.rel))) { result.KeptUserFiles.Add(f.rel); continue; }
                         tx.PutFile(src, f.rel);
                     }
                     // 4. The installed engine must be the one that was checked.
@@ -743,7 +731,7 @@ namespace GimzzyLauncher.Packaging
             readonly List<string> created = new List<string>();
             public Transaction(InstallLayout l, string backupDir, Action<string> lg) { L = l; backup = backupDir; log = lg; }
 
-            public void SwapBin(string newBin, bool keepAddOns = true)
+            public void SwapBin(string newBin)
             {
                 var oldBin = Path.Combine(backup, "bin");
                 bool had = Directory.Exists(L.Bin);
@@ -754,12 +742,7 @@ namespace GimzzyLauncher.Packaging
                 }
                 else undo.Add(() => { if (Directory.Exists(L.Bin)) Directory.Delete(L.Bin, true); });
                 Retry(() => Directory.Move(newBin, L.Bin), "mettere al suo posto il nuovo bin\\");
-                if (had && keepAddOns)
-                    foreach (var keep in InstallLayout.KeepInBin)
-                    {
-                        var from = Path.Combine(oldBin, keep);
-                        if (Directory.Exists(from) && !Directory.Exists(Path.Combine(L.Bin, keep))) CopyDir(from, Path.Combine(L.Bin, keep));
-                    }
+
             }
 
             public void EnsureDir(string rel)
@@ -802,32 +785,6 @@ namespace GimzzyLauncher.Packaging
                 undo.Add(() => File.Copy(keep, dst, true));
             }
 
-            // options.ini stays the user's: only keys the new package adds are appended, with their comments.
-            public List<string> MergeOptions(string src)
-            {
-                if (!File.Exists(L.OptionsIni)) { PutFile(src, "options.ini"); return new List<string>(); }
-                var mine = File.ReadAllLines(L.OptionsIni).ToList();
-                var keys = new HashSet<string>(mine.Select(KeyOf).Where(k => k != null), StringComparer.OrdinalIgnoreCase);
-                var add = new List<string>(); var added = new List<string>(); var comments = new List<string>();
-                foreach (var l in File.ReadAllLines(src))
-                {
-                    var t = l.TrimStart();
-                    if (t.StartsWith(";") || t.StartsWith("#")) { comments.Add(l); continue; }
-                    var k = KeyOf(l);
-                    if (k != null && !keys.Contains(k)) { add.AddRange(comments); add.Add(l); added.Add(k); keys.Add(k); }
-                    comments.Clear();
-                }
-                if (add.Count == 0) return added;
-                var tmp = Path.Combine(backup, "options.new.ini");
-                File.WriteAllLines(tmp, mine.Concat(new[] { "", "; Opzioni aggiunte dal pacchetto " + DateTime.Now.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) }).Concat(add), new UTF8Encoding(false));
-                PutFile(tmp, "options.ini");
-                File.Delete(tmp);
-                return added;
-            }
-            static string KeyOf(string line)
-            {
-                var m = Regex.Match(line, @"^\s*([A-Za-z0-9_]+)\s*="); return m.Success ? m.Groups[1].Value : null;
-            }
 
             public void Commit(string version, PackagePlan plan, string stamp)
             {

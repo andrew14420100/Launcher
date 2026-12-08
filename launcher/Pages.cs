@@ -257,8 +257,6 @@ namespace GimzzyLauncher
             var home = FixHomeOf();
             Bg(() =>
             {
-                // an engine replaced by an update, a fix or a restore gets the chosen game icons again
-                try { var ir = EngineIcon.SyncNow(); if (ir != null) Log.W("engine icon at start: " + ir); } catch (Exception e) { Log.W("engine icon: " + e.Message); }
                 var info = Engine();
                 var known = home.Get("engine_sha");
                 bool changed = known.Length > 0 && info.Sha256 != null && known != info.Sha256;
@@ -271,8 +269,7 @@ namespace GimzzyLauncher
             {
                 if (r.pending != null) { engineInfo = null; Toast("Completata l'operazione sui fix rimandata alla chiusura del gioco"); }
                 if (!r.changed) return;
-                if (home.Get("auto", "off") == "on") { Toast("Nuovo motore " + r.Version + ": verifica e applicazione automatica dei fix"); StartFixJob(true); }
-                else Toast("Nuovo motore " + r.Version + " rilevato: verifica i fix in Gestione Fix");
+                Toast("Nuovo motore " + r.Version + " rilevato: verifica i fix in Gestione Fix");
             }, ex => Log.W("fix startup: " + ex.Message));
         }
         void AfterEngineExit()
@@ -289,15 +286,14 @@ namespace GimzzyLauncher
             engineInfo = null;
             var home = FixHomeOf();
             try { var info = Engine(); if (info.Sha256 != null) home.Set("engine_sha", info.Sha256); } catch { }
-            if (home.Get("auto", "off") == "on") StartFixJob(true);
         }
-        void StartFixJob(bool auto)
+        void StartFixJob()
         {
             if (fixBusy) { Toast("Un'operazione sui fix è già in corso"); return; }
             var home = FixHomeOf(); var c = Cat;
             fixBusy = true; fixCts = new CancellationTokenSource(); var ct = fixCts.Token;
             lock (fixLog) fixLog.Clear();
-            FixSay(auto ? "Verifica e applicazione automatica dopo l'aggiornamento." : "Applicazione di tutti i fix compatibili.");
+            FixSay("Applicazione di tutti i fix compatibili.");
             if (current == "fixes") Show("fixes");
             Task.Run(() =>
             {
@@ -382,7 +378,7 @@ namespace GimzzyLauncher
                         try { saveSrc(); } catch (Exception e) { Error("Sorgente non valido", e.Message); return; }
                         if (FixSystem.Cargo() == null) { Error("Compilatore non trovato", "Per applicare i fix serve Rust (cargo) installato su questo PC: https://rustup.rs. Gli interruttori e le personalizzazioni funzionano anche senza."); return; }
                         Ask("Applicare i fix compatibili?", "Il sorgente viene copiato in UserData\\fix\\work, i fix compatibili applicati alla copia e il motore compilato (alcuni minuti). Il motore installato viene sostituito solo se la compilazione riesce, dopo un backup. Impostazioni grafiche, salvataggi, shader, cache e personalizzazioni non vengono toccati.",
-                            ("Applica", true, () => StartFixJob(false)), ("Annulla", false, null));
+                            ("Applica", true, () => StartFixJob()), ("Annulla", false, null));
                     }, true, ""),
                     Btn("Importa pacchetto Fix…", () =>
                         Ask("Importa pacchetto Fix", "Un pacchetto è un archivio ZIP o una cartella con un file .gfix (anche il vecchio GIMZZY-FIX-DA-CONDIVIDERE, che viene riconosciuto ma i suoi script non vengono eseguiti).",
@@ -393,7 +389,6 @@ namespace GimzzyLauncher
                     Btn("Ripristina versione originale", () => Ask("Ripristinare la versione originale?", "Torna il motore della build com'era prima di qualsiasi fix applicato da qui (il motore attuale viene salvato prima).",
                         ("Ripristina", true, () => Bg(() => FixSystem.Restore(home, true), m => { engineInfo = null; Info("Ripristino", m); Show("fixes"); })), ("Annulla", false, null)), false, ""),
                     fixBusy ? Btn("Interrompi", () => { fixCts?.Cancel(); Toast("Interruzione richiesta"); }, false, "") : null),
-                Row("Dopo ogni aggiornamento", "Verifica e applica automaticamente i fix compatibili quando il motore cambia.", Toggle(home.Get("auto", "off") == "on", v => home.Set("auto", v ? "on" : "off"))),
                 busy, fixLogBox,
                 Buttons(Btn("Apri log", () => { if (File.Exists(home.LogFile)) Open(home.LogFile); else Toast("Nessun log"); }, false, ""), Btn("Apri cartella fix", () => { Directory.CreateDirectory(home.Dir); Open(home.Dir); }, false, "")));
 

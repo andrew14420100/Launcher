@@ -19,7 +19,7 @@ Ci sono due aggiornamenti indipendenti.
           bin/version.ini         consigliato: version=3.0.0, build=..., features=...
           bin/...                 tutto il resto del motore, anche cartelle vuote
           change-cache.cmd        file nella radice: aggiunti o aggiornati
-          options.ini             unito: si aggiungono solo le opzioni nuove
+          options.ini             sostituito dal file dello ZIP, se presente
           CHANGES.txt             mostrato come elenco delle novita'
    b) solo cartella bin (formato dei pacchetti 0.x), oppure il contenuto di bin
       senza la cartella.
@@ -27,10 +27,10 @@ Ci sono due aggiornamenti indipendenti.
    Versione del pacchetto, in ordine: bin\version.ini, VERSION o version.txt, nome
    della cartella contenitore, nome del file ZIP.
 
-   Sempre conservati: UserData (salvataggi, impostazioni, personalizzazioni), cache
-   (cache shader), Game, bin\mfg, bin\ultrawide, le configurazioni gia' presenti
-   nella radice, gli eseguibili del launcher. Le voci del pacchetto che li
-   toccherebbero vengono ignorate e mostrate prima dell'installazione.
+   Sempre conservati: UserData (salvataggi, impostazioni personali), cache
+   shader, file del gioco e gli eseguibili del launcher. bin viene sostituita
+   con quella dello ZIP, e i file della radice forniti dallo ZIP sostituiscono
+   quelli corrispondenti. I fix non vengono riapplicati automaticamente.
 
    Rifiutati: hash diverso dall'originale, percorsi assoluti o con .., collegamenti
    simbolici, nomi riservati di Windows, voci duplicate, file di gioco (.rpf, .xvd,

@@ -2,7 +2,7 @@
 
 Copia di lavoro del sorgente WPF 1.3.4 per Windows. **Home → Avvio rapido** riunisce i selettori di port e mod, l’importazione da ZIP e il controllo di compatibilità. La scelta del port è persistente, così come la scelta della mod per ciascun port. Il pulsante di avvio usa la selezione corrente. La gestione del motore GIMZZY incluso rimane disponibile negli aggiornamenti e il port locale si può usare sugli ZIP senza fonti configurate.
 
-In Home scegli il port e la mod dai due selettori. **Disattiva mod** seleziona Nessuna mod per il port attivo. **Aggiorna GIMZZY da ZIP…** è disponibile in Home e in Aggiornamenti. Riconosce i metadati GIMZZY, mostra la versione e chiede conferma prima di installare con backup e rollback. Non richiede di incollare uno SHA-256. L’hash calcolato localmente serve a rilevare modifiche allo ZIP dopo l’anteprima.
+In Home scegli il port e la mod dai due selettori. **Disattiva mod** seleziona Nessuna mod per il port attivo. **Aggiorna GIMZZY da ZIP…** è disponibile in Home e in Aggiornamenti. Riconosce i metadati GIMZZY, mostra la versione e chiede conferma prima di installare con backup e rollback. Se lo ZIP contiene options.ini, il launcher usa quel file integralmente. La directory bin viene sostituita. I fix si applicano su richiesta in Gestione Fix. Salvataggi, cache e percorsi personali restano protetti. Non richiede di incollare uno SHA-256. L’hash calcolato localmente serve a rilevare modifiche allo ZIP dopo l’anteprima.
 
 ## Importazione locale
 

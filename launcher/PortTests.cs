@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -49,12 +50,48 @@ namespace GimzzyLauncher
             try
             {
                 Check(root);
-                var realZip = gimzzyZip == null ? "" : " Pacchetto GIMZZY riconosciuto: " + Updater.InspectLocalGimzzy(gimzzyZip).Version + ".";
+                var realZip = gimzzyZip == null ? "" : " " + CheckGimzzyInstall(root, gimzzyZip);
                 File.WriteAllText(result, "PASS: shader GIMZZY isolati, compatibilità Windows e versione facoltativa, ZIP mod e istruzioni, ZIP locale senza fonti, SHA-256 indipendente, fonte sconosciuta, firme valide e non valide, ZIP ostili, installazione isolata, aggiornamento per provider e rollback." + realZip);
                 return 0;
             }
             catch (Exception ex) { File.WriteAllText(result, ex.ToString()); return 1; }
             finally { Directory.Delete(root, true); }
+        }
+
+        static string CheckGimzzyInstall(string root, string zip)
+        {
+            var installation = new InstallLayout(Path.Combine(root, "gimzzy-install"));
+            var plan = Updater.InspectLocalGimzzy(zip);
+            Directory.CreateDirectory(installation.Bin);
+            Directory.CreateDirectory(installation.UserData);
+            File.WriteAllText(installation.OptionsIni, "frame_rate = 144");
+            File.WriteAllText(Path.Combine(installation.Bin, "larp.exe"), "old engine test");
+            File.WriteAllText(Path.Combine(installation.Bin, "old-patch.dat"), "old patch test");
+            var userData = Path.Combine(installation.UserData, "saved-state.txt");
+            File.WriteAllText(userData, "keep user data");
+            Assert(Options.Validate(new IniFile(installation.OptionsIni), "4.0.4") == null, "144 FPS accettati da GIMZZY 4");
+            var installed = PackageInstaller.Install(zip, plan.Sha256, installation, () => false, veto: Updater.LocalGimzzyProblem);
+            Assert(File.ReadAllText(userData) == "keep user data", "UserData protetta");
+            Assert(!File.Exists(Path.Combine(installation.Bin, "old-patch.dat")), "Patch precedente rimossa da bin");
+            using (var z = PackageInstaller.OpenZip(zip))
+            {
+                var files = PackageInstaller.Prepare(zip, z);
+                foreach (var file in files.BinFiles.Concat(files.RootFiles))
+                {
+                    bool isBin = files.BinFiles.Contains(file);
+                    var destination = Path.Combine(isBin ? installation.Bin : installation.Root, file.rel);
+                    using (var input = file.item.Entry.Open())
+                    using (var sha = SHA256.Create())
+                    {
+                        var expected = BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "");
+                        Assert(Sha256Text.Same(expected, Sha256Text.OfFile(destination)), "File dal pacchetto diverso: " + file.rel);
+                    }
+                }
+            }
+            PackageInstaller.Restore(installed.BackupDir, installation);
+            Assert(File.ReadAllText(installation.OptionsIni) == "frame_rate = 144" &&
+                File.Exists(Path.Combine(installation.Bin, "old-patch.dat")), "Rollback di impostazioni e bin");
+            return "GIMZZY " + installed.Version + " installato in una copia di prova: file identici allo ZIP, backup e ripristino verificati.";
         }
 
         static void Check(string root)

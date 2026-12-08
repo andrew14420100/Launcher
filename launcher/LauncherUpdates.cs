@@ -381,6 +381,7 @@ namespace GimzzyLauncher
 
         void ImportGimzzyUpdate()
         {
+            if (fixBusy || GimzzyFix.FixSystem.HasPending(FixHomeOf())) { Error("Fix in corso", "Completa i fix in attesa prima di aggiornare."); return; }
             if (Run.Running || ports.IsRunning || Runner.EngineAlreadyRunning())
             {
                 Error("Gioco in esecuzione", "Chiudi il gioco prima di aggiornare GIMZZY.");
@@ -394,12 +395,12 @@ namespace GimzzyLauncher
                 var current = Updater.Installed().version;
                 var body = new StackPanel();
                 body.Children.Add(Check(true, "Pacchetto GIMZZY riconosciuto", "Versione installata " + current + " · versione dello ZIP " + plan.Version));
-                body.Children.Add(T("Il launcher crea un backup. L'origine dello ZIP non è verificata.", "Muted"));
+                body.Children.Add(T("I file e le impostazioni dello ZIP sostituiranno quelli corrispondenti. Il launcher crea un backup.", "Muted"));
                 ShowDialog("Aggiorna GIMZZY da ZIP", Path.GetFileName(file), body, 680,
                     ("Installa", "PrimaryButton", () => PortAction(() =>
                     {
-                        if (Run.Running || ports.IsRunning || Runner.EngineAlreadyRunning())
-                            throw new InvalidOperationException("Chiudi il gioco prima di aggiornare GIMZZY.");
+                        if (fixBusy || GimzzyFix.FixSystem.HasPending(FixHomeOf()) || Run.Running || ports.IsRunning || Runner.EngineAlreadyRunning())
+                            throw new InvalidOperationException("Chiudi il gioco o attendi la fine dei fix prima di aggiornare GIMZZY.");
                         return Updater.InstallLocalGimzzy(file, plan.Sha256);
                     }, result =>
                     {
