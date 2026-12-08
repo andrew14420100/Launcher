@@ -121,7 +121,12 @@ namespace GimzzyLauncher
                     {
                         Thread.Sleep(1500);
                         try { shell.Soak(outFile, rounds); } catch (Exception ex) { File.WriteAllText(outFile, "errore: " + ex); }
-                        app.Shutdown(0);
+                        // --hold: stay open, untouched, until <file>.done appears, so the heap can be read from outside
+                        if (!args.Contains("--hold")) { app.Shutdown(0); return; }
+                        var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+                        var until = DateTime.Now.AddMinutes(10);
+                        wait.Tick += (s2, e2) => { if (File.Exists(outFile + ".done") || DateTime.Now > until) { wait.Stop(); app.Shutdown(0); } };
+                        wait.Start();
                     }));
                     return app.Run(shell.W);
                 }

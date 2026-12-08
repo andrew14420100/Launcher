@@ -59,9 +59,19 @@ if ($Attribute) {
 # a long use compressed: every page opened 10 times; the memory after each round must level off, not keep climbing
 if ($Attribute) {
     $out = Join-Path $env:RUNNER_TEMP "soak-$([guid]::NewGuid()).txt"
-    $p = Start-Process -FilePath $exe -ArgumentList @('--soak', "`"$out`"", '10') -WorkingDirectory $root -PassThru
-    if (-not $p.WaitForExit(600000)) { $p.Kill(); throw 'Prova di durata non completata entro 10 minuti' }
-    $soak = Get-Content $out; Remove-Item $out
+    $p = Start-Process -FilePath $exe -ArgumentList @('--soak', "`"$out`"", '10', '--hold') -WorkingDirectory $root -PassThru
+    $deadline = (Get-Date).AddMinutes(10)
+    while (-not (Test-Path $out) -and -not $p.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    if (-not (Test-Path $out)) { if (-not $p.HasExited) { $p.Kill() }; throw 'Prova di durata non completata entro 10 minuti' }
+    Start-Sleep -Seconds 1
+    # the launcher stays open after the soak: what still holds the pages it left, read from its heap
+    $tool = Join-Path $PSScriptRoot '..\leakroots\leakroots.csproj'
+    if (-not $p.HasExited -and (Test-Path $tool)) {
+        try { dotnet run --project $tool -c Release -- $p.Id 2>&1 | ForEach-Object { Write-Host $_ } } catch { Write-Host "radici: analisi non riuscita: $($_.Exception.Message)" }
+    }
+    New-Item -ItemType File -Path "$out.done" -Force | Out-Null
+    if (-not $p.WaitForExit(60000)) { $p.Kill() }
+    $soak = Get-Content $out; Remove-Item $out, "$out.done" -ErrorAction SilentlyContinue
     $soak | ForEach-Object { $lines += "durata: $_"; Write-Host "durata: $_" }
     if ($soak -match '^errore') { throw "Prova di durata: $soak" }
     $priv = @($soak | Where-Object { $_ -match 'privata_mb=(\d+)' } | ForEach-Object { [int]([regex]::Match($_, 'privata_mb=(\d+)').Groups[1].Value) })
