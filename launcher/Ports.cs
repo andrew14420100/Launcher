@@ -135,44 +135,88 @@ namespace GimzzyLauncher.Porting
     public static class EngineScanner
     {
         static readonly Regex EnvRx = new Regex(@"LARP_[A-Z0-9_]{2,48}", RegexOptions.CultureInvariant);
-        static readonly Regex FlagRx = new Regex(@"(?<![A-Za-z0-9-])--[a-z][a-z0-9]*(?:-[a-z0-9]+){0,5}(?![A-Za-z0-9])", RegexOptions.CultureInvariant);
 
-        // 2: compilers pack string constants end to end, with nothing between them ("LARP_WINDOW_TITLELARP_ICON_SMALL"), and
-        // command-line parsers keep long options without their dashes ("console"): names the launcher knows are looked for
-        // inside the text, and runs of variables are split where the next one starts.
-        public const int Version = 2;
+        // 3: compilers pack string constants end to end, with nothing between them ("LARP_WINDOW_TITLELARP_ICON_SMALL"), and
+        // command-line parsers keep long options without their dashes ("console"): the names the launcher knows are looked
+        // for inside the text, and runs of variables are split where the next one starts. One pass over the file, on its
+        // printable text only, with the SHA-256 computed from the same reads.
+        public const int Version = 3;
         static readonly Regex NextVar = new Regex("(?<=.)(?=LARP_)", RegexOptions.CultureInvariant);
 
         // Reads the program as bytes, never runs or loads it. keys: words whose presence matters (settings, options);
-        // names: variables (LARP_…) and options (--…) the launcher can pass, recognised even when packed with other text.
+        // names: variables (LARP_…) and options (--…) the launcher can pass.
         public static EngineProfile Scan(string exe, IEnumerable<string> keys = null, IEnumerable<string> names = null)
         {
             var fi = new FileInfo(exe);
-            var p = new EngineProfile { Size = fi.Length, Modified = fi.LastWriteTimeUtc.Ticks, Sha256 = Sha256Text.OfFile(exe), Reader = Version };
-            var known = (names ?? Enumerable.Empty<string>()).Where(n => !string.IsNullOrEmpty(n)).Distinct().Select(n => (name: n, look: n.StartsWith("--") ? n.Substring(2) : n)).ToList();
-            var env = new HashSet<string>(StringComparer.Ordinal); var flags = new HashSet<string>(StringComparer.Ordinal);
-            var want = (keys ?? Enumerable.Empty<string>()).Where(k => !string.IsNullOrEmpty(k) && k.Length <= 64).Distinct().ToList();
-            var found = new HashSet<string>(StringComparer.Ordinal);
-            const int overlap = 128;
-            var buf = new byte[(1 << 20) + overlap]; int keep = 0, read;
-            using (var s = File.OpenRead(exe))
-                while ((read = s.Read(buf, keep, buf.Length - keep)) > 0)
-                {
-                    int len = keep + read;
-                    var text = Encoding.ASCII.GetString(buf, 0, len);
-                    foreach (Match m in EnvRx.Matches(text)) if (m.Index + m.Length < len) foreach (var v in NextVar.Split(m.Value)) if (v.Length >= 7) env.Add(v);
-                    foreach (var n in known) if (text.IndexOf(n.look, StringComparison.Ordinal) >= 0) (n.name.StartsWith("--") ? flags : env).Add(n.name);
-                    foreach (Match m in FlagRx.Matches(text)) if (m.Index + m.Length < len && m.Value.Length <= 40) flags.Add(m.Value);
-                    foreach (var k in want) if (!found.Contains(k) && (k.Length >= 6 ? text.IndexOf(k, StringComparison.Ordinal) >= 0 : WholeWord(text, k))) found.Add(k);
-                    if (!p.Gimzzy && text.Contains("GIMZZY build")) p.Gimzzy = true;
-                    keep = Math.Min(overlap, len);
-                    Buffer.BlockCopy(buf, len - keep, buf, 0, keep);
-                }
-            using (var s = File.OpenRead(exe)) p.EmbeddedVersion = PackageInspector.EmbeddedVersion(s);
+            var p = new EngineProfile { Size = fi.Length, Modified = fi.LastWriteTimeUtc.Ticks, Reader = Version };
+            var env = new HashSet<string>(StringComparer.Ordinal); var flags = new HashSet<string>(StringComparer.Ordinal); var found = new HashSet<string>(StringComparer.Ordinal);
+            var m = new Matcher();
+            foreach (var n in (names ?? Enumerable.Empty<string>()).Where(n => !string.IsNullOrEmpty(n)).Distinct())
+            {
+                var name = n; var look = n.StartsWith("--") ? n.Substring(2) : n;
+                if (look.Length >= Matcher.Prefix) m.Add(look, false, () => (name.StartsWith("--") ? flags : env).Add(name));
+            }
+            var shortKeys = new List<string>();
+            foreach (var k in (keys ?? Enumerable.Empty<string>()).Where(k => !string.IsNullOrEmpty(k) && k.Length <= 64).Distinct())
+            {
+                var key = k;
+                if (k.Length < Matcher.Prefix) shortKeys.Add(k); else m.Add(k, k.Length < 6, () => found.Add(key));
+            }
+            var markers = new PackageInspector.VersionMarkers();
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                using (var s = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan))
+                    foreach (var text in ExeText.Chunks(s, (b, n) => sha.TransformBlock(b, 0, n, null, 0)))
+                    {
+                        foreach (Match x in EnvRx.Matches(text)) foreach (var v in NextVar.Split(x.Value)) if (v.Length >= 7) env.Add(v);
+                        m.Run(text);
+                        foreach (var k in shortKeys) if (!found.Contains(k) && WholeWord(text, k)) found.Add(k);
+                        if (!p.Gimzzy && text.Contains("GIMZZY build")) p.Gimzzy = true;
+                        markers.Read(text);
+                    }
+                sha.TransformFinalBlock(new byte[0], 0, 0);
+                p.Sha256 = Sha256Text.ToHex(sha.Hash);
+            }
+            p.EmbeddedVersion = markers.Result;
             p.Env = env.OrderBy(x => x, StringComparer.Ordinal).ToList();
             p.Flags = flags.OrderBy(x => x, StringComparer.Ordinal).ToList();
             p.Keys = found.OrderBy(x => x, StringComparer.Ordinal).ToList();
             return p;
+        }
+
+        // Many words looked for in one pass: candidates are picked by their first four characters, so the time depends on
+        // the text, not on how many words are searched. A word is reported once.
+        sealed class Matcher
+        {
+            public const int Prefix = 4;
+            readonly Dictionary<long, List<(string word, bool whole, Action hit)>> byPrefix = new Dictionary<long, List<(string, bool, Action)>>();
+            readonly bool[] firstTwo = new bool[128 * 128];
+            readonly HashSet<string> done = new HashSet<string>(StringComparer.Ordinal);
+            static long Key(string t, int i) { return t[i] | (long)t[i + 1] << 16 | (long)t[i + 2] << 32 | (long)t[i + 3] << 48; }
+            public void Add(string word, bool whole, Action hit)
+            {
+                if (word.Any(c => c >= 128)) return;
+                var k = Key(word, 0);
+                if (!byPrefix.TryGetValue(k, out var l)) byPrefix[k] = l = new List<(string, bool, Action)>();
+                l.Add((word, whole, hit));
+                firstTwo[word[0] + word[1] * 128] = true;
+            }
+            public void Run(string t)
+            {
+                if (byPrefix.Count == 0) return;
+                for (int i = 0, end = t.Length - Prefix; i <= end; i++)
+                {
+                    char a = t[i], b = t[i + 1];
+                    if (a >= 128 || b >= 128 || !firstTwo[a + b * 128]) continue;
+                    if (!byPrefix.TryGetValue(Key(t, i), out var l)) continue;
+                    foreach (var (word, whole, hit) in l)
+                    {
+                        if (done.Contains(word) || i + word.Length > t.Length || string.CompareOrdinal(t, i, word, 0, word.Length) != 0) continue;
+                        if (whole && ((i > 0 && IsWordChar(t[i - 1])) || (i + word.Length < t.Length && IsWordChar(t[i + word.Length])))) continue;
+                        done.Add(word); hit();
+                    }
+                }
+            }
         }
 
         static bool WholeWord(string text, string word)
@@ -202,6 +246,9 @@ namespace GimzzyLauncher.Porting
         public readonly string Root;           // the launcher's folder
         public PortsState State { get; private set; } = new PortsState();
         public Action<string> Log = s => { };
+        // Installs, probes and the end of a session change the list from other threads while the window reads it: every change
+        // is made under this lock, and the list of ports is replaced, never modified, so a reader never sees it half-changed.
+        readonly object sync = new object();
 
         public PortRegistry(string root) { Root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar); }
 
@@ -217,7 +264,8 @@ namespace GimzzyLauncher.Porting
         public PortEntry Find(string id) => State.Ports.FirstOrDefault(p => p.Id == id);
 
         // ---------- load and save ----------
-        public PortRegistry Load()
+        public PortRegistry Load() { lock (sync) return LoadLocked(); }
+        PortRegistry LoadLocked()
         {
             State = new PortsState();
             bool fresh = !File.Exists(File_);
@@ -239,12 +287,13 @@ namespace GimzzyLauncher.Porting
             if (fresh && Active != null && State.SettingsFor == null)
             {
                 State.SettingsFor = State.LastRun = Active.Signature;
-                try { Save(); } catch (Exception e) { Log("ports.json not saved: " + e.Message); }
+                try { SaveLocked(); } catch (Exception e) { Log("ports.json not saved: " + e.Message); }
             }
             return this;
         }
 
-        public void Save()
+        public void Save() { lock (sync) SaveLocked(); }
+        void SaveLocked()
         {
             Directory.CreateDirectory(UserData);
             var tmp = File_ + ".new";
@@ -258,24 +307,27 @@ namespace GimzzyLauncher.Porting
         void Discover()
         {
             bool changed = false;
-            changed |= State.Ports.RemoveAll(p => p.Id == null || p.Root == null || ExeOf(p) == null) > 0;
+            var list = new List<PortEntry>(State.Ports);
+            changed |= list.RemoveAll(p => p.Id == null || p.Root == null || ExeOf(p) == null) > 0;
+            State.Ports = list;
             var builtinExe = PackageInstaller.EngineIn(Path.Combine(Root, "bin"));
-            if (builtinExe != null && !State.Ports.Any(p => p.Builtin))
+            if (builtinExe != null && !list.Any(p => p.Builtin))
             {
-                State.Ports.Insert(0, Describe(".", builtinExe, null)); changed = true;
+                list.Insert(0, Describe(".", builtinExe, null)); changed = true;
             }
             if (Directory.Exists(PortsDir))
                 foreach (var d in Directory.EnumerateDirectories(PortsDir))
                 {
+                    if (Path.GetFileName(d).StartsWith(".")) continue;   // a removal left half-way
                     var rel = "ports" + Path.DirectorySeparatorChar + Path.GetFileName(d);
-                    if (State.Ports.Any(p => string.Equals(p.Root, rel, StringComparison.OrdinalIgnoreCase))) continue;
+                    if (list.Any(p => string.Equals(p.Root, rel, StringComparison.OrdinalIgnoreCase))) continue;
                     var exe = PackageInstaller.EngineIn(Path.Combine(d, "bin"));
                     if (exe == null) continue;
-                    State.Ports.Add(Describe(rel, exe, Path.GetFileName(d))); changed = true;
+                    list.Add(Describe(rel, exe, Path.GetFileName(d))); changed = true;
                 }
-            foreach (var p in State.Ports) changed |= Refresh(p);
+            foreach (var p in list) changed |= RefreshLocked(p);
             if (State.Active == null || Find(State.Active) == null) { State.Active = State.Ports.FirstOrDefault()?.Id; changed = true; }
-            if (changed) try { Save(); } catch (Exception e) { Log("ports.json not saved: " + e.Message); }
+            if (changed) try { SaveLocked(); } catch (Exception e) { Log("ports.json not saved: " + e.Message); }
         }
 
         PortEntry Describe(string rel, string exe, string folderId)
@@ -303,7 +355,8 @@ namespace GimzzyLauncher.Porting
         }
 
         // The program changed on disk (updated, fixed, restored): read its version and what it supports again.
-        public bool Refresh(PortEntry p)
+        public bool Refresh(PortEntry p) { lock (sync) return RefreshLocked(p); }
+        bool RefreshLocked(PortEntry p)
         {
             var exe = ExeOf(p);
             if (exe == null) return false;
@@ -365,6 +418,8 @@ namespace GimzzyLauncher.Porting
                 if (isNew) try { Directory.Delete(root, true); } catch (Exception e) { Log("new port folder not removed: " + e.Message); }
                 throw;
             }
+            lock (sync)
+            {
             var entry = prop.Existing ?? new PortEntry { Id = id, Root = rel };
             entry.Name = isNew ? prop.Name : entry.Name;
             entry.Engine = plan.EngineName;
@@ -373,11 +428,12 @@ namespace GimzzyLauncher.Porting
             entry.Source = Path.GetFileName(zip); entry.Sha256 = sha256;
             entry.Installed = DateTime.Now.ToString("s", CultureInfo.InvariantCulture);
             entry.Profile = null; entry.Verified = false; entry.VerifiedNote = null;
-            Refresh(entry);
-            if (isNew) State.Ports.Add(entry);
+            RefreshLocked(entry);
+            if (isNew) State.Ports = State.Ports.Concat(new[] { entry }).ToList();
             SaveDefaults(entry, zip, plan);
-            Save();
+            SaveLocked();
             return (entry, result);
+            }
         }
 
         // The engine's own options.ini from the archive, kept so "back to defaults" means this version's defaults.
@@ -403,9 +459,12 @@ namespace GimzzyLauncher.Porting
         // ---------- choosing ----------
         public void Activate(string id)
         {
-            var p = Find(id) ?? throw new InvalidOperationException("Port non installato: " + id);
-            State.Active = p.Id;
-            Save();
+            lock (sync)
+            {
+                var p = Find(id) ?? throw new InvalidOperationException("Port non installato: " + id);
+                State.Active = p.Id;
+                SaveLocked();
+            }
         }
 
         // The engine settings in place belong to another port or version: the caller backs them up and puts the new defaults.
@@ -414,7 +473,8 @@ namespace GimzzyLauncher.Porting
 
         // Moves the given settings files into a dated backup folder and writes the new engine's defaults where it has them.
         // Returns the backup folder, or null when there was nothing to move.
-        public string ResetSettings(IEnumerable<(string file, string defaults)> files)
+        public string ResetSettings(IEnumerable<(string file, string defaults)> files) { lock (sync) return ResetLocked(files); }
+        string ResetLocked(IEnumerable<(string file, string defaults)> files)
         {
             var a = Active ?? throw new InvalidOperationException("Nessun port installato.");
             string backup = null;
@@ -433,22 +493,30 @@ namespace GimzzyLauncher.Porting
                 if (defaults != null && File.Exists(defaults)) { Directory.CreateDirectory(Path.GetDirectoryName(file)); File.Copy(defaults, file, true); }
             }
             State.SettingsFor = a.Signature;
-            Save();
+            SaveLocked();
             Log("engine settings reset for " + a.Signature + (backup != null ? ", previous in " + backup : ""));
             return backup;
         }
 
         public void MarkRun(bool ok, string note)
         {
-            var a = Active; if (a == null) return;
-            State.LastRun = a.Signature;
-            if (ok && !a.Verified) { a.Verified = true; a.VerifiedNote = note; }
-            Save();
+            lock (sync)
+            {
+                var a = Active; if (a == null) return;
+                State.LastRun = a.Signature;
+                if (ok && !a.Verified) { a.Verified = true; a.VerifiedNote = note; }
+                SaveLocked();
+            }
         }
 
         public void MarkVerified(PortEntry p, bool ok, string note)
         {
-            p.Verified = ok; p.VerifiedNote = note; Save();
+            lock (sync)
+            {
+                // a probe that answers after the port was updated or removed says nothing about what is installed now
+                if (!State.Ports.Contains(p)) return;
+                p.Verified = ok; p.VerifiedNote = note; SaveLocked();
+            }
         }
 
         // Removes a port the user installed (never the package's own bin\). Saves and settings are not in its folder.
@@ -459,11 +527,23 @@ namespace GimzzyLauncher.Porting
             var root = RootOf(p);
             if (!SafeZip.IsUnder(root, PortsDir)) throw new InvalidOperationException("Cartella del port fuori da ports\\: non rimossa.");
             using (InstallLock.Take(root))
-                if (Directory.Exists(root)) Directory.Delete(root, true);
-            State.Ports.Remove(p);
-            if (State.Active == id) State.Active = State.Ports.FirstOrDefault()?.Id;
-            try { if (Directory.Exists(StateDir(id))) Directory.Delete(StateDir(id), true); } catch { }
-            Save();
+                if (Directory.Exists(root))
+                {
+                    // a file still open (the game, an antivirus scan) would leave a half-deleted port: wait, then take the folder
+                    // out in one move, and only then delete it
+                    try { FileLocks.WaitFree(new[] { root }); }
+                    catch (FileHeldException h) { throw new PackageException(ProblemKind.Locked, "Port non rimosso: " + h.Describe(root) + ". Chiudi quel programma e riprova: non è stato cancellato nulla.", h); }
+                    var gone = Path.Combine(PortsDir, "." + id + "-rimozione-" + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture));
+                    FileLocks.Retry(() => Directory.Move(root, gone), root);
+                    try { Directory.Delete(gone, true); } catch (Exception e) { Log("removed port folder not fully deleted: " + e.Message); }
+                }
+            lock (sync)
+            {
+                State.Ports = State.Ports.Where(x => x != p).ToList();
+                if (State.Active == id) State.Active = State.Ports.FirstOrDefault()?.Id;
+                try { if (Directory.Exists(StateDir(id))) Directory.Delete(StateDir(id), true); } catch { }
+                SaveLocked();
+            }
         }
 
         // Where a port's compiled shaders go: the package's port keeps the cache it always had; every other port its own folder,

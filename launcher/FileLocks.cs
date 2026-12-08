@@ -186,3 +186,47 @@ namespace GimzzyLauncher.Packaging
         }
     }
 }
+
+namespace GimzzyLauncher.Packaging
+{
+    // A program's text without its code: the runs of printable ASCII (at least 3 bytes), each followed by '\0', in chunks of
+    // about a megabyte that never cut a run. Strings, option names and version markers are all in there; most of an
+    // executable's bytes are not, so searching this is several times faster than searching the whole file as text.
+    public static class ExeText
+    {
+        public const int MinRun = 3;
+        public static IEnumerable<string> Chunks(Stream s, Action<byte[], int> sink = null)
+        {
+            const int Flush = 1 << 20;
+            var buf = new byte[1 << 20];
+            var outc = new char[Flush + (1 << 16)];
+            int o = 0;          // chars written to outc
+            int runStart = 0;   // where the run being read starts in outc
+            int read;
+            while ((read = s.Read(buf, 0, buf.Length)) > 0)
+            {
+                sink?.Invoke(buf, read);
+                for (int i = 0; i < read; i++)
+                {
+                    byte b = buf[i];
+                    if (b >= 0x20 && b < 0x7F)
+                    {
+                        if (o == outc.Length) Array.Resize(ref outc, outc.Length * 2);   // a very long run
+                        outc[o++] = (char)b;
+                        continue;
+                    }
+                    if (o - runStart >= MinRun)
+                    {
+                        if (o == outc.Length) Array.Resize(ref outc, outc.Length * 2);
+                        outc[o++] = '\0';
+                        if (o >= Flush) { yield return new string(outc, 0, o); o = 0; }
+                    }
+                    else o = runStart;
+                    runStart = o;
+                }
+            }
+            if (o - runStart >= MinRun) { if (o == outc.Length) Array.Resize(ref outc, o + 1); outc[o++] = '\0'; } else o = runStart;
+            if (o > 0) yield return new string(outc, 0, o);
+        }
+    }
+}

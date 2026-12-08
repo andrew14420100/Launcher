@@ -36,20 +36,25 @@ namespace GimzzyLauncher
     {
         public static readonly string Root = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\');
         // The engine is the chosen port's: the package's own bin\ or ports\<id>\bin\ (see Ports.cs).
-        static PortRegistry ports;
+        static volatile PortRegistry ports;
         public static PortRegistry Ports
         {
             get
             {
-                if (ports != null) return ports;
-                // Building the registry must not reach P.Ports again (P.Port, P.FixRoot, Updater…): that would recurse until
-                // the stack is gone and the process ends without a word.
+                var r = ports; if (r != null) return r;
+                // Built once; another thread asking meanwhile waits for it. Building must not reach P.Ports again on the same
+                // thread (P.Port, P.FixRoot, Updater…): that would recurse until the stack is gone and the process ends silently.
                 if (buildingPorts) throw new InvalidOperationException("registro dei port usato mentre viene creato");
-                buildingPorts = true;
-                try { return ports = BuildPorts(); } finally { buildingPorts = false; }
+                lock (portsGate)
+                {
+                    if (ports != null) return ports;
+                    buildingPorts = true;
+                    try { return ports = BuildPorts(); } finally { buildingPorts = false; }
+                }
             }
         }
-        static bool buildingPorts;
+        static readonly object portsGate = new object();
+        [ThreadStatic] static bool buildingPorts;
         static PortRegistry BuildPorts()
         {
             {

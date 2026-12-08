@@ -346,6 +346,13 @@ namespace GimzzyLauncher
         public void Launch()
         {
             if (Run.Running) { Toast("Il gioco è già in esecuzione"); return; }
+            // the engine's files may be half-replaced while an install, a fix or an update works on them
+            if (pkgBusy || luBusy || fixBusy || GimzzyLauncher.Packaging.InstallLock.Busy(P.EngineRoot))
+            {
+                Ask("Operazione in corso sul motore", (fixBusy ? "Il launcher sta applicando i fix al motore." : luBusy ? "Il launcher si sta aggiornando." : "È in corso l'installazione o l'aggiornamento del motore.") +
+                    " Avvia il gioco appena finisce: i file del motore non sono ancora pronti.", ("OK", true, null));
+                return;
+            }
             var miss = Runner.MissingEngineFiles();
             if (miss.Count > 0) { Ask("Componenti del motore mancanti", "Nella cartella bin\\ mancano:\n• " + string.Join("\n• ", miss) + "\n\nEstrai di nuovo l'intero archivio ZIP mantenendo la struttura delle cartelle.", ("Diagnostica", false, () => Show("diag")), ("OK", true, null)); return; }
             Game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe);

@@ -622,7 +622,17 @@ namespace GimzzyLauncher
     {
         static readonly object gate = new object();
         static string BaseExe(FixHome h) { return Path.Combine(h.Dir, "icon", "base.exe"); }
-        static string Sha(string f) { using (var s = File.OpenRead(f)) using (var h = System.Security.Cryptography.SHA256.Create()) return BitConverter.ToString(h.ComputeHash(s)).Replace("-", "").ToLowerInvariant(); }
+        // The engine is hashed before every start: an unchanged file (same size and time) is not read again.
+        static readonly Dictionary<string, (long len, long time, string sha)> shaCache = new Dictionary<string, (long, long, string)>(StringComparer.OrdinalIgnoreCase);
+        static string Sha(string f)
+        {
+            var fi = new FileInfo(f); (long len, long time, string sha) c;
+            lock (shaCache) if (shaCache.TryGetValue(f, out c) && c.len == fi.Length && c.time == fi.LastWriteTimeUtc.Ticks) return c.sha;
+            string sha;
+            using (var s = File.OpenRead(f)) using (var h = System.Security.Cryptography.SHA256.Create()) sha = BitConverter.ToString(h.ComputeHash(s)).Replace("-", "").ToLowerInvariant();
+            lock (shaCache) shaCache[f] = (fi.Length, fi.LastWriteTimeUtc.Ticks, sha);
+            return sha;
+        }
         static string Sha(byte[] b) { using (var h = System.Security.Cryptography.SHA256.Create()) return BitConverter.ToString(h.ComputeHash(b)).Replace("-", "").ToLowerInvariant(); }
 
         // The icon for larp.exe: small sizes from the window icon, 32-48 px from the taskbar one, larger from the Alt+Tab one
@@ -666,6 +676,11 @@ namespace GimzzyLauncher
             {
                 var h = new FixHome(P.FixRoot); var larp = h.Larp;
                 if (!File.Exists(larp)) return null;
+                // an install, a fix or an update is working on the engine: the icons are applied on the next occasion
+                GimzzyLauncher.Packaging.InstallLock guard;
+                try { guard = GimzzyLauncher.Packaging.InstallLock.Take(h.Root); } catch (GimzzyLauncher.Packaging.PackageException) { return null; }
+                using (guard)
+                {
                 var want = Wanted(); var key = want == null ? "" : Sha(want).Substring(0, 32);
                 var cur = Sha(larp); var baseExe = BaseExe(h);
                 string patched = h.Get("icon_patched"), baseSha = h.Get("icon_base");
@@ -701,7 +716,7 @@ namespace GimzzyLauncher
                 File.Copy(tmp, larp, true); File.Delete(tmp);
                 if (Sha(larp) != neu) { File.Copy(baseExe, larp, true); throw new IOException("Scrittura del motore non riuscita: ripristinato il motore originale."); }
                 // the package's integrity list and the fix system's records follow the engine
-                var man = P.BinManifest;
+                var man = Path.Combine(h.Bin, "manifest.sha256");
                 if (File.Exists(man))
                 {
                     var lines = File.ReadAllLines(man).ToList();
@@ -718,6 +733,7 @@ namespace GimzzyLauncher
                 var what = want == null ? "engine icon restored (engine as built)" : "engine icon applied";
                 h.Log(what + " sha " + neu); Log.W(what);
                 return want == null ? "restored" : "applied";
+                }
             }
         }
 

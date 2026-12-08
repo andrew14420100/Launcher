@@ -530,25 +530,25 @@ KNOWN ISSUES
         // Read build markers as text. No executable is loaded or run.
         public static string EmbeddedVersion(Stream stream)
         {
-            var versions = EngineMarkers.Select(_ => new HashSet<string>(StringComparer.OrdinalIgnoreCase)).ToArray();
-            const int overlap = 8192;
-            var bytes = new byte[(1 << 20) + overlap];
-            int keep = 0, read;
-            while ((read = stream.Read(bytes, keep, bytes.Length - keep)) > 0)
+            var v = new VersionMarkers();
+            foreach (var chunk in ExeText.Chunks(stream)) v.Read(chunk);
+            return v.Result;
+        }
+
+        // The markers are text: they are looked for in the program's printable runs only (see ExeText), a fraction of its bytes.
+        public sealed class VersionMarkers
+        {
+            readonly HashSet<string>[] versions = EngineMarkers.Select(_ => new HashSet<string>(StringComparer.OrdinalIgnoreCase)).ToArray();
+            public void Read(string chunk)
             {
-                int length = keep + read;
-                var text = Encoding.ASCII.GetString(bytes, 0, length);
                 for (int i = 0; i < EngineMarkers.Length; i++)
-                    foreach (Match match in EngineMarkers[i].Matches(text))
+                    foreach (Match match in EngineMarkers[i].Matches(chunk))
                     {
-                        if (match.Index + match.Length == length) continue;
                         var value = i == 0 ? Regex.Match(match.Value, @";ver=([^;]+);").Groups[1].Value : match.Groups[1].Value;
                         if (DeclaredVersion.IsMatch(value)) versions[i].Add(value.TrimStart('v', 'V'));
                     }
-                keep = Math.Min(overlap, length);
-                Buffer.BlockCopy(bytes, length - keep, bytes, 0, keep);
             }
-            return versions.Where(set => set.Count == 1).Select(set => set.Single()).FirstOrDefault();
+            public string Result => versions.Where(set => set.Count == 1).Select(set => set.Single()).FirstOrDefault();
         }
 
         static void ReadVersion(PackagePlan plan, ZipScan scan, string engineVersion)
@@ -1173,5 +1173,10 @@ KNOWN ISSUES
             return new InstallLock(mutex);
         }
         public void Dispose() { try { m.ReleaseMutex(); } catch { } m.Dispose(); }
+        // True while an install, restore, fix or launcher update holds this folder (in this process or another one).
+        public static bool Busy(string root)
+        {
+            try { using (Take(root)) return false; } catch (PackageException) { return true; }
+        }
     }
 }

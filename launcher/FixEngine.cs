@@ -415,17 +415,33 @@ namespace GimzzyFix
         public string Path, Sha256, Version, Manifest, SourceFp, ManifestVersion;
         public bool Gimzzy; public DateTime Modified; public long Size;
         public Dictionary<string, (int version, FixState state, bool sw)> Fixes = new Dictionary<string, (int, FixState, bool)>();
+        static readonly Regex ManifestRx = new Regex(@"GIMZZY-FIXES/1;([ -~]{0,4000}?);END", RegexOptions.CultureInvariant);
+        static readonly Regex VersionRx = new Regex(@"GIMZZY v(\d+\.\d+(?:\.\d+)?)", RegexOptions.CultureInvariant);
+        static readonly Regex BuildPathRx = new Regex(@"GimzzyLarpSrcV([0-9]+\.[0-9]+(?:\.[0-9]+)?)(?:[\\/])crates[\\/]larp(?:-core)?(?=[\\/]|[^ -~])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        // One streaming pass: the SHA-256 of the bytes and the markers in the program's printable text (never the whole
+        // file in memory: an engine is over a hundred megabytes).
         public static EngineInfo Read(string exe)
         {
             var e = new EngineInfo { Path = exe };
             if (!File.Exists(exe)) return e;
-            var bytes = File.ReadAllBytes(exe);
-            e.Size = bytes.Length; e.Modified = File.GetLastWriteTime(exe);
-            using (var sha = SHA256.Create()) e.Sha256 = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
-            var ascii = Encoding.ASCII.GetString(bytes);
-            e.Gimzzy = ascii.Contains("GIMZZY build") || ascii.Contains("GIMZZY v");
-            var m = Regex.Match(ascii, @"GIMZZY-FIXES/1;([ -~]{0,4000}?);END");
-            if (m.Success)
+            var fi = new FileInfo(exe);
+            e.Size = fi.Length; e.Modified = fi.LastWriteTime;
+            Match m = null, vm = null, buildPath = null;
+            using (var sha = SHA256.Create())
+            {
+                using (var s = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan))
+                    foreach (var text in GimzzyLauncher.Packaging.ExeText.Chunks(s, (b, n) => sha.TransformBlock(b, 0, n, null, 0)))
+                    {
+                        if (!e.Gimzzy && (text.Contains("GIMZZY build") || text.Contains("GIMZZY v"))) e.Gimzzy = true;
+                        if (m == null) { var x = ManifestRx.Match(text); if (x.Success) m = x; }
+                        if (vm == null) { var x = VersionRx.Match(text); if (x.Success) vm = x; }
+                        if (buildPath == null) { var x = BuildPathRx.Match(text); if (x.Success) buildPath = x; }
+                    }
+                sha.TransformFinalBlock(new byte[0], 0, 0);
+                e.Sha256 = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
+            }
+            if (m != null)
             {
                 e.Manifest = m.Groups[1].Value;
                 foreach (var part in e.Manifest.Split(';'))
@@ -439,9 +455,7 @@ namespace GimzzyFix
                     }
                 }
             }
-            var vm = Regex.Match(ascii, @"GIMZZY v(\d+\.\d+(?:\.\d+)?)");
-            var buildPath = Regex.Match(ascii, @"GimzzyLarpSrcV([0-9]+\.[0-9]+(?:\.[0-9]+)?)(?:[\\/])crates[\\/]larp(?:-core)?(?=[\\/]|[^ -~])", RegexOptions.IgnoreCase);
-            e.Version = e.ManifestVersion != null && e.ManifestVersion != "?" ? e.ManifestVersion : vm.Success ? vm.Groups[1].Value : buildPath.Success ? buildPath.Groups[1].Value : (e.Gimzzy ? "0.1.0" : "?");
+            e.Version = e.ManifestVersion != null && e.ManifestVersion != "?" ? e.ManifestVersion : vm != null ? vm.Groups[1].Value : buildPath != null ? buildPath.Groups[1].Value : (e.Gimzzy ? "0.1.0" : "?");
             return e;
         }
         // Fix states as the executable itself declares them; without a manifest, unknown.
@@ -771,7 +785,14 @@ namespace GimzzyFix
         }
 
         // Installs a built engine. Refuses an older build than the one installed and anything not GIMZZY.
-        public static string Install(FixHome home, string builtExe, string sourceVersion, string reason)
+        // The engine is changed under the same lock as installs, restores and launcher updates of this folder: never two at once.
+        public static int LockWaitMs = 30000;
+        static T Locked<T>(FixHome home, Func<T> work)
+        {
+            using (GimzzyLauncher.Packaging.InstallLock.Take(home.Root, LockWaitMs)) return work();
+        }
+        public static string Install(FixHome home, string builtExe, string sourceVersion, string reason) { return Locked(home, () => InstallLocked(home, builtExe, sourceVersion, reason)); }
+        static string InstallLocked(FixHome home, string builtExe, string sourceVersion, string reason)
         {
             if (EngineRunning(home)) throw new InvalidOperationException("Il gioco è in esecuzione: l'installazione è rimandata alla sua chiusura.");
             var cur = EngineInfo.Read(home.Larp);
@@ -795,7 +816,8 @@ namespace GimzzyFix
             home.Log("installed " + builtExe + " sha " + neu.Sha256);
             return backup;
         }
-        public static void RestoreExe(FixHome home, string exe, string reason)
+        public static void RestoreExe(FixHome home, string exe, string reason) { Locked(home, () => { RestoreExeLocked(home, exe, reason); return 0; }); }
+        static void RestoreExeLocked(FixHome home, string exe, string reason)
         {
             if (EngineRunning(home)) throw new InvalidOperationException("Chiudi il gioco prima del ripristino.");
             if (!File.Exists(exe)) throw new FileNotFoundException("Copia di ripristino non trovata.");
@@ -872,12 +894,15 @@ namespace GimzzyFix
             if (!File.Exists(home.PendingFile) || EngineRunning(home)) return null;
             var ini = File.ReadAllLines(home.PendingFile);
             Func<string, string> g = k => ini.Where(x => x.StartsWith(k + " = ")).Select(x => x.Substring(k.Length + 3)).FirstOrDefault();
+            bool done = true;
             try
             {
                 if (g("mode") == "restore") { RestoreExe(home, g("exe"), g("reason") ?? "ripristino rimandato"); return "ripristinato"; }
                 return Install(home, g("exe"), g("version"), g("reason") ?? "fix rimandati");
             }
-            finally { File.Delete(home.PendingFile); try { File.Delete(g("exe")); } catch { } }
+            // another install or update holds the engine: the operation stays pending for the next occasion
+            catch (GimzzyLauncher.Packaging.PackageException e) when (e.Kind == GimzzyLauncher.Packaging.ProblemKind.Busy) { done = false; throw; }
+            finally { if (done) { File.Delete(home.PendingFile); try { File.Delete(g("exe")); } catch { } } }
         }
 
         // The source to use: the one chosen before, else the package's own (its ZIP is unpacked once into UserDataix).
