@@ -310,6 +310,24 @@ namespace Launcher.Tests
         }
 
         [Fact]
+        public void Names_packed_end_to_end_in_the_program_are_recognised()
+        {
+            var f = new Fixture();
+            var exe = f.P("motore.exe");
+            // as a compiler lays out string constants: no separators; and options kept without their dashes by the argument parser
+            f.Write("motore.exe", Engine("x", true, "4.1.0", "LARP_WINDOW_TITLELARP_ICON_SMALLLARP_HDR_NITSconsolestream-budgetexecute frame_generationupscaler_mode"));
+            var p = EngineScanner.Scan(exe, new[] { "frame_generation", "upscaler", "ray_reconstruction" },
+                new[] { "LARP_WINDOW_TITLE", "LARP_ICON_SMALL", "LARP_ICON_BIG", "--console", "--stream-budget", "--card-budget" });
+            Assert.True(p.HasEnv("LARP_WINDOW_TITLE")); Assert.True(p.HasEnv("LARP_ICON_SMALL")); Assert.False(p.HasEnv("LARP_ICON_BIG"));
+            Assert.True(p.HasEnv("LARP_HDR_NITS"));   // an unknown variable split from the run, offered as it is
+            Assert.True(p.HasFlag("--console")); Assert.True(p.HasFlag("--stream-budget")); Assert.False(p.HasFlag("--card-budget"));
+            Assert.True(p.HasKey("frame_generation")); Assert.True(p.HasKey("upscaler")); Assert.False(p.HasKey("ray_reconstruction"));
+            Assert.Equal(EngineScanner.Version, p.Reader);
+            Assert.True(EngineScanner.Current(p, exe));
+            p.Reader = 1; Assert.False(EngineScanner.Current(p, exe));   // read by the old reader: read again
+        }
+
+        [Fact]
         public void An_unknown_structure_asks_which_program_starts_the_game()
         {
             var f = new Fixture();

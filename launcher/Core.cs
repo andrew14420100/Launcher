@@ -44,6 +44,9 @@ namespace GimzzyLauncher
                 if (ports != null) return ports;
                 var r = new PortRegistry(Root) { Log = Log.W };
                 if (PortRegistry.KnownKeys.Count == 0) PortRegistry.KnownKeys.AddRange(EngineSettings.BuiltInKeys());
+                if (PortRegistry.KnownNames.Count == 0)
+                    PortRegistry.KnownNames.AddRange(Options.ReadAs.Values.Concat(Options.Reserved).Concat(Custom.EnvNames).Concat(FixSwitches.Map.Select(m => m.env))
+                        .Concat(new[] { "LARP_KEY_ICONS", "LARP_PROMPTS", "--execute" }).Where(n => !string.IsNullOrEmpty(n)).Distinct());
                 try { r.Load(); } catch (Exception e) { Log.W("ports: " + e.Message); }
                 return ports = r;
             }
@@ -636,7 +639,9 @@ namespace GimzzyLauncher
             try { Custom.GameEnv(named); } catch (Exception e) { Log.W("custom env: " + e.Message); }
             FixSwitches.AddEnv(cfg, named);
             var prof = P.Port?.Profile;
-            foreach (var kv in named) if (prof == null || prof.HasEnv(kv.Key)) env[kv.Key] = kv.Value;
+            // A variable an engine does not read is ignored by it (unlike an unknown option, which stops it): GIMZZY engines get
+            // them all, so fixes installed later find them; other engines only those they name.
+            foreach (var kv in named) if (prof == null || prof.Gimzzy || prof.HasEnv(kv.Key)) env[kv.Key] = kv.Value;
             return env;
         }
 

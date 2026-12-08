@@ -41,6 +41,7 @@ namespace GimzzyLauncher.Porting
         [DataMember] public List<string> Keys = new List<string>();    // of the words asked for, those the program contains
         [DataMember] public bool Gimzzy;                    // "GIMZZY build" attribution
         [DataMember] public string EmbeddedVersion;
+        [DataMember] public int Reader;                     // EngineScanner.Version that read it: an older reading is redone
         public bool HasEnv(string name) { return Env.Contains(name, StringComparer.Ordinal); }
         public bool HasFlag(string flag) { return Flags.Contains(flag, StringComparer.Ordinal); }
         public bool HasKey(string key) { return Keys.Contains(key, StringComparer.Ordinal); }
@@ -136,11 +137,19 @@ namespace GimzzyLauncher.Porting
         static readonly Regex EnvRx = new Regex(@"LARP_[A-Z0-9_]{2,48}", RegexOptions.CultureInvariant);
         static readonly Regex FlagRx = new Regex(@"(?<![A-Za-z0-9-])--[a-z][a-z0-9]*(?:-[a-z0-9]+){0,5}(?![A-Za-z0-9])", RegexOptions.CultureInvariant);
 
-        // Reads the program as bytes, never runs or loads it. keys: words whose presence matters (settings, options).
-        public static EngineProfile Scan(string exe, IEnumerable<string> keys = null)
+        // 2: compilers pack string constants end to end, with nothing between them ("LARP_WINDOW_TITLELARP_ICON_SMALL"), and
+        // command-line parsers keep long options without their dashes ("console"): names the launcher knows are looked for
+        // inside the text, and runs of variables are split where the next one starts.
+        public const int Version = 2;
+        static readonly Regex NextVar = new Regex("(?<=.)(?=LARP_)", RegexOptions.CultureInvariant);
+
+        // Reads the program as bytes, never runs or loads it. keys: words whose presence matters (settings, options);
+        // names: variables (LARP_…) and options (--…) the launcher can pass, recognised even when packed with other text.
+        public static EngineProfile Scan(string exe, IEnumerable<string> keys = null, IEnumerable<string> names = null)
         {
             var fi = new FileInfo(exe);
-            var p = new EngineProfile { Size = fi.Length, Modified = fi.LastWriteTimeUtc.Ticks, Sha256 = Sha256Text.OfFile(exe) };
+            var p = new EngineProfile { Size = fi.Length, Modified = fi.LastWriteTimeUtc.Ticks, Sha256 = Sha256Text.OfFile(exe), Reader = Version };
+            var known = (names ?? Enumerable.Empty<string>()).Where(n => !string.IsNullOrEmpty(n)).Distinct().Select(n => (name: n, look: n.StartsWith("--") ? n.Substring(2) : n)).ToList();
             var env = new HashSet<string>(StringComparer.Ordinal); var flags = new HashSet<string>(StringComparer.Ordinal);
             var want = (keys ?? Enumerable.Empty<string>()).Where(k => !string.IsNullOrEmpty(k) && k.Length <= 64).Distinct().ToList();
             var found = new HashSet<string>(StringComparer.Ordinal);
@@ -151,9 +160,10 @@ namespace GimzzyLauncher.Porting
                 {
                     int len = keep + read;
                     var text = Encoding.ASCII.GetString(buf, 0, len);
-                    foreach (Match m in EnvRx.Matches(text)) if (m.Index + m.Length < len) env.Add(m.Value);
+                    foreach (Match m in EnvRx.Matches(text)) if (m.Index + m.Length < len) foreach (var v in NextVar.Split(m.Value)) if (v.Length >= 7) env.Add(v);
+                    foreach (var n in known) if (text.IndexOf(n.look, StringComparison.Ordinal) >= 0) (n.name.StartsWith("--") ? flags : env).Add(n.name);
                     foreach (Match m in FlagRx.Matches(text)) if (m.Index + m.Length < len && m.Value.Length <= 40) flags.Add(m.Value);
-                    foreach (var k in want) if (!found.Contains(k) && WholeWord(text, k)) found.Add(k);
+                    foreach (var k in want) if (!found.Contains(k) && (k.Length >= 6 ? text.IndexOf(k, StringComparison.Ordinal) >= 0 : WholeWord(text, k))) found.Add(k);
                     if (!p.Gimzzy && text.Contains("GIMZZY build")) p.Gimzzy = true;
                     keep = Math.Min(overlap, len);
                     Buffer.BlockCopy(buf, len - keep, buf, 0, keep);
@@ -183,7 +193,7 @@ namespace GimzzyLauncher.Porting
         {
             if (p == null || !File.Exists(exe)) return false;
             var fi = new FileInfo(exe);
-            return fi.Length == p.Size && fi.LastWriteTimeUtc.Ticks == p.Modified;
+            return p.Reader == Version && fi.Length == p.Size && fi.LastWriteTimeUtc.Ticks == p.Modified;
         }
     }
 
@@ -306,9 +316,11 @@ namespace GimzzyLauncher.Porting
 
         // Words the profile records the presence of: the options the launcher knows how to present, and every key a template describes.
         public static readonly List<string> KnownKeys = new List<string>();
+        // Variables and options the launcher can pass to an engine.
+        public static readonly List<string> KnownNames = new List<string>();
         EngineProfile ScanSafe(string exe)
         {
-            try { return EngineScanner.Scan(exe, KnownKeys); }
+            try { return EngineScanner.Scan(exe, KnownKeys, KnownNames); }
             catch (Exception e) { Log("engine scan " + exe + ": " + e.Message); return null; }
         }
 
