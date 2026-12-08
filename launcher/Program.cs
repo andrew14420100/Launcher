@@ -76,6 +76,7 @@ namespace GimzzyLauncher
                     e.Handled = true;
                 };
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+                Custom.LastDrop = Custom.ImportDropFolder();
                 Custom.StartupCheck();
                 Shell shell;
                 try { shell = new Shell(null, !args.Contains("--render")); }

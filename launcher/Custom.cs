@@ -1,4 +1,4 @@
-// GIMZZY Launcher (unofficial) - personalization: names, titles, colours, images and icons chosen by the user.
+﻿// GIMZZY Launcher (unofficial) - personalization: names, titles, colours, images and icons chosen by the user.
 // Everything lives in UserData\Personalizzazione (never touched by engine updates); no rebuild is ever needed.
 using System;
 using System.Collections.Generic;
@@ -240,6 +240,84 @@ namespace GimzzyLauncher
             Log.W("custom: " + key + " <- " + Path.GetFileName(file) + " (" + src.PixelWidth + "x" + src.PixelHeight + ")");
             return target;
         }
+        // ---------- the drop-in folder: Immagini, next to the launcher ----------
+        // Pictures put there with a known name are imported at every start (only when they change), so a package can
+        // be handed out without them and the pictures sent separately. Nothing in it is ever deleted or rewritten.
+        public static string DropDir => Path.Combine(P.Root, "Immagini");
+        public static readonly (string name, string[] keys)[] DropNames =
+        {
+            ("logo", new[] { "logo" }),
+            ("sfondo", new[] { "home_bg" }),
+            ("copertina", new[] { "cover" }),
+            ("avvio", new[] { "splash_bg" }),
+            ("icona", new[] { "game_icon_small", "game_icon_big", "game_icon_taskbar", "launcher_icon_taskbar", "launcher_icon_alttab" }),
+        };
+        public static (List<string> applied, List<string> problems) LastDrop;
+        public const string DropTexts = "testi.ini";
+        public static readonly string DropReadme =
+            "Cartella delle immagini del launcher\r\n" +
+            "====================================\r\n\r\n" +
+            "Metti qui le immagini con questi nomi (PNG, JPG, WEBP o ICO); all'avvio il launcher le usa da solo.\r\n" +
+            "Se cambi un file, al prossimo avvio viene ripreso. Se lo togli, resta l'ultima immagine importata\r\n" +
+            "(si toglie da Impostazioni del launcher > Personalizzazione).\r\n\r\n" +
+            "  logo        logo del gioco: barra laterale, Home, schermata iniziale (PNG trasparente)\r\n" +
+            "  sfondo      sfondo della Home e, sfocato, delle altre pagine (almeno 1920x1080)\r\n" +
+            "  copertina   usata come sfondo quando manca \"sfondo\"\r\n" +
+            "  avvio       sfondo della schermata iniziale\r\n" +
+            "  icona       icona della finestra del gioco e del launcher (quadrata, almeno 256x256)\r\n\r\n" +
+            "Facoltativo: testi.ini con i nomi da mostrare, ad esempio\r\n" +
+            "  game_name = Nome del gioco\r\n  sidebar_name = Nome breve\r\n  launcher_name = Nome del launcher\r\n" +
+            "  game_title = Titolo della finestra del gioco\r\n  color_primary = #FF3D8B\r\n  color_secondary = #7B2FF7\r\n";
+
+        // Returns what changed; problems are logged and listed, never thrown: a bad file must not stop the launcher.
+        public static (List<string> applied, List<string> problems) ImportDropFolder()
+        {
+            var applied = new List<string>(); var problems = new List<string>();
+            try
+            {
+                Directory.CreateDirectory(DropDir);
+                var readme = Path.Combine(DropDir, "LEGGIMI.txt");
+                if (!File.Exists(readme)) File.WriteAllText(readme, DropReadme, new UTF8Encoding(true));
+                var files = Directory.GetFiles(DropDir);
+                foreach (var d in DropNames)
+                {
+                    var file = files.Where(f => Path.GetFileNameWithoutExtension(f).Equals(d.name, StringComparison.OrdinalIgnoreCase) && Accepted.Contains(Path.GetExtension(f).ToLowerInvariant()))
+                                    .OrderBy(f => f).FirstOrDefault();
+                    if (file == null) continue;
+                    var fi = new FileInfo(file);
+                    var sig = fi.Name + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks;
+                    if (Ini().Get("drop_" + d.name, "") == sig && d.keys.All(k => ImagePath(k) != null)) continue;
+                    try
+                    {
+                        foreach (var k in d.keys) Import(k, file);
+                        var i = Ini(); i.Set("drop_" + d.name, sig); i.Save();
+                        applied.Add(d.name);
+                    }
+                    catch (Exception e) { problems.Add(fi.Name + ": " + e.Message); Log.W("drop: " + fi.Name + ": " + e.Message); }
+                }
+                var texts = Path.Combine(DropDir, DropTexts);
+                if (File.Exists(texts))
+                {
+                    var fi = new FileInfo(texts); var sig = fi.Length + "|" + fi.LastWriteTimeUtc.Ticks;
+                    if (Ini().Get("drop_texts", "") != sig)
+                    {
+                        var src = new IniFile(texts);
+                        foreach (var key in Texts.Keys.Concat(new[] { "color_primary", "color_secondary" }))
+                        {
+                            var v = src.Get(key, null);
+                            if (string.IsNullOrWhiteSpace(v)) continue;
+                            try { Set(key, v); } catch (Exception e) { problems.Add(DropTexts + ", " + key + ": " + e.Message); }
+                        }
+                        var i = Ini(); i.Set("drop_texts", sig); i.Save();
+                        applied.Add("testi");
+                    }
+                }
+            }
+            catch (Exception e) { problems.Add(e.Message); Log.W("drop: " + e.Message); }
+            if (applied.Count > 0) Log.W("drop: imported " + string.Join(", ", applied));
+            return (applied, problems);
+        }
+
         public static void ResetImage(string key)
         {
             var old = ImagePath(key);

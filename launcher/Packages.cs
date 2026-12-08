@@ -299,7 +299,7 @@ namespace GimzzyLauncher.Packaging
             "bindings.ini", "uw-options.ini", "extra-env.txt", "RTX40MFG-UI.ini", "RTX40MFG-UI-layout.ini"
         };
         // Top-level names a package never writes: the user's data and the launcher itself (updated from GitHub).
-        public static readonly string[] Protected = { "UserData", "cache", "Game", "data", "saves", "Salvataggi", "GIMZZY Launcher.exe", "GIMZZY Updater.exe", "APPLICA-FIX.exe" };
+        public static readonly string[] Protected = { "UserData", "cache", "Game", "data", "saves", "Salvataggi", "Immagini", "GIMZZY Launcher.exe", "GIMZZY Updater.exe", "APPLICA-FIX.exe" };
         // Settings files at the top: kept as the user left them (options.ini gets only the keys it lacks).
         public static bool IsUserConfig(string rel)
         {

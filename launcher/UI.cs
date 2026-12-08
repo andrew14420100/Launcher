@@ -75,6 +75,8 @@ namespace GimzzyLauncher
 
             sideCol = (ColumnDefinition)W.FindName("SideCol");
             BuildRail(); SetupGlass(); SetupNotes();
+            if (Custom.LastDrop.applied != null && Custom.LastDrop.applied.Count > 0) Note("ok", "Immagini aggiornate dalla cartella Immagini", string.Join(", ", Custom.LastDrop.applied), "custom");
+            if (Custom.LastDrop.problems != null) foreach (var pr in Custom.LastDrop.problems) Note("warn", "Un file della cartella Immagini non è stato usato", pr, "custom");
             W.SizeChanged += (s, e) => LayoutArt();
             W.Loaded += (s, e) => { LayoutArt(); Ambient(); if (splash) Splash(); };
             SetupSearch();
