@@ -50,7 +50,8 @@ namespace GimzzyLauncher
             if (samples.Count < 5) { Toast("Benchmark non valido: il motore ha scritto troppo poche letture degli FPS", "warn"); return; }
             var r = BenchResult.Of(samples, secs);
             r.Limit = Options.Get("frame_rate"); r.Engine = (P.Port?.Name ?? "GIMZZY") + " " + Updater.Installed().version;
-            r.Settings = (Resolution == "default" ? "risoluzione del gioco" : Resolution) + " · limite " + r.Limit;
+            var profile = CurrentProfileName();
+            r.Settings = (Resolution == "default" ? "risoluzione del gioco" : Resolution) + " · limite " + r.Limit + (profile != null ? " · profilo " + profile : "");
             try { Bench.Add(r); } catch (Exception e) { Log.W("benchmark save: " + e.Message); }
             benchLast = r;
             Log.W("benchmark: " + r.Line());

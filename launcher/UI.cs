@@ -651,7 +651,7 @@ namespace GimzzyLauncher
             var found = Options.OtherVariables().Select(v => (UIElement)Row(v, "Letta dal motore di " + (P.Port?.Name ?? "GIMZZY") + ": il launcher la passa così com'è. Vuota: valore del motore.",
                 Field(Options.Get(v) == "default" ? "" : Options.Get(v), t => Options.Set(v, string.IsNullOrWhiteSpace(t) ? "default" : t.Trim())))).ToArray();
             var other = found.Length == 0 ? null : Advanced("Variabili rilevate nel motore", "Opzioni che questo motore dichiara e per cui il launcher non ha una pagina: rilevate a ogni cambio di port o di versione.", found);
-            return PageOf("Grafica", "Impostazioni supportate dal motore " + (P.Port?.Name ?? "GIMZZY") + ", salvate subito. Le principali sono qui sotto; quelle avanzate restano chiuse finché non le apri.", auto, screen, up, Wide(mem), Wide(pic), Wide(advCard), other == null ? null : Wide(other));
+            return PageOf("Grafica", "Impostazioni supportate dal motore " + (P.Port?.Name ?? "GIMZZY") + ", salvate subito. Le principali sono qui sotto; quelle avanzate restano chiuse finché non le apri.", ProfilePane(all), auto, screen, up, Wide(mem), Wide(pic), Wide(advCard), other == null ? null : Wide(other));
         }
 
         // ---------- CONTROLLER E TASTIERA ----------
