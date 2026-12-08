@@ -1,4 +1,4 @@
-// GIMZZY Launcher (unofficial) - the window and its pages.
+﻿// GIMZZY Launcher (unofficial) - the window and its pages.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -600,12 +600,20 @@ namespace GimzzyLauncher
         }
         string SettingsFile => EngineSettings.FileFor(Game);
 
+        // The usual monitor rates rather than 115 entries; a value set elsewhere (F10, options.ini) stays in the list.
+        static IEnumerable<int> CommonFps(string current)
+        {
+            var list = new List<int> { 30, 40, 45, 50, 60, 72, 75, 90, 100, 120, 144 };
+            if (int.TryParse(current, out int c) && c >= 30 && c <= 144 && !list.Contains(c)) list.Add(c);
+            return list.OrderBy(x => x);
+        }
+
         UIElement GraphicsPage()
         {
             var ini = EngineSettings.Open(SettingsFile);
             string from; var all = EngineSettings.Options(ini, out from).GroupBy(s => s.Key).ToDictionary(x => x.Key, x => x.First());
             Log.W("graphics: " + all.Count + " options from " + from + ", file " + SettingsFile);
-            if (all.Count == 0) return PageOf("Grafica", "Descrizione delle impostazioni del motore non trovata.", Card(Check(false, "Né settings.ini né il modello delle impostazioni descrivono opzioni", "File letto: " + SettingsFile + ". Estrai di nuovo il pacchetto completo (FULL) in una cartella tua e avvia il launcher da lì.")));
+            if (all.Count == 0) return PageOf("Grafica", "Descrizione delle impostazioni del motore non trovata.", Card(Check(false, "Né settings.ini né il modello delle impostazioni descrivono opzioni", "File letto: " + SettingsFile + ". Usa il menu F10 per configurare il motore.")));
             Func<string, UIElement> S = key =>
             {
                 EngineSetting s; if (!all.TryGetValue(key, out s)) return null;
@@ -626,10 +634,14 @@ namespace GimzzyLauncher
                     Info("Configurazione applicata", "• " + string.Join("\n• ", done)); Show("graphics");
                 }, true, "")));
 
+            var extendedFps = Options.SupportsExtendedFrameRates(Updater.Installed().version);
+            var frameRates = extendedFps
+                ? new[] { ("default", "Dal menu F10") }.Concat(CommonFps(Options.Get("frame_rate")).Select(fps => (fps.ToString(), fps + " FPS")))
+                : new[] { ("30", "30 FPS"), ("40", "40 FPS"), ("60", "60 FPS") };
             var screen = Card("Schermo", "Risoluzione, modalità finestra e limite dei fotogrammi.",
                 Row("Risoluzione", "Usata all'avvio (prevale su quella del menu F10).", Combo(new[] { ("default", "Dal gioco / menu F10") }.Concat(Sizes.Select(x => (x, x.Replace("x", " × ")))), Resolution, v => Cfg["resolution"] = v)),
                 S("fullscreen"),
-                O("frame_rate", new[] { ("30", "30 FPS"), ("40", "40 FPS"), ("60", "60 FPS") }, "Limite FPS", "Fotogrammi al secondo che il gioco cerca di mantenere (prevale sul menu F10)."),
+                O("frame_rate", frameRates.ToArray(), "Limite FPS", "Fotogrammi al secondo che il gioco cerca di mantenere (prevale sul menu F10)."),
                 S("sync_interval"));
             var up = Card("Upscaling e generazione dei fotogrammi", "Le stesse opzioni del menu F10 nel gioco: le modifiche fatte lì compaiono anche qui.",
                 S("upscaler"), S("upscaler_mode"), S("upscaler_sharpening"),

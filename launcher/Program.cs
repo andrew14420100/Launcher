@@ -188,7 +188,7 @@ namespace GimzzyLauncher
                 Ok(Options.Validate(Options.Load()) == null, "options.ini del pacchetto valido", Options.Validate(Options.Load()));
                 Options.Set("frame_rate", "40"); Ok(Options.Get("frame_rate") == "40", "scrittura e rilettura di un'opzione");
                 Ok(File.ReadAllText(P.OptionsIni).Contains(";"), "commenti di options.ini conservati");
-                Options.Set("frame_rate", "45"); Ok(Options.Validate(Options.Load()) != null, "valore non valido rilevato");
+                Options.Set("frame_rate", "45"); Ok(Options.Validate(Options.Load(), "3.0.0") != null, "valore non valido rilevato");
                 if (bak != null) File.WriteAllText(P.OptionsIni, bak);
             });
             Try("settings.ini del motore", () =>

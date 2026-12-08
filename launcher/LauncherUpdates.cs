@@ -440,7 +440,7 @@ namespace GimzzyLauncher
                 if (!Sha256Text.Same(actual, hash))
                     throw new PackageException(ProblemKind.Integrity, "L'hash SHA-256 del file non è quello pubblicato: il file è diverso dall'originale (scaricato male, modificato o ricompresso). Non è stato installato nulla.\n\nAtteso:    " + hash + "\nCalcolato: " + actual);
                 report(new InstallProgress("Lettura del pacchetto"));
-                using (var z = PackageInstaller.OpenZip(file)) { var plan = PackageInstaller.Prepare(file, z); plan.Sha256 = actual; return plan; }
+                using (var z = PackageInstaller.OpenZip(file)) { return PackageInstaller.Prepare(file, z, actual); }
             }, plan => { pkgBusy = false; PkgDone(); ShowPlan(file, hash, plan); },
             ex => { pkgBusy = false; PkgDone(); PackageError(ex); });
         }

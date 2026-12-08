@@ -1,4 +1,4 @@
-// GIMZZY fix system - shared by the launcher (Gestione Fix) and APPLICA-FIX.exe.
+﻿// GIMZZY fix system - shared by the launcher (Gestione Fix) and APPLICA-FIX.exe.
 // Reads .gfix definitions, tells which fixes a source tree or an engine carries, applies the
 // compatible ones to a separate copy of the source (block by block, never whole files),
 // builds it, and installs the result with a backup. GPL-3.0-or-later.
@@ -36,6 +36,7 @@ namespace GimzzyFix
     public class FixOp
     {
         public string[] Files; public string Find, Replace, Done; public bool Block, Optional; public string Needs;
+        public string Variant;   // "variant=<name>": ops of one engine generation; a build uses the one variant that fits
         public int Line;
     }
     public class FixNewFile { public string Path, From; public bool Managed; }
@@ -43,6 +44,7 @@ namespace GimzzyFix
     {
         public string Id, Name, Group = "", Desc = "", Runtime = "", Kind = "source", Package = "integrato";
         public int Version = 1;
+        public int Minimum;   // the oldest version of this fix that a built engine may keep (0: the current one)
         public List<string> Requires = new List<string>();
         public List<(string[] files, string regex)> Integrated = new List<(string[], string)>();
         public List<FixOp> Ops = new List<FixOp>();
@@ -103,6 +105,7 @@ namespace GimzzyFix
                             op.Files = words[0].Split('|').Select(Norm).ToArray();
                             op.Optional = words.Contains("optional");
                             op.Needs = words.Where(w => w.StartsWith("needs=")).Select(w => w.Substring(6)).FirstOrDefault();
+                            op.Variant = words.Where(w => w.StartsWith("variant=")).Select(w => w.Substring(8)).FirstOrDefault();
                             fix.Ops.Add(op); break;
                         case "newfile":
                             if (fix == null) throw new FormatException("riga " + ln + ": @newfile fuori da un @fix");
@@ -123,6 +126,7 @@ namespace GimzzyFix
                 switch (key)
                 {
                     case "version": fix.Version = int.Parse(val); break;
+                    case "minimum": fix.Minimum = int.Parse(val); break;
                     case "name": fix.Name = val; break;
                     case "group": fix.Group = val; break;
                     case "desc": fix.Desc = val; break;
@@ -266,6 +270,24 @@ namespace GimzzyFix
             return r;
         }
 
+        // The ops a fix needs on this tree: those without a variant, plus the one variant whose blocks are all
+        // there (already changed or ready to change). None or more than one: the hook is missing or ambiguous.
+        public static List<FixOp> OpsFor(FixDef fix, SourceTree t, out string problem)
+        {
+            problem = null;
+            var common = fix.Ops.Where(o => o.Variant == null).ToList();
+            var variants = fix.Ops.Where(o => o.Variant != null).GroupBy(o => o.Variant).ToList();
+            if (variants.Count == 0) return common;
+            var states = variants.Select(v => (v, checks: v.Where(o => !o.Optional).Select(o => Check(t, o)).ToList())).ToList();
+            var done = states.Where(x => x.checks.All(c => c.State == "applied")).ToList();
+            var fit = done.Count > 0 ? done : states.Where(x => x.checks.All(c => c.State == "applied" || c.State == "applicable")).ToList();
+            if (fit.Count == 1) return common.Concat(fit[0].v).ToList();
+            problem = fit.Count == 0
+                ? "nessuna delle varianti (" + string.Join(", ", variants.Select(v => v.Key)) + ") corrisponde a questa build: " + states[0].checks.First(c => c.State != "applied" && c.State != "applicable").Detail
+                : "aggancio ambiguo: corrispondono le varianti " + string.Join(", ", fit.Select(x => x.v.Key));
+            return common.Concat(variants[0]).ToList();
+        }
+
         public static List<FixReport> Analyze(FixCatalog cat, SourceTree t)
         {
             var list = new List<FixReport>();
@@ -282,7 +304,9 @@ namespace GimzzyFix
                     continue;
                 }
                 foreach (var n in fix.NewFiles) rep.Ops.Add(CheckNewFile(t, fix, n));
-                foreach (var op in fix.Ops) rep.Ops.Add(Check(t, op));
+                string variantProblem;
+                foreach (var op in OpsFor(fix, t, out variantProblem)) rep.Ops.Add(Check(t, op));
+                if (variantProblem != null) rep.Ops.Insert(0, new OpResult { State = "conflict", File = fix.Ops.First(o => o.Variant != null).Files[0], Detail = variantProblem });
                 var core = rep.Ops.Where(o => o.Op == null || !o.Op.Optional).ToList();
                 var conflicts = core.Where(o => o.State == "conflict").ToList();
                 if (core.All(o => o.State == "applied")) { rep.State = FixState.Applied; rep.Detail = core.Count + " blocchi verificati."; }
@@ -290,7 +314,7 @@ namespace GimzzyFix
                 else if (conflicts.Count == 0 && core.Any(o => o.State == "outdated")) { rep.State = FixState.UpdateNeeded; rep.Detail = string.Join("; ", core.Where(o => o.State == "outdated").Select(o => o.Detail)); }
                 else if (conflicts.Count == 0) { rep.State = FixState.NotApplied; rep.Detail = core.Count(o => o.State != "applied") + " blocchi da applicare su " + core.Count + "."; }
                 else { rep.State = FixState.Incompatible; rep.Detail = "Codice di questa build diverso da quello previsto: " + conflicts[0].Detail + (conflicts.Count > 1 ? " (e altri " + (conflicts.Count - 1) + ")" : ""); }
-                rep.SwitchReady = fix.Ops.Any(o => o.Optional) && rep.Ops.Where(o => o.Op != null && o.Op.Optional).All(o => o.State == "applied");
+                rep.SwitchReady = rep.Ops.Any(o => o.Op != null && o.Op.Optional) && rep.Ops.Where(o => o.Op != null && o.Op.Optional).All(o => o.State == "applied");
             }
             // A fix whose prerequisite cannot be had is not compatible either.
             for (int pass = 0; pass < 3; pass++)
@@ -337,7 +361,9 @@ namespace GimzzyFix
                         if (n.Path.EndsWith(".rs") || n.Path.EndsWith(".rc") || n.Path.EndsWith(".toml")) t.Set(n.Path, Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n"));
                         else t.NewBinary[n.Path] = bytes;
                     }
-                    foreach (var op in fix.Ops.Where(o => !o.Optional))
+                    string variantProblem; var ops = OpsFor(fix, t, out variantProblem);
+                    if (variantProblem != null) throw new InvalidOperationException(variantProblem);
+                    foreach (var op in ops.Where(o => !o.Optional))
                     {
                         var c = Check(t, op);
                         if (c.State == "applied") continue;
@@ -351,7 +377,7 @@ namespace GimzzyFix
             }
             // On/off switches: wherever the fix is there (ours or the developers') and the runtime module is in.
             foreach (var fix in cat.Fixes.Where(f => ok.Contains(f.Id)))
-                foreach (var op in fix.Ops.Where(o => o.Optional))
+                foreach (var op in OpsFor(fix, t, out _).Where(o => o.Optional))
                 {
                     if (op.Needs != null && !ok.Contains(op.Needs)) continue;
                     var c = Check(t, op);
@@ -414,7 +440,8 @@ namespace GimzzyFix
                 }
             }
             var vm = Regex.Match(ascii, @"GIMZZY v(\d+\.\d+(?:\.\d+)?)");
-            e.Version = e.ManifestVersion != null && e.ManifestVersion != "?" ? e.ManifestVersion : vm.Success ? vm.Groups[1].Value : (e.Gimzzy ? "0.1.0" : "?");
+            var buildPath = Regex.Match(ascii, @"GimzzyLarpSrcV([0-9]+\.[0-9]+(?:\.[0-9]+)?)(?:[\\/])crates[\\/]larp(?:-core)?(?=[\\/]|[^ -~])", RegexOptions.IgnoreCase);
+            e.Version = e.ManifestVersion != null && e.ManifestVersion != "?" ? e.ManifestVersion : vm.Success ? vm.Groups[1].Value : buildPath.Success ? buildPath.Groups[1].Value : (e.Gimzzy ? "0.1.0" : "?");
             return e;
         }
         // Fix states as the executable itself declares them; without a manifest, unknown.
@@ -431,7 +458,7 @@ namespace GimzzyFix
                 else
                 {
                     var x = Fixes[f.Id];
-                    r.State = (x.state == FixState.Applied || x.state == FixState.Integrated) && x.version < f.Version ? FixState.UpdateNeeded : x.state;
+                    r.State = (x.state == FixState.Applied || x.state == FixState.Integrated) && x.version < (f.Minimum > 0 ? Math.Min(f.Minimum, f.Version) : f.Version) ? FixState.UpdateNeeded : x.state;
                     r.SwitchReady = x.sw;
                     r.Detail = r.State == FixState.UpdateNeeded ? "Nel motore c'è la versione " + x.version + " del fix, disponibile la " + f.Version + "." : x.sw ? "Attivabile e disattivabile senza ricompilare." : "";
                 }
@@ -554,6 +581,15 @@ namespace GimzzyFix
                 if (!File.Exists(p)) continue;
                 var m = Regex.Match(File.ReadAllText(p), @"GIMZZY v(\d+\.\d+(?:\.\d+)?)|""GIMZZY"",\s*""v(\d+\.\d+(?:\.\d+)?)""");
                 if (m.Success) return m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            }
+            // The GIMZZY release and the Rust workspace package can have different versions.
+            var readme = Path.Combine(root, "README.md");
+            if (File.Exists(readme))
+            {
+                var heading = Regex.Match(File.ReadAllText(readme),
+                    @"(?im)^#[ \t]+GIMZZY[ \t]+larp[ \t]+v(?<major>[0-9]+)(?:\.(?<minor>[0-9]+))?(?:\.(?<patch>[0-9]+))?[ \t]*\r?$");
+                if (heading.Success)
+                    return string.Join(".", new[] { "major", "minor", "patch" }.Select(part => heading.Groups[part].Success ? heading.Groups[part].Value : "0"));
             }
             var c = Path.Combine(root, "Cargo.toml");
             var vm = File.Exists(c) ? Regex.Match(File.ReadAllText(c), @"(?m)^version\s*=\s*""([^""]+)""") : Match.Empty;
@@ -725,6 +761,15 @@ namespace GimzzyFix
             }
         }
 
+        static void RequireCompatibleVersion(FixHome home, EngineInfo current, string candidate)
+        {
+            var ini = Path.Combine(home.Bin, "version.ini");
+            var declared = File.Exists(ini) ? Regex.Match(File.ReadAllText(ini), @"(?m)^\s*version\s*=\s*([0-9]+(?:\.[0-9]+)+)").Groups[1].Value : "";
+            var required = Compare(declared, current.Version) > 0 ? declared : current.Version;
+            if (Compare(candidate, required) < 0)
+                throw new InvalidOperationException("La versione " + candidate + " dei fix è precedente al motore installato (" + required + "). Serve il sorgente della build installata.");
+        }
+
         // Installs a built engine. Refuses an older build than the one installed and anything not GIMZZY.
         public static string Install(FixHome home, string builtExe, string sourceVersion, string reason)
         {
@@ -733,7 +778,8 @@ namespace GimzzyFix
             var neu = EngineInfo.Read(builtExe);
             if (!neu.Gimzzy) throw new InvalidDataException("L'eseguibile compilato non contiene l'attribuzione GIMZZY: non installato.");
             if (neu.Manifest == null) throw new InvalidDataException("L'eseguibile compilato non dichiara i fix: non installato.");
-            if (Compare(sourceVersion, cur.Version) < 0) throw new InvalidOperationException("Il sorgente è della versione " + sourceVersion + ", più vecchia del motore installato (" + cur.Version + "): il motore nuovo non viene sostituito con uno vecchio.");
+            RequireCompatibleVersion(home, cur, sourceVersion);
+            RequireCompatibleVersion(home, cur, neu.Version);
             if (neu.Sha256 == cur.Sha256) return null;
             var backup = Backup(home, reason);
             try
@@ -864,6 +910,7 @@ namespace GimzzyFix
             if (!IsSource(source)) throw new InvalidOperationException("Cartella del sorgente non valida: serve la cartella con Cargo.toml e apps\\larp\\src\\run.rs.");
             say?.Invoke("Analisi del sorgente…");
             var idx = Index(source); r.Fingerprint = Fingerprint(idx); r.Version = SourceVersion(source);
+            if (build && install) RequireCompatibleVersion(home, EngineInfo.Read(home.Larp), r.Version);
             r.Comparison = CompareWithPrevious(home, r.Fingerprint, idx, cat);
             r.Before = FixAnalyzer.Analyze(cat, new SourceTree(source));
             var key = Regex.Replace(r.Version, "[^0-9A-Za-z.]", "") + "-" + r.Fingerprint.Substring(0, 8);
