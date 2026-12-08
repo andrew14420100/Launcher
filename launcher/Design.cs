@@ -160,7 +160,7 @@ namespace GimzzyLauncher
         // =====================================================================================================
         // the game's live state: play control, title bar pill, status bar
         // =====================================================================================================
-        readonly List<Action> runViews = new List<Action>();
+        readonly WeakViews runViews = new WeakViews();
         Action runHandler; DispatcherTimer runTick; RunState lastShown = RunState.Ready; bool boostedPids;
         void SetupRunUi()
         {
@@ -187,9 +187,8 @@ namespace GimzzyLauncher
         }
         void RegisterRunView(FrameworkElement owner, Action update)
         {
-            runViews.Add(update); update();
-            owner.Unloaded += (s, e) => runViews.Remove(update);
-            owner.Loaded += (s, e) => { if (!runViews.Contains(update)) { runViews.Add(update); update(); } };
+            runViews.Add(owner, update); update();
+            owner.Loaded += (s, e) => update();
         }
         void RefreshRun()
         {
@@ -197,7 +196,7 @@ namespace GimzzyLauncher
             if (st != RunState.Ready && !runTick.IsEnabled) runTick.Start();
             // Game Booster: the engine's processes above normal priority, once they are all there
             if ((st == RunState.Compiling || st == RunState.Running) && !boostedPids && Cfg.Flag("boost_prio", false)) { boostedPids = true; var pids = Run.TreePids(); Task.Run(() => Booster.Prioritise(pids)); }
-            foreach (var u in runViews.ToList()) try { u(); } catch (Exception e) { Log.W("run view: " + e.Message); }
+            runViews.Run(e => Log.W("run view: " + e.Message));
             UpdatePill();
             if (st != lastShown)
             {

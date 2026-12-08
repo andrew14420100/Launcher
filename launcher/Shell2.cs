@@ -37,14 +37,15 @@ namespace GimzzyLauncher
         // =====================================================================================================
         // glass: a soft, tinted copy of the background behind every panel, taken once per size or picture
         // =====================================================================================================
-        readonly List<Border> glassPanels = new List<Border>();
+        readonly List<WeakReference<Border>> glassPanels = new List<WeakReference<Border>>();
         BitmapSource glassSnap; bool glassPending, glassPlacePending;
         bool GlassOn => Material != "opaco";
         void Glass(Border b)
         {
             if (!GlassOn) { if (Material == "opaco") b.Background = (Brush)W.FindResource("CardSolid"); return; }
-            b.Loaded += (s, e) => { if (!glassPanels.Contains(b)) glassPanels.Add(b); PlaceGlassSoon(); };
-            b.Unloaded += (s, e) => glassPanels.Remove(b);
+            // held weakly: WPF does not always raise Unloaded for a page that is replaced, and a strong list kept them all
+            glassPanels.Add(new WeakReference<Border>(b));
+            b.Loaded += (s, e) => PlaceGlassSoon();
         }
         void SetupGlass()
         {
@@ -72,10 +73,17 @@ namespace GimzzyLauncher
                 host.Measure(new Size(sw, sh)); host.Arrange(new Rect(0, 0, sw, sh));
                 var rtb = new RenderTargetBitmap(sw, sh, 96, 96, PixelFormats.Pbgra32); rtb.Render(host); rtb.Freeze();
                 glassSnap = rtb;
-                foreach (var b in glassPanels) b.Background = null;
+                foreach (var b in LiveGlass()) b.Background = null;
                 PlaceGlass();
             }
             catch (Exception e) { Log.W("glass: " + e.Message); }
+        }
+        List<Border> LiveGlass()
+        {
+            var live = new List<Border>();
+            glassPanels.RemoveAll(w => !w.TryGetTarget(out _));
+            foreach (var w in glassPanels) if (w.TryGetTarget(out var b) && b.IsLoaded) live.Add(b);
+            return live;
         }
         void PlaceGlassSoon()
         {
@@ -86,7 +94,7 @@ namespace GimzzyLauncher
         {
             if (glassSnap == null) return;
             double w = rootGrid.ActualWidth, h = rootGrid.ActualHeight; if (w < 10) return;
-            foreach (var b in glassPanels.ToList())
+            foreach (var b in LiveGlass())
             {
                 if (!b.IsVisible || b.ActualWidth < 1) continue;
                 Rect r;

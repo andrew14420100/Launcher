@@ -126,7 +126,7 @@ namespace GimzzyLauncher
             }
 
             SizeChanged += (s, e) => Fit();
-            if (pointerFill != null || pointerRim != null) { Loaded += (s, e) => { sh.PointerMoved += FollowPointer; FollowPointer(); }; Unloaded += (s, e) => sh.PointerMoved -= FollowPointer; }
+            if (pointerFill != null || pointerRim != null) { sh.PointerViews.Add(this, FollowPointer); Loaded += (s, e) => FollowPointer(); }
         }
 
         public UIElement Child { get => content.Child; set => content.Child = value; }

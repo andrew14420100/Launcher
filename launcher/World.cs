@@ -430,11 +430,11 @@ namespace GimzzyLauncher
         // ---------- pointer: parallax on Home, the light on glass rims everywhere ----------
         internal Point pointer = new Point(-999, -999);
         double px, py; bool parallaxQueued;
-        internal event Action PointerMoved;
+        internal readonly WeakViews PointerViews = new WeakViews();
         void Parallax(Point p)
         {
             pointer = p;
-            PointerMoved?.Invoke();
+            PointerViews.Run();
             if (!atHome || !Motion.Full || Run.Running || parallaxQueued) return;
             parallaxQueued = true;
             W.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, new Action(() =>
