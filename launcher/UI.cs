@@ -1174,12 +1174,15 @@ namespace GimzzyLauncher
             snap("dialog-confirm"); CloseDialog(); Pump();
 
         }
+        // Lets the window work as it would with nobody touching it: everything queued runs, down to the idle work WPF keeps
+        // for when the window is still (stopping at ContextIdle left that work queued for the whole soak, and the pages it
+        // refers to looked held when a still window lets them go)
         static void Pump()
         {
             for (int i = 0; i < 6; i++)
             {
                 var frame = new DispatcherFrame();
-                Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => frame.Continue = false));
+                Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.SystemIdle, new Action(() => frame.Continue = false));
                 Dispatcher.PushFrame(frame);
                 Thread.Sleep(40);
             }
