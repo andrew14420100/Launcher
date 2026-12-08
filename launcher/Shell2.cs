@@ -120,7 +120,8 @@ namespace GimzzyLauncher
                     var tab = new RadioButton { Content = k.Item2, Style = (Style)W.FindResource("TabItem"), GroupName = "tabs-" + key, IsChecked = k.Item1 == key };
                     var kk = k.Item1; tab.Click += (s, e) => Show(kk); strip.Children.Add(tab);
                 }
-            else if (sections.Count > 1)
+            // the strip from three sections up: with two the page is short enough to read through
+            else if (sections.Count >= 3)
                 foreach (var c in sections)
                 {
                     var info = (CardInfo)c.Tag; var cc = c;
@@ -198,9 +199,11 @@ namespace GimzzyLauncher
         }
 
         // The details panel: what the page holds, the setting under the pointer, where to go next.
+        static readonly HashSet<string> InspectorPages = new HashSet<string> { "graphics", "input", "play", "general", "custom", "about" };
         Border Inspector(string key, string title, string sub, int sections, int rows, List<UIElement> cards)
         {
-            if (key == "home" || key == "search") return null;
+            // as in the design, only on the pages whose settings it explains; elsewhere the cards take the whole width
+            if (!InspectorPages.Contains(key)) return null;
             var body = new StackPanel { Margin = new Thickness(22, 18, 22, 22) };
             var eyebrow = T("IN QUESTA PAGINA", "Eyebrow"); body.Children.Add(eyebrow);
             var t = T(title, "H2", 19); t.Margin = new Thickness(0, 6, 0, 2); body.Children.Add(t);

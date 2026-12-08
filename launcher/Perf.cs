@@ -159,7 +159,7 @@ namespace GimzzyLauncher
             var missing = new TextBlock { FontSize = 12.5, Foreground = Ink3, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed,
                 Text = "Questo Windows non espone l'uso della scheda video: i valori della GPU compaiono con Windows 10 1709 o successivo e un driver WDDM 2.0." };
             var top = new StackPanel(); top.Children.Add(head); top.Children.Add(rings); top.Children.Add(missing);
-            var topPane = new Pane(this, Mat.Lg, 26, LensSpec.Ready, .56) { Padding = new Thickness(22, 18, 22, 18), Child = top, Margin = new Thickness(0, 0, 0, 16) };
+            var topPane = Wide(new Pane(this, Mat.Lg, 26, LensSpec.Ready, .56) { Padding = new Thickness(22, 18, 22, 18), Child = top, Margin = new Thickness(0, 0, 0, 16) });
 
             var bGpu = PerfBar(); var bVram = PerfBar(); var bCpu = PerfBar(); var bRam = PerfBar();
             var bFps = PerfBar(); var bGame = PerfBar();

@@ -97,7 +97,7 @@ namespace GimzzyLauncher
             var bench = Btn("Misura con il benchmark", () => GoTo("perf", "Benchmark"), false);
             bench.HorizontalAlignment = HorizontalAlignment.Right; bench.Margin = new Thickness(0, 14, 0, 0);
             var stack = new StackPanel(); stack.Children.Add(head); stack.Children.Add(grid); stack.Children.Add(bench);
-            return new Pane(this, Mat.Lg, 26, LensSpec.Ready, .56) { Padding = new Thickness(22, 18, 22, 18), Child = stack, Margin = new Thickness(0, 0, 0, 16) };
+            return Wide(new Pane(this, Mat.Lg, 26, LensSpec.Ready, .56) { Padding = new Thickness(22, 18, 22, 18), Child = stack, Margin = new Thickness(0, 0, 0, 16) });
         }
         // the label of a row whose option the engine documents, followed by the MOTORE · VERIFICATA mark of the design
         static readonly Brush VerFill = Frozen("#1A2FD6A0"), VerEdge = Frozen("#592FD6A0"), VerInk = Frozen("#7BEDBE");
