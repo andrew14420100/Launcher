@@ -180,12 +180,13 @@ namespace GimzzyLauncher
             Glass(b);
             return b;
         }
+        // A section (.slab): padding 6 22 12, its head (.sh) an icon tile beside the title and description, then its rows.
         Border Card(string title, string sub, params UIElement[] items)
         {
-            var list = new List<UIElement> { T(title, "H2") };
-            if (!string.IsNullOrEmpty(sub)) { var m = T(sub, "Muted"); m.Margin = new Thickness(0, -5, 0, 14); list.Add(m); }
+            var list = new List<UIElement> { SectionHead(title, sub) };
             list.AddRange(items);
             var c = Card(list.ToArray()); c.Tag = new CardInfo { Title = title, Sub = sub };
+            c.Padding = new Thickness(22, 6, 22, 12);
             return c;
         }
         // A page: its title, then its cards in one or more columns by the space there is ("wide" cards span them).
@@ -1059,8 +1060,10 @@ namespace GimzzyLauncher
             foreach (var p in Pages)
             {
                 Show(p.key);
-                Pump(); Thread.Sleep(150); Pump();
-                if (p.key == "graphics" || p.key == "home" || p.key == "diag" || p.key == "fixes" || p.key == "saves" || p.key == "input") { Thread.Sleep(1500); Pump(); }
+                // the page enters with a transition (up to about 0.6 s): pump frames until it has settled, longer for pages that read files
+                int settle = p.key == "graphics" || p.key == "home" || p.key == "diag" || p.key == "fixes" || p.key == "saves" || p.key == "input" ? 2000 : 1000;
+                for (var until = DateTime.Now.AddMilliseconds(settle); DateTime.Now < until; ) { Pump(); Thread.Sleep(30); }
+                Pump();
                 var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)W.ActualWidth, (int)W.ActualHeight, 96, 96, PixelFormats.Pbgra32);
                 rtb.Render((Visual)W.Content);
                 var enc = new System.Windows.Media.Imaging.PngBitmapEncoder(); enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));

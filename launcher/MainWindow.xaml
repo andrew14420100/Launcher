@@ -561,21 +561,23 @@
       </Setter>
     </Style>
     <!-- a page's sections, in a glass strip under its title -->
+    <!-- .tabs button: 32 high, padding 0 14, radius 12, ink2; hover ink on white .07; on: white on .14 with a lit top edge -->
     <Style x:Key="TabItem" TargetType="RadioButton">
-      <Setter Property="Foreground" Value="#B9AECF"/><Setter Property="FontSize" Value="13"/>
+      <Setter Property="Foreground" Value="#D3CAE6"/><Setter Property="FontSize" Value="13"/><Setter Property="Height" Value="32"/>
       <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/><Setter Property="Margin" Value="0,0,2,0"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="RadioButton">
             <Grid>
-              <Border x:Name="bg" CornerRadius="13" Background="#00FFFFFF"/>
-              <Border x:Name="focus" CornerRadius="14" BorderBrush="{StaticResource AccentBrush}" BorderThickness="2" Margin="-2" Opacity="0"/>
-              <ContentPresenter Margin="14,6" VerticalAlignment="Center"/>
+              <Border x:Name="bg" CornerRadius="12" Background="#00FFFFFF"/>
+              <Border x:Name="lit" CornerRadius="12" BorderBrush="#40FFFFFF" BorderThickness="0,1,0,0" Opacity="0"/>
+              <Border x:Name="focus" CornerRadius="14" BorderBrush="White" BorderThickness="2" Margin="-4" Opacity="0"/>
+              <ContentPresenter Margin="14,0" VerticalAlignment="Center"/>
             </Grid>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="White"/><Setter TargetName="bg" Property="Background" Value="#10FFFFFF"/></Trigger>
-              <Trigger Property="IsChecked" Value="True"><Setter TargetName="bg" Property="Background" Value="#2AFFFFFF"/><Setter Property="Foreground" Value="White"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
-              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="focus" Property="Opacity" Value="0.8"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="#F8F4FF"/><Setter TargetName="bg" Property="Background" Value="#12FFFFFF"/></Trigger>
+              <Trigger Property="IsChecked" Value="True"><Setter TargetName="bg" Property="Background" Value="#24FFFFFF"/><Setter TargetName="lit" Property="Opacity" Value="1"/><Setter Property="Foreground" Value="White"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="focus" Property="Opacity" Value="1"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>

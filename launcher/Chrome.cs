@@ -225,7 +225,8 @@ namespace GimzzyLauncher
             railWidth = compact ? 72 : w >= 1700 ? 256 : 236;
             gap = w >= 2300 ? 24 : w >= 1700 ? 20 : 16;
             var side = (Grid)W.FindName("Sidebar"); side.Width = railWidth;
-            ((ColumnDefinition)W.FindName("SideCol")).Width = new GridLength(compact ? 0 : railWidth + 14);
+            // compact: the brand keeps its mark (24 + 20 px), its name goes and the breadcrumb follows it
+            ((ColumnDefinition)W.FindName("SideCol")).Width = new GridLength(compact ? 44 : railWidth + 14);
             // .home: left rail + 14 + 52 (40 when compact), right and bottom 28 (40 from 1700 px); .stage: left rail + 14 + gap, top 64, right and bottom 14
             double edge = w >= 1700 ? 40 : 28;
             pageHost.Margin = current == "home" ? new Thickness(14 + railWidth + (compact ? 40 : 52), 64, edge, edge) : new Thickness(14 + railWidth + gap, 64, 14, 14);

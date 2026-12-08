@@ -67,6 +67,10 @@ jobs:
       - name: Schermate di tutte le pagine
         shell: pwsh
         run: |
+          # the runner's screen is 1024x768 and Windows caps windows at the screen: ask for 1920x1080 where the image allows it
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "Risoluzione dello schermo non cambiata: $($_.Exception.Message)" }
+          Add-Type -AssemblyName System.Windows.Forms
+          Write-Host "Schermo: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size)"
           $dest = Join-Path $env:RUNNER_TEMP 'schermate'
           Expand-Archive -Path (Get-Item dist/*-FULL-win-x64.zip).FullName -DestinationPath $dest
           $root = Join-Path $dest 'GIMZZY Launcher'

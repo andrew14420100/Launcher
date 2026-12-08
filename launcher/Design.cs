@@ -72,6 +72,60 @@ namespace GimzzyLauncher
     public class RowInfo { public string Label, Help; }
     public class CardInfo { public string Title, Sub; }
 
+    public partial class Shell
+    {
+        // .sh: padding 14 0 6, gap 12; .si 30x30, radius 10, linear-gradient(140deg, c3 80%, c1 80%), inset 0 1px 0 white .4,
+        // 0 6px 14px -8px in the scene's first colour; icon 15 px, stroke 1.8; h2 15.5/22 bold, .sd 12.5/18 in ink3
+        LinearGradientBrush sectionTile;
+        FrameworkElement SectionHead(string title, string sub)
+        {
+            if (sectionTile == null)
+            {
+                sectionTile = new LinearGradientBrush { StartPoint = new Point(.18, .12), EndPoint = new Point(.82, .88) };
+                sectionTile.GradientStops.Add(SceneStop(3, .8, 0)); sectionTile.GradientStops.Add(SceneStop(1, .8, 1));
+            }
+            var head = new Grid { Margin = new Thickness(0, 14, 0, 6) };
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var shadow = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 14, ShadowDepth = 6, Direction = 270, Opacity = .45, Color = SceneColor(1) };
+            var tile = new Grid { Width = 30, Height = 30, VerticalAlignment = VerticalAlignment.Center };
+            tile.Children.Add(new Border { CornerRadius = new CornerRadius(10), Background = sectionTile, Effect = shadow });
+            tile.Children.Add(new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(0, 1, 0, 0), BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 255, 255, 255)) });
+            var icon = Icons.Draw(SectionIcon(title), 15, Brushes.White, 1.8); icon.HorizontalAlignment = HorizontalAlignment.Center; icon.VerticalAlignment = VerticalAlignment.Center;
+            tile.Children.Add(icon);
+            // the page is built before the scene changes to its colours: the shadow takes them once it is shown
+            tile.Loaded += (s, e) => shadow.Color = SceneColor(1);
+            head.Children.Add(tile);
+            var text = new StackPanel { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock { Text = title, FontSize = 15.5, LineHeight = 22, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Hex("#F8F4FF")), TextWrapping = TextWrapping.Wrap });
+            if (!string.IsNullOrEmpty(sub))
+                text.Children.Add(new TextBlock { Text = sub, FontSize = 12.5, LineHeight = 18, Margin = new Thickness(0, 1, 0, 0), Foreground = new SolidColorBrush(Hex("#ABA0C4")), TextWrapping = TextWrapping.Wrap });
+            Grid.SetColumn(text, 1); head.Children.Add(text);
+            return head;
+        }
+
+        // the section's icon, from the words of its title (the design draws one for every section)
+        static readonly (string word, string icon)[] sectionIcons =
+        {
+            ("configurazione automatica", "qualita"), ("qualit", "qualita"), ("schermo", "schermo"), ("anteprima", "schermo"), ("upscal", "upscaling"),
+            ("immagini e icone", "aspetto"), ("icone", "aspetto"), ("colori", "aspetto"), ("immagine", "immagine"), ("memoria", "memoria"),
+            ("driver", "driver"), ("controller", "controller"), ("tastiera", "mouse"), ("mouse", "mouse"), ("controlli", "controller"), ("audio", "audio"),
+            ("opzioni di avvio", "avv"), ("sessione", "avv"), ("port", "inst"), ("motore", "motoreupd"), ("launcher", "launcherupd"),
+            ("dipendenze", "pacchetti"), ("componenti", "pacchetti"), ("sorgente", "pacchetti"), ("verifica", "stato"),
+            ("monitoraggio", "comp"), ("compilazione", "comp"), ("shader", "comp"), ("pulizia", "pulizia"), ("posizione e spazio", "spazio"),
+            ("salvataggi in uso", "inuso"), ("importa", "inuso"), ("salvataggi", "inuso"), ("backup", "ripristina"), ("ripristina", "repair"),
+            ("contenut", "files"), ("cartell", "cartelle"), ("file", "files"), ("report", "check"), ("log", "check"), ("sistema", "now"),
+            ("suggeriment", "info"), ("comportamento", "gen"), ("nomi", "info"), ("licenze", "info"), ("novit", "novita"),
+            ("modifiche", "repair"), ("fix", "repair"), ("azioni", "booster"), ("home", "aspetto"), ("sicurezza", "sicurezza"),
+        };
+        static string SectionIcon(string title)
+        {
+            var t = (title ?? "").ToLowerInvariant();
+            foreach (var (word, icon) in sectionIcons) if (t.Contains(word)) return Icons.Section[icon];
+            return Icons.Section["gen"];
+        }
+    }
+
     // The Home's layout choices (Personalizzazione > Disposizione della Home), saved with the other personal choices.
     public class HomeLayout
     {
@@ -313,32 +367,40 @@ namespace GimzzyLauncher
         {
             var key = "adv_" + Regex.Replace(title.ToLowerInvariant(), "[^a-z0-9]", "");
             bool open = OpenAllAdvanced || Cfg.Flag(key, false);
-            var body = new StackPanel { Tag = "adv-body", Visibility = open ? Visibility.Visible : Visibility.Collapsed, Margin = new Thickness(0, 14, 0, 0) };
+            var body = new StackPanel { Tag = "adv-body", Visibility = open ? Visibility.Visible : Visibility.Collapsed };
             foreach (var i in items) if (i != null) body.Children.Add(i);
             int count = 0; foreach (var i in items) if (i != null) count += Descendants(i).Count(d => d is FrameworkElement f && f.Tag is RowInfo);
-            var head = new Grid { Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            // .advh: padding 14 0 12, gap 12: a quiet tile (white .08), the title with its AVANZATE tag, the description, a turning chevron
+            var head = new Grid { Cursor = Cursors.Hand, Background = Brushes.Transparent, Margin = new Thickness(0, 14, 0, 12) };
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var chevRot = new RotateTransform(open ? 90 : 0);
-            var chev = new TextBlock { Text = "", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 12, Foreground = (Brush)W.FindResource("AccentBrush"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0), RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = chevRot };
-            head.Children.Add(chev);
-            var ts = new StackPanel(); var h = T(title, "H2"); h.Margin = new Thickness(0); ts.Children.Add(h);
-            if (!string.IsNullOrEmpty(sub)) { var m = T(sub, "Muted"); m.Margin = new Thickness(0, 3, 0, 0); ts.Children.Add(m); }
+            var tile = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(10), Background = new SolidColorBrush(Color.FromArgb(0x14, 255, 255, 255)), VerticalAlignment = VerticalAlignment.Center,
+                Child = Icons.Draw(Icons.Section["dlopt"], 15, Brushes.White, 1.8) };
+            head.Children.Add(tile);
+            var ts = new StackPanel { Margin = new Thickness(12, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+            var line = new WrapPanel();
+            line.Children.Add(new TextBlock { Text = title, FontSize = 15.5, LineHeight = 22, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Hex("#F8F4FF")), VerticalAlignment = VerticalAlignment.Center });
+            line.Children.Add(new Border { BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromArgb(0x29, 255, 255, 255)), CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+                Child = new Spaced { Size = 10.5, Spacing = .1 }.Add("AVANZATE", FontWeights.Bold, new SolidColorBrush(Hex("#ABA0C4"))) });
+            ts.Children.Add(line);
+            if (!string.IsNullOrEmpty(sub)) ts.Children.Add(new TextBlock { Text = sub, FontSize = 12.5, LineHeight = 18, Foreground = new SolidColorBrush(Hex("#ABA0C4")), TextWrapping = TextWrapping.Wrap });
             Grid.SetColumn(ts, 1); head.Children.Add(ts);
-            var badge = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 3, 10, 4), Background = new SolidColorBrush(Color.FromArgb(0x1C, 255, 255, 255)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0),
-                Child = new TextBlock { Text = (count > 0 ? count + " impostazioni · " : "") + (open ? "Nascondi" : "Mostra"), FontSize = 12, Foreground = Muted } };
-            Grid.SetColumn(badge, 2); head.Children.Add(badge);
+            var chevRot = new RotateTransform(open ? 90 : 0);
+            var chev = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(10), Background = new SolidColorBrush(Color.FromArgb(0x12, 255, 255, 255)), VerticalAlignment = VerticalAlignment.Center,
+                RenderTransformOrigin = new Point(.5, .5), RenderTransform = chevRot, Child = Icons.Draw(Icons.Stroke["expand"], 14, Brushes.White, 2) };
+            Grid.SetColumn(chev, 2); head.Children.Add(chev);
             head.MouseLeftButtonUp += (s, e) =>
             {
                 bool now = body.Visibility != Visibility.Visible;
                 Cfg.SetFlag(key, now);
-                ((TextBlock)badge.Child).Text = (count > 0 ? count + " impostazioni · " : "") + (now ? "Nascondi" : "Mostra");
-                if (Cfg.Flag("animations", true)) chevRot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(now ? 90 : 0, TimeSpan.FromMilliseconds(180)));
-                else chevRot.Angle = now ? 90 : 0;
+                // --t-g with --spring: the chevron turns with a small overshoot
+                if (!Motion.Still) chevRot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(now ? 90 : 0, Motion.Ms(300)) { EasingFunction = new BackEase { Amplitude = .3, EasingMode = EasingMode.EaseOut } });
+                else { chevRot.BeginAnimation(RotateTransform.AngleProperty, null); chevRot.Angle = now ? 90 : 0; }
                 body.Visibility = now ? Visibility.Visible : Visibility.Collapsed;
-                if (now && Cfg.Flag("animations", true)) body.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240)));
+                if (now && !Motion.Still) body.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, Motion.Ms(240)));
             };
             var card = Card(head, body);
             card.Tag = new CardInfo { Title = title, Sub = sub };
+            card.Padding = new Thickness(22, 0, 22, 12);
             card.BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 255, 255, 255));
             return card;
         }

@@ -105,8 +105,9 @@ namespace GimzzyLauncher
         {
             var cards = items.Where(i => i != null).ToList();
             var content = new StackPanel { Margin = new Thickness(0, 2, 6, 24) };
-            var head = T(title, "H1", 34); head.Margin = new Thickness(2, 4, 0, 0); content.Children.Add(head);
-            if (!string.IsNullOrEmpty(sub)) { var s = T(sub, "Muted", 14); s.Margin = new Thickness(2, 6, 0, 0); s.MaxWidth = 820; s.HorizontalAlignment = HorizontalAlignment.Left; content.Children.Add(s); }
+            // .phead: padding 6 8 0 6; h1 clamp(30px, 2.4vw, 44px) / 1.1; p 14.5/22 in ink2, 8 below, at most 720 wide
+            var head = T(title, "H1", Math.Max(30, Math.Min(44, W.ActualWidth * .024))); head.Margin = new Thickness(6, 6, 8, 0); content.Children.Add(head);
+            if (!string.IsNullOrEmpty(sub)) { var s = T(sub, "Muted", 14.5); s.LineHeight = 22; s.Foreground = new SolidColorBrush(Hex("#D3CAE6")); s.Margin = new Thickness(6, 8, 8, 0); s.MaxWidth = 720; s.HorizontalAlignment = HorizontalAlignment.Left; content.Children.Add(s); }
 
             var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, PanningMode = PanningMode.VerticalOnly };
             // sections: the page's cards (or, in the launcher's settings, its three pages)
@@ -129,7 +130,8 @@ namespace GimzzyLauncher
                 }
             if (strip.Children.Count > 0)
             {
-                var bar = new Border { Style = (Style)W.FindResource("Glass"), CornerRadius = new CornerRadius(18), Padding = new Thickness(4), Margin = new Thickness(0, 18, 0, 18), HorizontalAlignment = HorizontalAlignment.Left,
+                // .tabs: the column's full width, radius 16, padding 4, 16 below the title
+                var bar = new Border { Style = (Style)W.FindResource("Glass"), CornerRadius = new CornerRadius(16), Padding = new Thickness(4), Margin = new Thickness(0, 16, 0, 18), HorizontalAlignment = HorizontalAlignment.Stretch,
                     Child = new ScrollViewer { Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false } };
                 // a hidden bar: the wheel moves the strip sideways when it does not fit, and the lit tab is kept in view
                 var tsv = (ScrollViewer)bar.Child;

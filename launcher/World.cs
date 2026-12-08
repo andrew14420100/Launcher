@@ -26,8 +26,9 @@ namespace GimzzyLauncher
         string sceneName = "gioco", worldState = "";
         bool atHome = true, bare = true, oled;
         // brushes and stops that follow the scene: (stop, which colour, alpha, share of white)
-        readonly List<(GradientStop stop, int which, double alpha, double white)> sceneStops = new List<(GradientStop, int, double, double)>();
-        readonly List<(SolidColorBrush brush, int which, double alpha, double white)> sceneBrushes = new List<(SolidColorBrush, int, double, double)>();
+        // stops and brushes that follow the scene, held weakly: the surfaces of a page go with the page
+        readonly List<(WeakReference<GradientStop> stop, int which, double alpha, double white)> sceneStops = new List<(WeakReference<GradientStop>, int, double, double)>();
+        readonly List<(WeakReference<SolidColorBrush> brush, int which, double alpha, double white)> sceneBrushes = new List<(WeakReference<SolidColorBrush>, int, double, double)>();
 
         // Blurred copies of the world for the glass (one per blur strength, shared by every surface)
         internal readonly Dictionary<int, Brush> worldBlur = new Dictionary<int, Brush>();
@@ -45,13 +46,15 @@ namespace GimzzyLauncher
         internal GradientStop SceneStop(int which, double alpha, double offset, double white = 0)
         {
             var s = new GradientStop(Mix(SceneColor(which), alpha, white), offset);
-            sceneStops.Add((s, which, alpha, white));
+            if (sceneStops.Count >= 256) sceneStops.RemoveAll(x => !x.stop.TryGetTarget(out _));
+            sceneStops.Add((new WeakReference<GradientStop>(s), which, alpha, white));
             return s;
         }
         internal SolidColorBrush SceneBrush(int which, double alpha = 1, double white = 0)
         {
             var b = new SolidColorBrush(Mix(SceneColor(which), alpha, white));
-            sceneBrushes.Add((b, which, alpha, white));
+            if (sceneBrushes.Count >= 256) sceneBrushes.RemoveAll(x => !x.brush.TryGetTarget(out _));
+            sceneBrushes.Add((new WeakReference<SolidColorBrush>(b), which, alpha, white));
             return b;
         }
 
@@ -331,14 +334,18 @@ namespace GimzzyLauncher
             c1 = n1; c2 = n2; c3 = n3; acc = na;
             animate &= !Motion.Still;
             var d = Motion.Mode == "reduced" ? Motion.Ms(140) : Motion.Ambient;
-            foreach (var (stop, which, alpha, white) in sceneStops)
+            sceneStops.RemoveAll(x => !x.stop.TryGetTarget(out _));
+            sceneBrushes.RemoveAll(x => !x.brush.TryGetTarget(out _));
+            foreach (var (stopRef, which, alpha, white) in sceneStops)
             {
+                if (!stopRef.TryGetTarget(out var stop)) continue;
                 var to = Mix(SceneColor(which), alpha, white);
                 if (animate && !stop.IsFrozen) stop.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(to, d) { EasingFunction = Motion.InOut });
                 else if (!stop.IsFrozen) { stop.BeginAnimation(GradientStop.ColorProperty, null); stop.Color = to; }
             }
-            foreach (var (brush, which, alpha, white) in sceneBrushes)
+            foreach (var (brushRef, which, alpha, white) in sceneBrushes)
             {
+                if (!brushRef.TryGetTarget(out var brush)) continue;
                 var to = Mix(SceneColor(which), alpha, white);
                 if (animate && !brush.IsFrozen) brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(to, d) { EasingFunction = Motion.InOut });
                 else if (!brush.IsFrozen) { brush.BeginAnimation(SolidColorBrush.ColorProperty, null); brush.Color = to; }
