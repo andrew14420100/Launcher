@@ -472,7 +472,7 @@ namespace GimzzyLauncher
                 Row("Dopo l'avvio", "Cosa fa il launcher quando il gioco parte.", Combo(new[] { ("minimize", "Riduci il launcher a icona"), ("stay", "Lascia il launcher aperto"), ("close", "Chiudi il launcher") }, Cfg["after_launch", "minimize"], v => Cfg["after_launch"] = v)),
                 Only("resolution", Row("Risoluzione", "Si cambia nella pagina Grafica.", Btn(Resolution == "default" ? "Dal gioco" : Resolution.Replace("x", " × "), () => GoTo("graphics", "Risoluzione"), false, "\ue7f4"))));
             return PageOf("Avvio e audio", Game.Ok ? (Custom.IsSet("game_name") ? Custom.Get("game_name") : Game.Title ?? Game.ExeName) + "  ·  " + Game.Dir : "Prima indica la cartella del gioco.",
-                SessionCard(), start, AudioCard());
+                LaunchFlow(), SessionCard(), start, AudioCard());
         }
         Border AudioCard()
         {
