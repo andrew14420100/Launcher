@@ -77,8 +77,8 @@ jobs:
           $pers = Join-Path $root 'UserData\Personalizzazione'; New-Item -ItemType Directory -Force $pers | Out-Null
           Set-Content -LiteralPath (Join-Path $pers 'personalizzazione.ini') -Encoding UTF8 -Value @('game_name = Grand Theft Auto VI', 'game_title = Grand Theft Auto VI', 'launcher_name = Grand Theft Auto VI', 'sidebar_name = Grand Theft Auto VI', 'launcher_title = Grand Theft Auto VI')
           $out = Join-Path $PWD 'schermate'
-          $p = Start-Process -FilePath (Join-Path $root 'GIMZZY Launcher.exe') -ArgumentList @('--render', "`"$out`"", '1440x900', '1920x1080', '1280x720', '--open') -WorkingDirectory $root -PassThru
-          if (-not $p.WaitForExit(1500000)) { $p.Kill(); throw 'Schermate non completate entro 25 minuti' }
+          $p = Start-Process -FilePath (Join-Path $root 'GIMZZY Launcher.exe') -ArgumentList @('--render', "`"$out`"", '1440x900', '1920x1080', '1280x720', '1044x788', '--open') -WorkingDirectory $root -PassThru
+          if (-not $p.WaitForExit(2100000)) { $p.Kill(); throw 'Schermate non completate entro 35 minuti' }
           Get-ChildItem $out | ForEach-Object { "$($_.Name)  $($_.Length)" }
       - uses: actions/upload-artifact@v4
         if: always()
