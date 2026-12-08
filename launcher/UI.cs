@@ -1076,12 +1076,10 @@ namespace GimzzyLauncher
                 catch (System.ComponentModel.Win32Exception) { Toast("Operazione annullata: servono i permessi di amministratore"); }
             };
             nvState.Text = !hasNv ? "Driver NVIDIA non presente: non necessario." : File.Exists(System.IO.Path.Combine(P.UserData, "nvidia-profile.txt")) ? "Applicato da questo launcher." : "Non applicato.";
-            var behaviour = Card("Comportamento", null,
+            var behaviour = Card("Generale", null,
                 Row("Animazioni", "Transizioni e sfondo animato. Spente: meno uso di CPU e GPU.", Toggle(Cfg.Flag("animations", true), v => { Cfg.SetFlag("animations", v); Motion.Mode = v ? "full" : "none"; })),
                 Row("Controlla aggiornamenti all'apertura", "Cerca una nuova versione del pacchetto ogni volta che apri il launcher.", Toggle(Cfg.Flag("update_auto", true), v => Cfg.SetFlag("update_auto", v))),
-                Row("Lingua", "Lingua dell'interfaccia del launcher.", T("Italiano", "Body")),
-                Row("Qualità degli effetti", "Automatica sceglie in base a scheda video, batteria, desktop remoto e contrasto elevato: ora " + MaterialName(Material) + " (" + AutoWhy() + ").",
-                    Combo(new[] { ("auto", "Automatica"), ("liquido", "Vetro liquido"), ("leggero", "Vetro leggero"), ("opaco", "Opaco") }, Cfg["material", "auto"] == "vetro" ? "auto" : Cfg["material", "auto"], v => { Cfg["material"] = v; autoMaterial = null; Reload(); })));
+                Row("Lingua", "Lingua dell'interfaccia del launcher.", T("Italiano", "Body")));
             var nvCard = Advanced("Profilo driver NVIDIA", "Impostazione del driver 0x001abc0f per larp.exe, indicata dagli autori di GIMZZY contro i crash. Richiede i permessi di amministratore; nessuna finestra di console viene mostrata.",
                 nvState, Buttons(Btn("Applica", () => nv("apply"), true, ""), Btn("Rimuovi", () => nv("remove"), false)));
             if (!hasNv) nvCard.IsEnabled = false;
@@ -1089,7 +1087,7 @@ namespace GimzzyLauncher
                 Row("Pacchetto", P.Root, Btn("Apri", () => Open(P.Root), false, "")),
                 Row("Dati utente", "Salvataggi, impostazioni, log, backup", Btn("Apri", () => Open(P.UserData), false, "")),
                 Row("Ripristina le impostazioni del launcher", "Percorsi e scelte del launcher tornano ai valori iniziali. Salvataggi e cache restano.", Btn("Ripristina", () => Ask("Ripristinare le impostazioni del launcher?", "Verrà eliminato UserData\\launcher.ini.", ("Ripristina", true, () => { File.Delete(P.LauncherIni); Cfg = new Config(); Game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe); Show("general"); Toast("Impostazioni ripristinate"); }), ("Annulla", false, null)))));
-            return PageOf("Impostazioni del launcher", "Comportamento del launcher. Driver, cartelle e ripristino sono tra le opzioni avanzate.", behaviour, Wide(nvCard), Wide(folders));
+            return PageOf("Impostazioni del launcher", "Come si comporta il launcher. Le impostazioni del gioco sono nelle altre pagine.", MaterialPane(), behaviour, Wide(nvCard), Wide(folders));
         }
 
         // ---------- testing aid: render each page to an image ----------
