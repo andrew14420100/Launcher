@@ -28,7 +28,7 @@ namespace GimzzyLauncher
             // this exe to a temporary folder, and saves made there would go with it: there it stops. Elsewhere it
             // warns and opens. Command-line modes and the updater's restart (which must confirm the new version,
             // or the previous one is put back) are never stopped.
-            if (args.Length >= 2 && args[0] == "--port-selftest") return PortTests.Run(args[1], args.Length == 3 ? args[2] : null);
+            if (args.Length >= 2 && args[0] == "--port-selftest") return PortTests.Run(args[1], args.Length >= 3 ? args[2] : null, args.Length >= 4 ? args[3] : null);
             bool cli = args.Length >= 1 && (args[0] == "--selftest" || args[0] == "--engine-icon" || args[0] == "--custom-dump" || args[0] == "--graphics-dump");
             bool fromUpdater = args.Contains(GimzzyLauncher.SelfUpdate.Swap.PostUpdateArg) || args.Contains(GimzzyLauncher.SelfUpdate.Swap.FailedArg);
             if (!cli && !fromUpdater && !File.Exists(P.Larp))

@@ -43,14 +43,15 @@ namespace GimzzyLauncher
             }
         }
 
-        public static int Run(string result, string gimzzyZip = null)
+        public static int Run(string result, string gimzzyZip = null, string installedPorts = null)
         {
-            var root = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(result)), "ports-" + Guid.NewGuid().ToString("N"));
+            var root = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(result)), "pt-" + Guid.NewGuid().ToString("N").Substring(0, 12));
             Directory.CreateDirectory(root);
             try
             {
                 Check(root);
                 var realZip = gimzzyZip == null ? "" : " " + CheckGimzzyInstall(root, gimzzyZip);
+                if (installedPorts != null) realZip += " " + CheckLaunchProfile(root, installedPorts);
                 File.WriteAllText(result, "PASS: shader GIMZZY isolati, compatibilità Windows e versione facoltativa, ZIP mod e istruzioni, ZIP locale senza fonti, SHA-256 indipendente, fonte sconosciuta, firme valide e non valide, ZIP ostili, installazione isolata, aggiornamento per provider e rollback." + realZip);
                 return 0;
             }
@@ -92,6 +93,19 @@ namespace GimzzyLauncher
             Assert(File.ReadAllText(installation.OptionsIni) == "frame_rate = 144" &&
                 File.Exists(Path.Combine(installation.Bin, "old-patch.dat")), "Rollback di impostazioni e bin");
             return "GIMZZY " + installed.Version + " installato in una copia di prova: file identici allo ZIP, backup e ripristino verificati.";
+        }
+
+        static string CheckLaunchProfile(string root, string installedPorts)
+        {
+            var validationManager = new PortManager(installedPorts);
+            var arguments = validationManager.SuggestedArguments("local-larp");
+            Assert(arguments.SequenceEqual(PortManager.LarpArguments), "Profilo CLI riconosciuto dall'archivio");
+            Reject<InvalidOperationException>(() => PortManager.BuildPortArguments(arguments, null));
+            var pathWithSpaces = Path.Combine(root, "file di prova.exe");
+            File.WriteAllText(pathWithSpaces, "fixture");
+            var argLine = PortManager.BuildPortArguments(arguments, new GameInfo { Exe = pathWithSpaces, Dir = root });
+            Assert(argLine == "\"run\" \"" + pathWithSpaces + "\" \"--execute\"", "Percorso del gioco passato come argomento singolo");
+            return "Profilo riconosciuto dal pacchetto LARP installato, argomenti verificati senza avviare eseguibili.";
         }
 
         static void Check(string root)

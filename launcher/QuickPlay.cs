@@ -10,7 +10,7 @@ namespace GimzzyLauncher
     {
         static string PortLabel(string id) => id.StartsWith("local-", StringComparison.Ordinal) ? id.Substring(6) : id;
 
-        Border QuickPlayCard()
+        Border QuickPlayCard(bool inUpdates = false)
         {
             var port = new ComboBox { MinWidth = 210 };
             var mod = new ComboBox { MinWidth = 210 };
@@ -39,7 +39,7 @@ namespace GimzzyLauncher
             {
                 if (!(port.SelectedItem is ComboBoxItem item)) return;
                 Cfg["quick_port"] = (string)item.Tag;
-                Show("home");
+                Show(inUpdates ? "updates" : "home");
             };
             mod.SelectionChanged += (_, __) => { if (mod.SelectedItem is ComboBoxItem item) QuickMod = (string)item.Tag; };
             var status = T(error ?? "", "Muted");
@@ -53,7 +53,7 @@ namespace GimzzyLauncher
             port.SelectionChanged += (_, __) => update();
             mod.SelectionChanged += (_, __) => update();
             update();
-            return Card("Avvio rapido", null,
+            return Card(inUpdates ? "Motori installati" : "Avvio rapido", null,
                 Row("Port", null, port), Row("Mod", "GIMZZY incluso: shader sostitutivi. Port importati: dati in mods/.", mod),
                 Buttons(launch, clear, Btn("Controlla compatibilità", CheckQuickCompatibility, false, "")),
                 Buttons(Btn("Importa port ZIP…", ImportLocalPort, false, ""),
@@ -69,6 +69,7 @@ namespace GimzzyLauncher
                         catch (Exception ex) { Error("Istruzioni non disponibili", ex.Message); }
                     }, false, ""),
                     Btn("Aggiorna GIMZZY da ZIP…", ImportGimzzyUpdate, false, ""),
+                    Btn("Profilo di avvio…", EditPortProfile, false, ""),
                     Btn("Ripristina port", RollbackQuickPort, false, "")), status);
         }
 
@@ -106,7 +107,7 @@ namespace GimzzyLauncher
                 ("Disattiva mod e avvia", true, () =>
                 {
                     QuickMod = "";
-                    if (current == "home") Show("home");
+                    if (current == "home" || current == "updates") Show(current);
                     launch();
                 }),
                 ("Leggi istruzioni", false, () => ShowModPreview(mod, preview, false)),
@@ -120,9 +121,11 @@ namespace GimzzyLauncher
                 var id = Cfg["quick_port"];
                 var mod = SelectedModPath();
                 var game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe);
+                var arguments = CustomPortArguments(id);
+                bool fromRoot = Cfg.Flag("port_root_" + id, false);
                 Action<string> launch = selected => PortAction(() =>
                 {
-                    ports.Launch(id, selected, game);
+                    ports.Launch(id, selected, game, arguments, fromRoot);
                     return true;
                 }, _ => Toast(selected == null ? "Port avviato." : "Port avviato con la mod."));
 
@@ -134,6 +137,46 @@ namespace GimzzyLauncher
                 });
             }
             catch (Exception ex) { Error("Avvio non riuscito", ex.Message); }
+        }
+
+        string[] CustomPortArguments(string id)
+        {
+            string saved = Cfg["port_args_" + id];
+            if (saved.Length == 0) return null;
+            var text = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(saved));
+            return text.Split(new[] { '\n' }).Skip(1).ToArray();
+        }
+
+        void EditPortProfile()
+        {
+            string id = Cfg["quick_port"];
+            if (id.Length == 0) { Toast("Seleziona un port importato.", "info"); return; }
+            try
+            {
+                var configured = CustomPortArguments(id);
+                var automatic = new CheckBox { Content = "Usa il profilo rilevato dal launcher", IsChecked = configured == null };
+                var args = new TextBox { AcceptsReturn = true, MinHeight = 100, MaxLength = 4096,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Text = string.Join("\n", configured ?? ports.SuggestedArguments(id)),
+                    IsEnabled = configured != null };
+                automatic.Checked += (_, __) => args.IsEnabled = false;
+                automatic.Unchecked += (_, __) => args.IsEnabled = true;
+                var fromRoot = new CheckBox { Content = "Avvia dalla radice dello ZIP", IsChecked = Cfg.Flag("port_root_" + id, false) };
+                var body = new StackPanel();
+                body.Children.Add(automatic);
+                body.Children.Add(T("Un argomento per riga. {game_exe} indica il file configurato in File di gioco. {game_dir} indica la sua cartella.", "Muted"));
+                body.Children.Add(args);
+                body.Children.Add(fromRoot);
+                ShowDialog("Profilo di avvio", PortLabel(id), body, 730,
+                    ("Salva", "PrimaryButton", () =>
+                    {
+                        var lines = args.Text.Replace("\r\n", "\n").Split('\n').Where(line => line.Length != 0);
+                        Cfg["port_args_" + id] = automatic.IsChecked == true ? "" :
+                            Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("args" + string.Concat(lines.Select(line => "\n" + line))));
+                        Cfg.SetFlag("port_root_" + id, fromRoot.IsChecked == true);
+                        Toast("Profilo salvato.");
+                    }), ("Annulla", "GhostButton", null));
+            }
+            catch (Exception ex) { Error("Profilo non disponibile", ex.Message); }
         }
 
         void CheckQuickCompatibility()
@@ -164,12 +207,14 @@ namespace GimzzyLauncher
                 PortAction(() =>
                 {
                     var portStatus = ports.CheckInstalledCompatibility(id);
+                    var args = CustomPortArguments(id) ?? ports.SuggestedArguments(id);
                     var modStatus = modName.Length == 0 ? "" : "\n" +
                         (ports.InspectMod(mod).BlockReason ?? "Struttura ZIP della mod supportata. Il port deve caricare mods/.");
                     var gameStatus = game.Ok
                         ? "File del gioco rilevati. Il port deve supportare PORT_GAME_DIR o avere una configurazione propria."
                         : game.Problem;
-                    return portStatus + "\n" + gameStatus + modStatus + "\nLa compatibilità effettiva con il titolo richiede una prova di avvio.";
+                    var profileStatus = args.Length == 0 ? "Avvio diretto." : "Profilo con " + args.Length + " argomenti.";
+                    return portStatus + "\n" + profileStatus + "\n" + gameStatus + modStatus + "\nLa compatibilità effettiva con il titolo richiede una prova di avvio.";
                 }, status => Info("Compatibilità · " + PortLabel(id), status));
             }
             catch (Exception ex) { Error("Controllo non riuscito", ex.Message); }
@@ -180,7 +225,7 @@ namespace GimzzyLauncher
             var id = Cfg["quick_port"];
             if (id.Length == 0) { Toast("Scegli un port importato.", "info"); return; }
             Ask("Ripristinare la versione precedente?", PortLabel(id),
-                ("Ripristina", true, () => PortAction(() => { ports.Rollback(id); return true; }, _ => Show("home"))),
+                ("Ripristina", true, () => PortAction(() => { ports.Rollback(id); return true; }, _ => Show(current == "updates" ? "updates" : "home"))),
                 ("Annulla", false, null));
         }
     }

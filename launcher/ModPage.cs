@@ -49,7 +49,7 @@ namespace GimzzyLauncher
                 {
                     bool supported = Cfg["quick_port"].Length == 0 ? preview.GimzzyShaders : preview.BlockReason == null;
                     if (supported) QuickMod = Path.GetFileName(imported);
-                    Show("home");
+                    Show(current == "updates" ? "updates" : "home");
                     Toast(supported ? "Mod salvata e selezionata." : "Pacchetto salvato nella libreria. Attivazione non disponibile per il port selezionato.");
                 })), close);
         }

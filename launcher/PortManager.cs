@@ -608,6 +608,64 @@ namespace GimzzyLauncher
             return executable;
         }
 
+        internal static readonly string[] LarpArguments = { "run", "{game_exe}", "--execute" };
+
+        bool UsesLarpProfile(PortRelease release)
+        {
+            if (!("/" + release.EntryPoint).EndsWith("/bin/larp.exe", StringComparison.OrdinalIgnoreCase)) return false;
+            var executable = Path.Combine(ReleasePath(release), release.EntryPoint);
+            var script = Path.Combine(Path.GetDirectoryName(executable), "launch.ps1");
+            CheckPath(script);
+            if (!File.Exists(script)) return false;
+            using (var stream = File.OpenRead(script))
+            {
+                if (stream.Length > ManifestLimit) return false;
+                string text = Encoding.UTF8.GetString(ReadBounded(stream));
+                return text.IndexOf("@('run',", StringComparison.Ordinal) >= 0 &&
+                    text.IndexOf("'--execute'", StringComparison.Ordinal) >= 0 &&
+                    text.IndexOf("LARP_DATA_DIR", StringComparison.Ordinal) >= 0 &&
+                    text.IndexOf("LARP_CACHE_DIR", StringComparison.Ordinal) >= 0;
+            }
+        }
+
+        public string[] SuggestedArguments(string id)
+        {
+            var state = State(id).Current ?? throw new InvalidDataException("Port non installato.");
+            return UsesLarpProfile(state.Release) ? LarpArguments.ToArray() : Array.Empty<string>();
+        }
+
+        internal static string BuildPortArguments(string[] arguments, GameInfo game)
+        {
+            if (arguments.Length > 40 || arguments.Any(arg => arg == null || arg.Length > 2048 || arg.Any(char.IsControl)))
+                throw new InvalidDataException("Il profilo contiene troppi argomenti o caratteri non validi.");
+            var rendered = new List<string>();
+            foreach (var arg in arguments)
+            {
+                var value = arg;
+                if (arg == "{game_exe}" || arg == "{game_dir}")
+                {
+                    if (game == null || !game.Ok || string.IsNullOrEmpty(game.Exe) || !File.Exists(game.Exe))
+                        throw new InvalidOperationException("Indica il file della tua copia autorizzata nella sezione File di gioco.");
+                    value = arg == "{game_exe}" ? game.Exe : game.Dir;
+                }
+                rendered.Add(QuotePortArgument(value));
+            }
+            return string.Join(" ", rendered);
+        }
+
+        static string QuotePortArgument(string value)
+        {
+            var quoted = new StringBuilder().Append('"');
+            int slashes = 0;
+            foreach (char ch in value)
+            {
+                if (ch == '\\') { slashes++; continue; }
+                quoted.Append('\\', ch == '"' ? slashes * 2 + 1 : slashes).Append(ch);
+                slashes = 0;
+            }
+            return quoted.Append('\\', slashes * 2).Append('"').ToString();
+        }
+
         Process launchedPort;
         readonly object launchLock = new object();
 
@@ -616,7 +674,7 @@ namespace GimzzyLauncher
             get { lock (launchLock) return launchedPort != null && !launchedPort.HasExited; }
         }
 
-        public void Launch(string id, string modPath = null, GameInfo game = null)
+        public void Launch(string id, string modPath = null, GameInfo game = null, string[] arguments = null, bool fromPackageRoot = false)
         {
             var home = Home(id);
             CheckPath(home);
@@ -626,11 +684,21 @@ namespace GimzzyLauncher
                 var compatibility = Compatibility(current.Release);
                 if (compatibility != null) throw new InvalidOperationException(compatibility);
                 var executable = VerifyExecutable(current);
+                bool documentedLarp = UsesLarpProfile(current.Release);
+                string args = BuildPortArguments(arguments ?? (documentedLarp ? LarpArguments : Array.Empty<string>()), game);
                 if (modPath != null) executable = PrepareModRun(home, current, modPath);
                 else if (current.Release.DataContract == "local-import") executable = PrepareLocalRun(home, current);
                 var working = modPath == null ? Path.Combine(home, "data") : Path.Combine(home, "mod-data", Path.GetFileNameWithoutExtension(modPath));
                 EnsureDirectory(working);
-                var start = new ProcessStartInfo(executable) { WorkingDirectory = (modPath != null || current.Release.DataContract == "local-import") ? Path.GetDirectoryName(executable) : working, UseShellExecute = false };
+                string workingDirectory = (modPath != null || current.Release.DataContract == "local-import") ? Path.GetDirectoryName(executable) : working;
+                if (fromPackageRoot)
+                {
+                    workingDirectory = executable;
+                    foreach (var segment in current.Release.EntryPoint.Split('/'))
+                        workingDirectory = Path.GetDirectoryName(workingDirectory);
+                }
+                else if (documentedLarp) workingDirectory = Path.GetDirectoryName(Path.GetDirectoryName(executable));
+                var start = new ProcessStartInfo(executable, args) { WorkingDirectory = workingDirectory, UseShellExecute = false };
                 foreach (var name in new[] { "config", "cache", "saves", "temp" })
                 {
                     var directory = Path.Combine(working, name);
@@ -641,6 +709,11 @@ namespace GimzzyLauncher
                         start.EnvironmentVariables["TEMP"] = directory;
                         start.EnvironmentVariables["TMP"] = directory;
                     }
+                }
+                if (documentedLarp)
+                {
+                    start.EnvironmentVariables["LARP_CACHE_DIR"] = Path.Combine(working, "cache");
+                    start.EnvironmentVariables["LARP_DATA_DIR"] = Path.Combine(working, "saves");
                 }
                 if (game != null && game.Ok)
                 {

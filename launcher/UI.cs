@@ -1059,7 +1059,7 @@ namespace GimzzyLauncher
             }
             var back = Card("Backup e ripristino del motore", "Copie del motore e delle impostazioni sostituite dal pacchetto.", bl,
                 Buttons(Btn("Crea backup ora", () => Bg(() => Updater.Backup("manuale"), d => { Toast("Backup creato"); Show("updates"); }), false, ""), Btn("Apri cartella backup", () => Open(P.Backups), false, "")));
-            return PageOf("Aggiornamenti", "Gestisci gli aggiornamenti del launcher e le versioni dei motori.", LauncherCard(), EngineCard(source, prog, result), back);
+            return PageOf("Aggiornamenti", "Gestisci gli aggiornamenti del launcher e le versioni dei motori.", LauncherCard(), EngineCard(source, prog, result), QuickPlayCard(true), back);
         }
 
         // ---------- DIAGNOSTICA ----------

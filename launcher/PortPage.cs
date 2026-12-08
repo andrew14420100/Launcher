@@ -42,7 +42,7 @@ namespace GimzzyLauncher
                         PortAction(() => ports.InstallLocal(file, package, portName, portVersion, executable), id =>
                         {
                             Cfg["quick_port"] = id;
-                            Show("home");
+                            Show(current == "updates" ? "updates" : "home");
                             Toast("Port installato.");
                         });
                     }),

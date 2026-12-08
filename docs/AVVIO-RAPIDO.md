@@ -4,6 +4,12 @@ Copia di lavoro del sorgente WPF 1.3.4 per Windows. **Home → Avvio rapido** ri
 
 In Home scegli il port e la mod dai due selettori. **Disattiva mod** seleziona Nessuna mod per il port attivo. **Aggiorna GIMZZY da ZIP…** è disponibile in Home e in Aggiornamenti. Riconosce i metadati GIMZZY, mostra la versione e chiede conferma prima di installare con backup e rollback. Se lo ZIP contiene options.ini, il launcher usa quel file integralmente. La directory bin viene sostituita. I fix si applicano su richiesta in Gestione Fix. Salvataggi, cache e percorsi personali restano protetti. Non richiede di incollare uno SHA-256. L’hash calcolato localmente serve a rilevare modifiche allo ZIP dopo l’anteprima.
 
+## Motori installati e profili di avvio
+
+In **Aggiornamenti**, accanto a **Motore GIMZZY**, la scheda **Motori installati** consente di importare, selezionare e avviare i port. Il selettore è condiviso con Home. **Profilo di avvio…** permette di impostare gli argomenti del singolo port e la cartella di lavoro. Ogni riga è un argomento. Le voci {game_exe} e {game_dir} usano il file e la cartella configurati in **File di gioco**.
+
+Per il layout LARP con il contratto di avvio riconosciuto, il launcher usa direttamente quel profilo. Gli script dell’archivio non vengono eseguiti. Il profilo automatico affianca l’avvio diretto per gli altri port e può essere sostituito dalle impostazioni. Installer, loader esterni e port che richiedono un ambiente speciale necessitano di un’integrazione apposita.
+
 ## Importazione locale
 
 In **Home → Avvio rapido → Importa port ZIP…** si può installare un port senza configurare fonti. Il launcher propone nome e versione dal nome dell’archivio e individua gli eseguibili Windows esaminando l’intestazione PE. Nome e versione sono modificabili. Se lo ZIP contiene più eseguibili, scegli quello del motore. L’installazione richiede conferma e l’avvio si fa dal selettore con **Avvia**.
