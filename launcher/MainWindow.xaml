@@ -444,11 +444,18 @@
               <Trigger Property="IsIndeterminate" Value="True">
                 <Setter TargetName="sweep" Property="Visibility" Value="Visible"/>
                 <Setter TargetName="PART_Indicator" Property="Visibility" Value="Collapsed"/>
-                <Trigger.EnterActions><BeginStoryboard x:Name="sweepAnim"><Storyboard RepeatBehavior="Forever">
-                  <DoubleAnimation Storyboard.TargetName="sweepX" Storyboard.TargetProperty="X" From="-120" To="900" Duration="0:0:1.4"/>
-                </Storyboard></BeginStoryboard></Trigger.EnterActions>
-                <Trigger.ExitActions><StopStoryboard BeginStoryboardName="sweepAnim"/></Trigger.ExitActions>
               </Trigger>
+              <!-- the sweep runs only while the bar is on screen: an endless clock would keep a hidden bar, and the page it was on, alive -->
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="IsIndeterminate" Value="True"/>
+                  <Condition Property="IsVisible" Value="True"/>
+                </MultiTrigger.Conditions>
+                <MultiTrigger.EnterActions><BeginStoryboard x:Name="sweepAnim"><Storyboard RepeatBehavior="Forever">
+                  <DoubleAnimation Storyboard.TargetName="sweepX" Storyboard.TargetProperty="X" From="-120" To="900" Duration="0:0:1.4"/>
+                </Storyboard></BeginStoryboard></MultiTrigger.EnterActions>
+                <MultiTrigger.ExitActions><StopStoryboard BeginStoryboardName="sweepAnim"/></MultiTrigger.ExitActions>
+              </MultiTrigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>

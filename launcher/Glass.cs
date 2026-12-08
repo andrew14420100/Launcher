@@ -55,7 +55,9 @@ namespace GimzzyLauncher
                     // blur(14) saturate(1.9) brightness(1.06) without refraction; the slab: blur(34) saturate(1.35) brightness(.9); menus saturate(1.6)
                     var spec = liquid ? lens.Value : new LensSpec(radius, 1, 0, 0, mat == Mat.Slab ? 1.35 : mat == Mat.Acr ? 1.6 : 1.9);
                     fx = new LensEffect(spec, liquid ? 0 : mat == Mat.Slab ? .9 : mat == Mat.Acr ? 1 : 1.06);
-                    backdrop.Effect = fx;
+                    var lensFx = fx;
+                    Loaded += (s, e) => { lensFx.Attach(); backdrop.Effect = lensFx; };
+                    Unloaded += (s, e) => { backdrop.Effect = null; lensFx.Detach(); };
                 }
                 Children.Add(backdropClip);
                 sh.TrackGlass(this);

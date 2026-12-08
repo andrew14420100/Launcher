@@ -352,7 +352,9 @@ namespace GimzzyLauncher
                 Data = Geometry.Parse("M 9,1.5 A 7.5,7.5 0 1 1 1.5,9"), RenderTransformOrigin = new Point(0.5, 0.5), VerticalAlignment = VerticalAlignment.Center };
             var rt = new RotateTransform(); arc.RenderTransform = rt;
             var a = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.9)) { RepeatBehavior = RepeatBehavior.Forever }; Timeline.SetDesiredFrameRate(a, 30);
-            rt.BeginAnimation(RotateTransform.AngleProperty, a);
+            // an endless clock keeps what it turns alive: it runs only while the spinner is on screen
+            sp.Loaded += (s, e) => rt.BeginAnimation(RotateTransform.AngleProperty, a);
+            sp.Unloaded += (s, e) => rt.BeginAnimation(RotateTransform.AngleProperty, null);
             sp.Children.Add(arc);
             var t = T(text, "Muted"); t.Margin = new Thickness(10, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; sp.Children.Add(t);
             return sp;

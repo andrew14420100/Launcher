@@ -91,11 +91,18 @@ namespace GimzzyLauncher
 
         public LensEffect(LensSpec spec, double brightness = 0)
         {
-            PixelShader = Look.LensShader;
             Shape = new Point4D(spec.Radius, spec.Bezel, spec.Scale, spec.Saturation);
             Fringe = new Point4D(spec.Fringe, brightness, 0, 0);
+        }
+        // The shader is one for every surface, and an effect that holds it is listed by it (ShaderEffect subscribes to its
+        // bytecode changes and never lets go): attached only while its surface is on screen, so a page left behind can go.
+        public void Attach()
+        {
+            if (PixelShader != null) return;
+            PixelShader = Look.LensShader;
             UpdateShaderValue(InputProperty); UpdateShaderValue(SizeProperty); UpdateShaderValue(ShapeProperty); UpdateShaderValue(FringeProperty);
         }
+        public void Detach() { PixelShader = null; }
         public Brush Input { get => (Brush)GetValue(InputProperty); set => SetValue(InputProperty, value); }
         public Point4D Size { get => (Point4D)GetValue(SizeProperty); set => SetValue(SizeProperty, value); }
         public Point4D Shape { get => (Point4D)GetValue(ShapeProperty); set => SetValue(ShapeProperty, value); }
