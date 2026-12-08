@@ -660,8 +660,10 @@ namespace GimzzyLauncher
         UIElement InputPage()
         {
             var pads = new StackPanel(); pads.Children.Add(T("Rilevamento…", "Muted"));
+            var hero = ControllerHero();
             Action refresh = () => Bg(() => Hw.Pads(), list =>
             {
+                hero.pads(list);
                 pads.Children.Clear();
                 if (list.Count == 0) pads.Children.Add(Check(false, "Nessun controller collegato", "Collega un DualSense, un DualShock 4 o un controller Xbox via USB o Bluetooth.", true));
                 foreach (var p in list) pads.Children.Add(Check(true, p.Name, p.Connection + (p.Kind == "dualsense" ? " · icone PlayStation e touchpad attivi" : p.Kind == "xbox" ? " · supporto nativo" : "")));
@@ -700,7 +702,7 @@ namespace GimzzyLauncher
                 Grid.SetRow(row, i / 2); Grid.SetColumn(row, i % 2); keys.Children.Add(row);
             }
             var keyCard = Card("Comandi da tastiera", "Assegnazione fissa del motore GIMZZY: questa versione non supporta la riassegnazione dei tasti. Guida: Bloc Maiusc.", keys);
-            return PageOf("Controlli", "Tutte le modifiche ai controlli restano attive.", detected, mods, kb, keyCard);
+            return PageOf("Controlli", "Controller, mouse e tastiera. Collega il controller prima di avviare il gioco.", hero.pane, detected, mods, kb, keyCard);
         }
         static readonly Dictionary<string, string> KeyIt = new Dictionary<string, string>
         {
