@@ -31,11 +31,16 @@
     <Reference Include="Microsoft.CSharp" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="Core.cs;UI.cs;Program.cs;FixEngine.cs;Custom.cs;Saves.cs;Pages.cs;Session.cs;Design.cs;SelfTest2.cs;GraphicsDiag.cs;Packages.cs;SelfUpdate.cs;LauncherUpdates.cs;Shell2.cs" />
+    <Compile Include="Core.cs;UI.cs;Program.cs;FixEngine.cs;Custom.cs;Saves.cs;Pages.cs;Session.cs;Design.cs;SelfTest2.cs;GraphicsDiag.cs;Packages.cs;SelfUpdate.cs;LauncherUpdates.cs;Shell2.cs;Look.cs" />
     <EmbeddedResource Include="MainWindow.xaml" LogicalName="MainWindow.xaml" />
     <EmbeddedResource Include="..\tools\gimzzy.ico" LogicalName="app.ico" />
     <EmbeddedResource Include="..\distribution\bin\settings-template.ini" LogicalName="settings-template.ini" />
     <EmbeddedResource Include="..\fixes\gimzzy-fixes.gfix" LogicalName="fix/gimzzy-fixes.gfix" />
     <EmbeddedResource Include="..\fixes\files\*" LogicalName="fix/%(Filename)%(Extension)" />
+    <!-- Archivo (SIL OFL 1.1) at the widths of the approved design: 108, 112, 118 and 125 % -->
+    <EmbeddedResource Include="fonts\*.ttf" LogicalName="fonts/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="fonts\OFL-Archivo.txt" LogicalName="fonts/OFL-Archivo.txt" />
+    <!-- glass shaders, compiled by build.ps1 with fxc (Windows SDK) -->
+    <EmbeddedResource Include="shaders\bin\*.ps" LogicalName="shaders/%(Filename)%(Extension)" Condition="Exists('shaders\bin')" />
   </ItemGroup>
 </Project>

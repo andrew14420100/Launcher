@@ -478,7 +478,7 @@ KNOWN ISSUES
         }
 
         // The version from what the package says about itself first, its folder and file name last.
-        static readonly string ReleaseNumber = @"[0-9]{1,8}(?:\.[0-9]{1,8}){1,2}(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?";
+        static readonly string ReleaseNumber = @"[0-9]{1,8}(?:\.[0-9]{1,8}){1,3}(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?";
         static readonly Regex DeclaredVersion = new Regex(@"\Av?" + ReleaseNumber + @"\z", RegexOptions.IgnoreCase);
 
         static readonly Regex[] EngineMarkers = {

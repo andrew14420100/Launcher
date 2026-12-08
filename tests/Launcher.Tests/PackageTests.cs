@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -250,6 +250,22 @@ namespace Launcher.Tests
                     Assert.Equal("3.0.2", plan.Version);
                     Assert.Equal("bin\\version.ini", plan.VersionSource);
                     Assert.Contains(plan.Warnings, w => w.Contains("3.0.0") && w.Contains("2.9"));
+                }
+            }
+        }
+
+        [Fact]
+        public void Keeps_a_four_part_version_declared_by_the_package()
+        {
+            // the launcher's own update self-test builds 0.1.0.1 from an engine that reports 0.1.0
+            using (var fx = new Fixture())
+            {
+                var zip = fx.Zip("update.zip", new (string, object)[] { ("bin/larp.exe", Fixture.Larp("x")), ("bin/version.ini", "version = 0.1.0.1\n") });
+                using (var z = PackageInstaller.OpenZip(zip))
+                {
+                    var plan = PackageInstaller.Prepare(zip, z);
+                    Assert.Equal("0.1.0.1", plan.Version);
+                    Assert.Equal("bin\\version.ini", plan.VersionSource);
                 }
             }
         }
