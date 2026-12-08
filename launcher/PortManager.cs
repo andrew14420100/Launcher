@@ -650,6 +650,9 @@ namespace GimzzyLauncher
                 launchedPort?.Dispose();
                 launchedPort = null;
                 launchedPort = Process.Start(start) ?? throw new InvalidOperationException("Il port non si è avviato.");
+                if (launchedPort.WaitForExit(600))
+                    throw new InvalidOperationException("Il port si è chiuso subito (codice " +
+                        launchedPort.ExitCode + "). Controlla che l’eseguibile scelto sia quello di avvio del pacchetto.");
             }
         }
     }

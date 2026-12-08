@@ -468,18 +468,8 @@ namespace GimzzyLauncher
                         PortAction(() => ports.PrepareGimzzyShaders(mod, System.IO.Path.Combine(P.Bin, "shader-replace")), DoLaunch);
                         return;
                     }
-                    var detail = preview.HasNativeProgram
-                        ? "Lo ZIP contiene un programma o un componente nativo. GIMZZY incluso carica qui solo shader sostitutivi."
-                        : "GIMZZY incluso carica qui solo shader sostitutivi. Lo ZIP selezionato usa un altro formato.";
-                    Ask("Mod incompatibile con GIMZZY", detail,
-                        ("Disattiva mod e avvia", true, () =>
-                        {
-                            QuickMod = "";
-                            if (current == "home") Show("home");
-                            DoLaunch();
-                        }),
-                        ("Leggi istruzioni", false, () => ShowModPreview(mod, preview, false)),
-                        ("Annulla", false, null));
+                    OfferLaunchWithoutMod(mod, preview,
+                        "GIMZZY incluso carica qui solo shader sostitutivi.", () => DoLaunch());
                 });
             }
             catch (Exception ex) { Error("Avvio con mod non riuscito", ex.Message); }

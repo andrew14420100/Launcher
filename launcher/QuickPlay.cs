@@ -98,6 +98,21 @@ namespace GimzzyLauncher
                 ?? throw new InvalidDataException("La mod selezionata non è più disponibile.");
         }
 
+        void OfferLaunchWithoutMod(string mod, ModPreview preview, string detail, Action launch)
+        {
+            if (preview.HasNativeProgram)
+                detail = "Lo ZIP contiene un programma o un componente nativo. " + detail;
+            Ask("Mod incompatibile con il port selezionato", detail,
+                ("Disattiva mod e avvia", true, () =>
+                {
+                    QuickMod = "";
+                    if (current == "home") Show("home");
+                    launch();
+                }),
+                ("Leggi istruzioni", false, () => ShowModPreview(mod, preview, false)),
+                ("Annulla", false, null));
+        }
+
         void LaunchQuickPort()
         {
             try
@@ -105,7 +120,18 @@ namespace GimzzyLauncher
                 var id = Cfg["quick_port"];
                 var mod = SelectedModPath();
                 var game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe);
-                PortAction(() => { ports.Launch(id, mod, game); return true; }, _ => Toast(mod == null ? "Port avviato." : "Port avviato con la mod."));
+                Action<string> launch = selected => PortAction(() =>
+                {
+                    ports.Launch(id, selected, game);
+                    return true;
+                }, _ => Toast(selected == null ? "Port avviato." : "Port avviato con la mod."));
+
+                if (mod == null) launch(null);
+                else PortAction(() => ports.InspectMod(mod), preview =>
+                {
+                    if (preview.BlockReason == null) launch(mod);
+                    else OfferLaunchWithoutMod(mod, preview, preview.BlockReason, () => launch(null));
+                });
             }
             catch (Exception ex) { Error("Avvio non riuscito", ex.Message); }
         }
