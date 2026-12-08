@@ -52,6 +52,19 @@ if ($Attribute) {
     if ($had) { Set-Content -LiteralPath $ini -Value $saved -NoNewline } else { Remove-Item -LiteralPath $ini }
 }
 
+# a long use compressed: every page opened 10 times; the memory after each round must level off, not keep climbing
+if ($Attribute) {
+    $out = Join-Path $env:RUNNER_TEMP "soak-$([guid]::NewGuid()).txt"
+    $p = Start-Process -FilePath $exe -ArgumentList @('--soak', "`"$out`"", '10') -WorkingDirectory $root -PassThru
+    if (-not $p.WaitForExit(600000)) { $p.Kill(); throw 'Prova di durata non completata entro 10 minuti' }
+    $soak = Get-Content $out; Remove-Item $out
+    $soak | ForEach-Object { $lines += "durata: $_" }
+    if ($soak -match '^errore') { throw "Prova di durata: $soak" }
+    $priv = @($soak | Where-Object { $_ -match 'privata_mb=(\d+)' } | ForEach-Object { [int]([regex]::Match($_, 'privata_mb=(\d+)').Groups[1].Value) })
+    # the first rounds fill caches (pages, blurred copies); from the third on the memory must stay within 15%
+    if ($priv.Count -ge 6 -and $priv[-1] -gt $priv[3] * 1.15) { throw "Possibile perdita di memoria: privata $($priv[3]) MB al giro 3, $($priv[-1]) MB all'ultimo" }
+}
+
 # at rest: the window open on the Home, nobody touching it
 $p = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru
 Start-Sleep -Seconds 15

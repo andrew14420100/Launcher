@@ -112,6 +112,19 @@ namespace GimzzyLauncher
                     };
                     return app.Run(shell.W);
                 }
+                int si = Array.IndexOf(args, "--soak");
+                if (si >= 0)
+                {
+                    // --soak <file> [rounds]: memory after each round of opening every page (looking for leaks)
+                    string outFile = args[si + 1]; int rounds = si + 2 < args.Length && int.TryParse(args[si + 2], out var n) ? n : 8;
+                    shell.W.ContentRendered += (s, e) => shell.W.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+                    {
+                        Thread.Sleep(1500);
+                        try { shell.Soak(outFile, rounds); } catch (Exception ex) { File.WriteAllText(outFile, "errore: " + ex); }
+                        app.Shutdown(0);
+                    }));
+                    return app.Run(shell.W);
+                }
                 int mi = Array.IndexOf(args, "--measure");
                 if (mi >= 0)
                 {

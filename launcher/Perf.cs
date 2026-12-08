@@ -204,7 +204,8 @@ namespace GimzzyLauncher
             };
             timer.Tick += (s, e) =>
             {
-                if (busy) return; busy = true;
+                if (busy || W.WindowState == WindowState.Minimized || !W.IsVisible) return;   // nothing to show: nothing read
+                busy = true;
                 var pids = Run.Running ? Run.TreePids() : null;
                 Task.Run(() => { var r = live.Read(); if (pids != null) r.GameBytes = LiveHw.WorkingSet(pids); return r; }).ContinueWith(t => { busy = false; if (t.Status == TaskStatus.RanToCompletion && timer.IsEnabled) show(t.Result); }, TaskScheduler.FromCurrentSynchronizationContext());
             };

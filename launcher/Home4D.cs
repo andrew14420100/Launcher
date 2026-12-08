@@ -25,7 +25,8 @@ namespace GimzzyLauncher
         {
             var root = new Grid();
             var status = new HomeStatus();
-            var hero = HomeHero(status);
+            bool heroShort = W.ActualHeight > 0 && W.ActualHeight <= 819;
+            var hero = HomeHero(status, heroShort, out var fitHero);
             var stato = StatusCard(status);
             var tiles = HomeTiles();
             string shape = null;
@@ -33,6 +34,12 @@ namespace GimzzyLauncher
             {
                 double ww = W.ActualWidth, wh = W.ActualHeight; if (root.ActualWidth <= 0) return;
                 bool b = ww >= 1440 && wh >= 820;
+                if ((wh <= 819) != heroShort)
+                {
+                    if (hero.Parent is Panel hp) hp.Children.Remove(hero);
+                    heroShort = wh <= 819; hero = HomeHero(status, heroShort, out fitHero); shape = null;
+                }
+                fitHero(ww, wh);
                 // rebuilt only when a breakpoint is crossed or, below 1440 x 820, when the view changes height
                 var now = b ? "w" + (ww >= 2300 ? 2 : ww >= 1700 ? 1 : 0) : "n" + (ww > 1100 ? 1 : 0) + ":" + Math.Round(root.ActualHeight);
                 if (now == shape) return;
@@ -93,10 +100,10 @@ namespace GimzzyLauncher
             public bool ChipVisible { get => chip; set { chip = value; ChipShown?.Invoke(value); } }
         }
 
-        FrameworkElement HomeHero(HomeStatus status)
+        FrameworkElement HomeHero(HomeStatus status, bool shortWin, out Action<double, double> fit)
         {
             double vh = W.ActualHeight > 0 ? W.ActualHeight : 900, vw = W.ActualWidth > 0 ? W.ActualWidth : 1440;
-            bool shortWin = vh <= 819;
+            Image logoImg = null;
             var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch };
 
             // .mark: the game's logo (clamp(170px, 14vw, 260px); short windows clamp(120px, 22vh, 200px)), then LAUNCHER and its line
@@ -105,7 +112,7 @@ namespace GimzzyLauncher
             if (logoPath != null)
             {
                 double lw = shortWin ? Math.Max(120, Math.Min(200, vh * .22)) : Math.Max(170, Math.Min(260, vw * .14));
-                var img = new Image { Source = Pic(logoPath, 640), Stretch = Stretch.Uniform, Width = lw, HorizontalAlignment = HorizontalAlignment.Left,
+                var img = logoImg = new Image { Source = Pic(logoPath, 640), Stretch = Stretch.Uniform, Width = lw, HorizontalAlignment = HorizontalAlignment.Left,
                     Effect = new DropShadowEffect { BlurRadius = 30, ShadowDepth = 10, Direction = 270, Opacity = .6, Color = Colors.Black } };
                 RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
                 mark.Children.Add(img);
@@ -134,6 +141,14 @@ namespace GimzzyLauncher
             bool big = vw >= 2300;
             var line = new TextBlock { FontSize = big ? 16 : 14.5, LineHeight = big ? 24 : 22, Foreground = Frozen("#E9E2F5"), TextWrapping = TextWrapping.Wrap, MaxWidth = 520, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
             var hl = new StackPanel { Margin = new Thickness(0, shortWin ? 16 : 22, 0, 0) };
+            // the sizes that follow the window without building the hero again: clamp() of the design, in vw and vh
+            fit = (w, h) =>
+            {
+                if (logoImg != null) logoImg.Width = shortWin ? Math.Max(120, Math.Min(200, h * .22)) : Math.Max(170, Math.Min(260, w * .14));
+                headline.FontSize = shortWin ? Math.Max(26, Math.Min(40, h * .05)) : Math.Max(30, Math.Min(46, w * .026));
+                headline.LineHeight = headline.FontSize * 1.08;
+                bool large = w >= 2300; line.FontSize = large ? 16 : 14.5; line.LineHeight = large ? 24 : 22;
+            };
             hl.Children.Add(headline); hl.Children.Add(line);
             sp.Children.Add(hl);
             RegisterRunView(headline, () =>

@@ -86,9 +86,9 @@ namespace GimzzyLauncher
             if (Custom.LastDrop.problems != null) foreach (var pr in Custom.LastDrop.problems) Note("warn", "Un file della cartella Immagini non è stato usato", pr, "custom");
             W.Loaded += (s, e) => { DrawRibbons(); if (splash) Splash(); };
             SetupSearch(); SetupKeys();
-            // pages drawn for the space there is: the Home follows the window's size
+            // pages drawn for the space there is (the Home lays itself out again without being rebuilt)
             var resize = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) }; Size laid = Size.Empty;
-            resize.Tick += (s, e) => { resize.Stop(); if ((current == "home" || current == "play") && dialog == null) { var sz = new Size(pageHost.ActualWidth, pageHost.ActualHeight); if (laid.IsEmpty || Math.Abs(sz.Width - laid.Width) > 40 || Math.Abs(sz.Height - laid.Height) > 60) { laid = sz; Rebuild(); } } };
+            resize.Tick += (s, e) => { resize.Stop(); if (current == "play" && dialog == null) { var sz = new Size(pageHost.ActualWidth, pageHost.ActualHeight); if (laid.IsEmpty || Math.Abs(sz.Width - laid.Width) > 40 || Math.Abs(sz.Height - laid.Height) > 60) { laid = sz; Rebuild(); } } };
             pageHost.SizeChanged += (s, e) => { resize.Stop(); resize.Start(); };
             W.Closing += (s, e) =>
             {
@@ -1063,6 +1063,33 @@ namespace GimzzyLauncher
         }
 
         // ---------- testing aid: render each page to an image ----------
+        // A long use of the window, compressed: every page opened in turn, many times; after each round the memory still
+        // held once the collector has run. A figure that keeps climbing round after round is a leak.
+        public void Soak(string file, int rounds)
+        {
+            HideSplash();
+            var lines = new List<string>();
+            Func<string> mem = () =>
+            {
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                var pr = Process.GetCurrentProcess(); pr.Refresh();
+                return "gestita_mb=" + (GC.GetTotalMemory(true) >> 20) + " privata_mb=" + (pr.PrivateMemorySize64 >> 20) + " working_set_mb=" + (pr.WorkingSet64 >> 20);
+            };
+            lines.Add("giro 0 " + mem());
+            var sw = Stopwatch.StartNew(); int shown = 0;
+            for (int r = 1; r <= rounds; r++)
+            {
+                foreach (var p in Pages)
+                {
+                    Show(p.key); shown++;
+                    for (var until = DateTime.Now.AddMilliseconds(250); DateTime.Now < until; ) { Pump(); Thread.Sleep(15); }
+                }
+                lines.Add("giro " + r + " " + mem());
+            }
+            lines.Add("pagine_aperte=" + shown + " ms_per_pagina=" + (sw.ElapsedMilliseconds / Math.Max(1, shown)));
+            File.WriteAllLines(file, lines);
+        }
+
         public void RenderAll(string outDir, int w, int h)
         {
             Directory.CreateDirectory(outDir);
