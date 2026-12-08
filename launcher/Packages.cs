@@ -1058,8 +1058,13 @@ KNOWN ISSUES
                     comments.Clear();
                 }
                 if (add.Count == 0) return added;
+                // the user's file stays byte for byte as it is, line endings included: the new keys are appended after it
                 var tmp = Path.Combine(backup, "options.new.ini");
-                File.WriteAllLines(tmp, mine.Concat(new[] { "", "; Opzioni aggiunte dal pacchetto " + DateTime.Now.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) }).Concat(add), new UTF8Encoding(false));
+                var text = File.ReadAllText(L.OptionsIni);
+                var nl = text.Contains("\r\n") ? "\r\n" : "\n";
+                if (text.Length > 0 && !text.EndsWith("\n")) text += nl;
+                File.WriteAllText(tmp, text + string.Join(nl, new[] { "", "; Opzioni aggiunte dal pacchetto " + DateTime.Now.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) }.Concat(add)) + nl,
+                    new UTF8Encoding(File.ReadAllBytes(L.OptionsIni).Take(3).SequenceEqual(new byte[] { 0xEF, 0xBB, 0xBF })));
                 PutFile(tmp, "options.ini");
                 File.Delete(tmp);
                 return added;

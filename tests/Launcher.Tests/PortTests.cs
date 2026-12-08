@@ -284,14 +284,14 @@ namespace Launcher.Tests
         }
 
         [Fact]
-        public void A_file_let_go_while_the_launcher_waits_does_not_stop_the_update()
+        public async System.Threading.Tasks.Task A_file_let_go_while_the_launcher_waits_does_not_stop_the_update()
         {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT) return;
             var (f, r, p, zip, sha) = LarpInUse();
             var held = new FileStream(Path.Combine(r.BinOf(p), "version.ini"), FileMode.Open, FileAccess.Read, FileShare.None);
             var release = System.Threading.Tasks.Task.Delay(1500).ContinueWith(_ => held.Dispose());
             var (now, result) = Put(r, zip);
-            release.Wait();
+            await release;
             Assert.Equal("0.6.0", now.Version); Assert.Equal("0.5.0", result.PreviousVersion);
             Assert.Equal("progressi", f.Read("UserData/data/7952987A/saves/slot1.sav"));
             Assert.Equal("frame_rate = 30\n; scelta del giocatore\n", File.ReadAllText(Options(r)).Substring(0, "frame_rate = 30\n; scelta del giocatore\n".Length));

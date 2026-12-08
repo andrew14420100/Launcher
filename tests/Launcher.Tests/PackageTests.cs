@@ -210,6 +210,8 @@ namespace Launcher.Tests
                 Assert.DoesNotContain("frame_rate = 60", opt);
                 Assert.Contains("hud_scale = 1.0", opt);
                 Assert.Equal(new[] { "hud_scale" }, r.AddedOptions);
+                Assert.StartsWith("; frame rate\nframe_rate = 40\naudio_gain = 1\n", opt);   // the user's file unchanged, byte for byte, then the new keys
+                Assert.DoesNotContain("\r", opt);
                 // What the launcher reads afterwards.
                 Assert.Equal("3.0.0", PackageInstaller.InstalledVersion(fx.Layout));
                 Assert.True(File.Exists(fx.P("bin/manifest.sha256")));
