@@ -28,6 +28,8 @@ namespace GimzzyLauncher.Packaging
     {
         public readonly ProblemKind Kind;
         public PackageException(ProblemKind kind, string message, Exception inner = null) : base(message, inner) { Kind = kind; }
+        // Set when the archive holds more than one program that could be the engine: the user picks it, then the archive is read again.
+        public List<string> EngineCandidates;
         public string Title
         {
             get
@@ -328,6 +330,8 @@ namespace GimzzyLauncher.Packaging
         public List<string> Warnings = new List<string>();
         public long BinBytes, RootBytes;
         public bool HasAttribution;
+        public string EngineName = "larp.exe";   // the engine's program, relative to bin\ (larp.exe for the GIMZZY family)
+        public string DeclaredName;              // name/product/port in version.ini, when the package says what it is
         public string Container => string.IsNullOrEmpty(RootPrefix) ? null : RootPrefix.TrimEnd('/');
     }
 
@@ -382,7 +386,28 @@ KNOWN ISSUES
 
         static bool IsJunk(string path) { return path.Split('/').Any(s => Junk.Contains(s, StringComparer.OrdinalIgnoreCase)); }
 
-        public static PackagePlan Inspect(string zipPath, ZipScan scan)
+        // Programs that are never a port's engine: installers, runtimes, crash reporters, tools, this launcher.
+        static readonly Regex NotEngine = new Regex(@"^(unins.*|.*setup.*|.*install.*|vc_?redist.*|dxsetup|dxwebsetup|crashpad.*|.*crash.?handler.*|.*crash.?report.*|7za?|.*updater.*|.*uninstall.*|applica-fix|gimzzy launcher|dotnet.*|ndp.*|python.*|pythonw|cmd|powershell|notepad.*)\.exe$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        public static bool IsTool(string fileName) { return NotEngine.IsMatch(fileName); }
+        static List<ZipItem> EngineCandidates(ZipScan scan)
+        {
+            var list = new List<ZipItem>();
+            foreach (var f in scan.Files)
+            {
+                if (IsJunk(f.Path) || !f.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || NotEngine.IsMatch(f.Name)) continue;
+                if (f.Length < 1024 || f.Length > (512L << 20)) continue;
+                var head = new byte[2];
+                using (var st = f.Entry.Open()) if (st.Read(head, 0, 2) != 2 || head[0] != 'M' || head[1] != 'Z') continue;
+                list.Add(f);
+            }
+            // a program in a folder named bin is the engine of a full package: others beside the package's top are its tools
+            var inBin = list.Where(f => Last(f.Parent).Equals("bin", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (inBin.Count > 0) list = inBin;
+            if (list.Count > 1) { int d = list.Min(f => Depth(f.Path)); list = list.Where(f => Depth(f.Path) == d).ToList(); }
+            return list;
+        }
+
+        public static PackagePlan Inspect(string zipPath, ZipScan scan, string preferredEngine = null)
         {
             var plan = new PackagePlan { Zip = zipPath };
             foreach (var f in scan.Files)
@@ -392,24 +417,38 @@ KNOWN ISSUES
                     throw new PackageException(ProblemKind.Security, "Il pacchetto contiene file di gioco (" + f.Path + "): il launcher installa solo il motore, mai contenuti di gioco.");
             }
 
-            // The engine: larp.exe. In a folder named bin it marks a full package; anywhere else, the contents of bin\.
+            // The engine: larp.exe, or for other ports the one program that is not an installer, a runtime or a tool. In a folder
+            // named bin it marks a full package; anywhere else, the contents of bin\. More than one candidate: the user chooses.
             var engines = scan.Files.Where(f => !IsJunk(f.Path) && f.Name.Equals("larp.exe", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (!string.IsNullOrEmpty(preferredEngine))
+            {
+                engines = scan.Files.Where(f => !IsJunk(f.Path) && f.Path.Equals(preferredEngine, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (engines.Count == 0) throw new PackageException(ProblemKind.Structure, "Nell'archivio non c'è più " + preferredEngine + ": selezionalo di nuovo.");
+            }
             if (engines.Count == 0)
-                throw new PackageException(ProblemKind.Structure, "Nell'archivio non c'è larp.exe: non è un pacchetto del motore GIMZZY. Controlla di aver scelto il file giusto (lo ZIP originale, non estratto né ricompresso).");
+            {
+                var programs = EngineCandidates(scan);
+                if (programs.Count == 0)
+                    throw new PackageException(ProblemKind.Structure, "Nell'archivio non c'è un programma che possa essere il motore di un port (né larp.exe né un altro eseguibile). Controlla di aver scelto il file giusto: lo ZIP originale del port, non estratto né ricompresso.");
+                if (programs.Count > 1)
+                    throw new PackageException(ProblemKind.Structure, "L'archivio contiene più programmi (" + string.Join(", ", programs.Select(f => f.Path)) + "): indica quale avvia il gioco.") { EngineCandidates = programs.Select(f => f.Path).ToList() };
+                engines = programs;
+            }
             var inBin = engines.Where(f => Last(f.Parent).Equals("bin", StringComparison.OrdinalIgnoreCase)).ToList();
             var pool = inBin.Count > 0 ? inBin : engines;
             int depth = pool.Min(f => Depth(f.Path));
             var top = pool.Where(f => Depth(f.Path) == depth).ToList();
             if (top.Count > 1)
-                throw new PackageException(ProblemKind.Structure, "L'archivio contiene più copie del motore allo stesso livello (" + string.Join(", ", top.Select(f => f.Path)) + "): non è chiaro quale installare.");
+                throw new PackageException(ProblemKind.Structure, "L'archivio contiene più copie del motore allo stesso livello (" + string.Join(", ", top.Select(f => f.Path)) + "): indica quale installare.") { EngineCandidates = top.Select(f => f.Path).ToList() };
             var engine = top[0];
+            plan.EngineName = engine.Name;
             plan.BinPrefix = engine.Parent.Length == 0 ? "" : engine.Parent + "/";
             if (inBin.Count > 0)
             {
                 plan.RootPrefix = engine.Parent.Contains("/") ? engine.Parent.Substring(0, engine.Parent.LastIndexOf('/') + 1) : "";
             }
             else { plan.BinOnly = true; plan.RootPrefix = null; }
-            if (engines.Count > 1) plan.Warnings.Add("L'archivio contiene altre copie di larp.exe, che non vengono installate: " + string.Join(", ", engines.Where(e => e != engine).Select(e => e.Path)) + ".");
+            if (engines.Count > 1) plan.Warnings.Add("L'archivio contiene altre copie di " + engine.Name + ", che non vengono installate: " + string.Join(", ", engines.Where(e => e != engine).Select(e => e.Path)) + ".");
 
             foreach (var f in scan.Files)
             {
@@ -522,6 +561,8 @@ KNOWN ISSUES
                 var m = Regex.Match(t, @"(?m)^\s*version\s*=\s*([^\s;#]+)");
                 if (m.Success && DeclaredVersion.IsMatch(m.Groups[1].Value)) found.Add((m.Groups[1].Value.TrimStart('v', 'V'), "bin\\version.ini"));
                 var b = Regex.Match(t, @"(?m)^\s*build\s*=\s*(.+?)\s*$"); if (b.Success) plan.Build = b.Groups[1].Value;
+                var nm = Regex.Match(t, @"(?m)^\s*(?:name|product|port)\s*=\s*([^;#\r\n]+?)\s*$");
+                if (nm.Success) plan.DeclaredName = nm.Groups[1].Value;
                 var fm = Regex.Match(t, @"(?m)^\s*features\s*=\s*(.+?)\s*$");
                 if (fm.Success) plan.Features = fm.Groups[1].Value.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
             }
@@ -531,7 +572,7 @@ KNOWN ISSUES
                 if (f == null) continue;
                 var m = VersionIn.Match(ReadText(f, 256)); if (m.Success) { found.Add((m.Value, name)); break; }
             }
-            if (engineVersion != null) found.Add((engineVersion, "metadati di bin\\larp.exe"));
+            if (engineVersion != null) found.Add((engineVersion, "metadati di bin\\" + plan.EngineName));
             if (!string.IsNullOrEmpty(plan.Container))
             {
                 var m = VersionIn.Match(Last(plan.Container)); if (m.Success) found.Add((m.Value, "cartella \"" + Last(plan.Container) + "\""));
@@ -560,12 +601,12 @@ KNOWN ISSUES
 
         static void CheckEngine(PackagePlan plan, ZipItem engine)
         {
-            if (engine.Length < 1024 || engine.Length > (512L << 20)) throw new PackageException(ProblemKind.Structure, "larp.exe nel pacchetto ha una dimensione non valida (" + engine.Length + " byte).");
+            if (engine.Length < 1024 || engine.Length > (512L << 20)) throw new PackageException(ProblemKind.Structure, engine.Name + " nel pacchetto ha una dimensione non valida (" + engine.Length + " byte).");
             var head = new byte[2];
             using (var s = engine.Entry.Open()) if (s.Read(head, 0, 2) != 2 || head[0] != 'M' || head[1] != 'Z')
-                throw new PackageException(ProblemKind.Structure, "larp.exe nel pacchetto non è un eseguibile Windows valido.");
+                throw new PackageException(ProblemKind.Structure, engine.Name + " nel pacchetto non è un eseguibile Windows valido.");
             plan.HasAttribution = Contains(engine, Encoding.ASCII.GetBytes("GIMZZY build"));
-            if (!plan.HasAttribution) plan.Warnings.Add("larp.exe non contiene l'attribuzione \"GIMZZY build\": potrebbe essere un'altra build del motore.");
+            if (!plan.HasAttribution && plan.EngineName.Equals("larp.exe", StringComparison.OrdinalIgnoreCase)) plan.Warnings.Add("larp.exe non contiene l'attribuzione \"GIMZZY build\": potrebbe essere un'altra build del motore.");
         }
 
         static bool Contains(ZipItem f, byte[] needle)
@@ -634,9 +675,9 @@ KNOWN ISSUES
     // files are written with a copy of what they replace, and any failure puts everything back as it was.
     public static class PackageInstaller
     {
-        public static PackagePlan Prepare(string zip, ZipArchive z, string verifiedSha256 = null)
+        public static PackagePlan Prepare(string zip, ZipArchive z, string verifiedSha256 = null, string preferredEngine = null)
         {
-            var plan = PackageInspector.Inspect(zip, SafeZip.Scan(z));
+            var plan = PackageInspector.Inspect(zip, SafeZip.Scan(z), preferredEngine);
             plan.Sha256 = verifiedSha256;
             if (Sha256Text.Same(verifiedSha256, ReleaseNotes.V4ArchiveSha256))
             {
@@ -648,7 +689,8 @@ KNOWN ISSUES
         }
 
         public static InstallResult Install(string zip, string expectedSha256, InstallLayout L, Func<bool> engineRunning,
-            Action<InstallProgress> progress = null, Func<PackagePlan, string> veto = null, Action<string> log = null, CancellationToken ct = default(CancellationToken))
+            Action<InstallProgress> progress = null, Func<PackagePlan, string> veto = null, Action<string> log = null, CancellationToken ct = default(CancellationToken),
+            string preferredEngine = null)
         {
             log = log ?? (s => { });
             progress = progress ?? (p => { });
@@ -665,7 +707,7 @@ KNOWN ISSUES
 
                 using (var z = OpenZip(zip))
                 {
-                    var plan = Prepare(zip, z, actual);
+                    var plan = Prepare(zip, z, actual, preferredEngine);
                     var no = veto?.Invoke(plan);
                     if (no != null) throw new PackageException(ProblemKind.Structure, no);
                     if (engineRunning != null && engineRunning()) throw new PackageException(ProblemKind.Busy, "Il gioco è in esecuzione: chiudilo, poi installa il pacchetto.");
@@ -703,10 +745,11 @@ KNOWN ISSUES
                 foreach (var f in plan.RootFiles) SafeZip.Extract(f.item, Path.Combine(staging, "root"), f.rel, wrote, ct);
                 foreach (var d in plan.EmptyDirs) Directory.CreateDirectory(Path.Combine(staging, d.StartsWith("bin/") ? "bin" : "root", (d.StartsWith("bin/") ? d.Substring(4) : d).Replace('/', Path.DirectorySeparatorChar)));
                 var stagedBin = Path.Combine(staging, "bin");
-                var larpHash = Sha256Text.OfFile(Path.Combine(stagedBin, "larp.exe"));
+                var larpHash = Sha256Text.OfFile(Path.Combine(stagedBin, plan.EngineName));
                 if (!File.Exists(Path.Combine(stagedBin, "version.ini")))
                     File.WriteAllText(Path.Combine(stagedBin, "version.ini"), "; Scritto dal launcher all'installazione: il pacchetto non ne conteneva uno.\r\nversion = " + result.Version +
-                        "\r\nbuild = " + Path.GetFileName(plan.Zip) + " (SHA-256 " + plan.Sha256.Substring(0, 16) + "…)\r\nfeatures = \r\n", new UTF8Encoding(false));
+                        "\r\nbuild = " + Path.GetFileName(plan.Zip) + " (SHA-256 " + plan.Sha256.Substring(0, 16) + "…)\r\nfeatures = \r\n" +
+                        (plan.EngineName.Equals("larp.exe", StringComparison.OrdinalIgnoreCase) ? "" : "engine = " + plan.EngineName + "\r\n"), new UTF8Encoding(false));
                 foreach (var name in InstallLayout.BinPreferences)
                 {
                     var existing = Path.Combine(L.Bin, name);
@@ -740,8 +783,8 @@ KNOWN ISSUES
                         tx.PutFile(src, f.rel);
                     }
                     // 4. The installed engine must be the one that was checked.
-                    var installed = Path.Combine(L.Bin, "larp.exe");
-                    if (!File.Exists(installed) || Sha256Text.OfFile(installed) != larpHash) throw new IOException("bin\\larp.exe dopo l'installazione non corrisponde al pacchetto verificato.");
+                    var installed = Path.Combine(L.Bin, plan.EngineName);
+                    if (!File.Exists(installed) || Sha256Text.OfFile(installed) != larpHash) throw new IOException("bin\\" + plan.EngineName + " dopo l'installazione non corrisponde al pacchetto verificato.");
                     tx.Commit(result.Version, plan, stamp);
                 }
                 catch (Exception e)
@@ -771,16 +814,40 @@ KNOWN ISSUES
             var m = Regex.Match(File.Exists(f) ? File.ReadAllText(f) : "", @"(?m)^\s*version\s*=\s*([^\s;#]+)");
             if (m.Success && !new[] { "sconosciuta", "?", "0.0.0" }.Contains(m.Groups[1].Value, StringComparer.OrdinalIgnoreCase))
                 return m.Groups[1].Value;
-            var exe = Path.Combine(L.Bin, "larp.exe");
+            var exe = EngineIn(L.Bin);
             try
             {
-                if (File.Exists(exe))
+                if (exe != null && File.Exists(exe))
                     using (var stream = File.OpenRead(exe))
                         return PackageInspector.EmbeddedVersion(stream) ?? (m.Success ? m.Groups[1].Value : "0.0.0");
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             return m.Success ? m.Groups[1].Value : "0.0.0";
+        }
+
+        // The engine program of an installed bin\: larp.exe, the one named in version.ini (engine = …), or null.
+        public static string EngineIn(string bin, string hint = null)
+        {
+            if (!Directory.Exists(bin)) return null;
+            var larp = Path.Combine(bin, "larp.exe");
+            if (File.Exists(larp)) return larp;
+            Func<string, string> named = name =>
+            {
+                name = (name ?? "").Trim();
+                if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return null;
+                var f = Path.Combine(bin, name);
+                return File.Exists(f) ? f : null;
+            };
+            var byHint = named(hint); if (byHint != null) return byHint;
+            var vi = Path.Combine(bin, "version.ini");
+            if (File.Exists(vi))
+            {
+                var m = Regex.Match(File.ReadAllText(vi), @"(?m)^\s*engine\s*=\s*([^;#\r\n]+?)\s*$");
+                if (m.Success && named(m.Groups[1].Value) is string byIni) return byIni;
+            }
+            var programs = Directory.EnumerateFiles(bin, "*.exe").Where(f => !PackageInspector.IsTool(Path.GetFileName(f))).ToList();
+            return programs.Count == 1 ? programs[0] : null;
         }
 
         public static void WriteManifest(string bin)
@@ -813,7 +880,7 @@ KNOWN ISSUES
         public static void Restore(string backupDir, InstallLayout L, Action<string> log = null)
         {
             log = log ?? (s => { });
-            if (!SafeZip.IsUnder(backupDir, L.Backups) || !File.Exists(Path.Combine(backupDir, "bin", "larp.exe"))) throw new PackageException(ProblemKind.Structure, "Backup non valido.");
+            if (!SafeZip.IsUnder(backupDir, L.Backups) || EngineIn(Path.Combine(backupDir, "bin")) == null) throw new PackageException(ProblemKind.Structure, "Backup non valido.");
             using (InstallLock.Take(L.Root))
             {
                 var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);

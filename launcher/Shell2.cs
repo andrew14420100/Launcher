@@ -441,7 +441,7 @@ namespace GimzzyLauncher
             var inst = Updater.Installed();
             var miss = Runner.MissingEngineFiles();
             items.Add(("Gioco", Game.Ok ? "Trovato · " + (Game.ExeName ?? Game.Dir) : Game.Problem, Game.Ok ? "ok" : "warn", "files"));
-            items.Add(("Motore GIMZZY", miss.Count == 0 ? "Versione " + inst.version + (string.IsNullOrEmpty(inst.build) ? "" : " · " + inst.build) : "Mancano " + miss.Count + " file in bin\\", miss.Count == 0 ? "ok" : "err", "files"));
+            items.Add(("Motore " + (P.Port?.Name ?? "GIMZZY"), miss.Count == 0 ? "Versione " + inst.version + (string.IsNullOrEmpty(inst.build) ? "" : " · " + inst.build) : "Mancano " + miss.Count + " file del motore", miss.Count == 0 ? "ok" : "err", "files"));
             items.Add(("Fix e miglioramenti", "Controllo in corso…", "wait", "fixes"));
             long free = Util.FreeBytes(Cfg.CacheDir);
             items.Add(("Cache shader", free < 0 ? "Disco non raggiungibile" : Util.Size(free) + " liberi sul disco della cache", free >= 0 && free < (5L << 30) ? "warn" : free < 0 ? "warn" : "ok", "cache"));

@@ -370,6 +370,7 @@ namespace GimzzyLauncher
         }
 
         // ---------- the game: everything goes through the environment (the engine's runtime module reads it) ----------
+        public static readonly string[] EnvNames = { "LARP_WINDOW_TITLE", "LARP_ICON_SMALL", "LARP_ICON_BIG", "LARP_ICON_TASKBAR", "LARP_APP_ID", "LARP_RELAUNCH" };
         public static void GameEnv(Dictionary<string, string> env)
         {
             var title = Get("game_title"); if (!string.IsNullOrWhiteSpace(title)) env["LARP_WINDOW_TITLE"] = title;
@@ -647,7 +648,7 @@ namespace GimzzyLauncher
         {
             try
             {
-                var h = new FixHome(P.Root);
+                var h = new FixHome(P.FixRoot);
                 if (!File.Exists(h.Larp)) return "Motore non trovato.";
                 var patched = h.Get("icon_patched");
                 bool on = patched.Length == 64 && Sha(h.Larp) == patched;
@@ -663,7 +664,7 @@ namespace GimzzyLauncher
         {
             lock (gate)
             {
-                var h = new FixHome(P.Root); var larp = h.Larp;
+                var h = new FixHome(P.FixRoot); var larp = h.Larp;
                 if (!File.Exists(larp)) return null;
                 var want = Wanted(); var key = want == null ? "" : Sha(want).Substring(0, 32);
                 var cur = Sha(larp); var baseExe = BaseExe(h);
@@ -723,6 +724,8 @@ namespace GimzzyLauncher
         // Sync on an STA thread (the first icon made from the logo needs one); safe from any thread.
         public static string SyncNow()
         {
+            var prof = P.Port?.Profile;
+            if (prof != null && !prof.Gimzzy) return null;
             if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA) return Sync();
             string r = null; Exception err = null;
             var t = new Thread(() => { try { r = Sync(); } catch (Exception e) { err = e; } }); t.SetApartmentState(ApartmentState.STA); t.IsBackground = true;

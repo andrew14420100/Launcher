@@ -97,6 +97,7 @@ namespace GimzzyLauncher
             if (run == null) try { Run.AttachExisting(); } catch (Exception ex) { Log.W("attach: " + ex.Message); }
             SetupRunUi();
             Game = GameInfo.Detect(Cfg.GameDir, Cfg.GameExe);
+            try { if (!Run.Running) EnsureEngineSettings(); if (P.Port != null) VerifySoon(P.Port); } catch (Exception ex) { Log.W("ports at start: " + ex.Message); }
             Show("home");
             if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in Motore e file", Game.Ok ? "ok" : "warn");
             Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "home" || current == "diag" || current == "graphics" || current == "input") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -371,6 +372,7 @@ namespace GimzzyLauncher
             try
             {
                 pipelinesAtStart = -1;
+                EnsureEngineSettings();
                 try { var b = Saves.AutoBackup(Saves.TitleOf(Game)); lastLaunchBackup = b; if (b != null) Log.W("saves auto backup before launch: " + System.IO.Path.GetFileName(b.File)); }
                 catch (Exception e) { Log.W("saves auto backup: " + e.Message); }
                 // the chosen game icons go into the engine's executable first (only when something changed)
@@ -393,6 +395,7 @@ namespace GimzzyLauncher
                 Gaming(false);
                 RefreshRun();
                 AfterEngineExit();
+                PortAfterSession(code, dur, problem);
                 if (problem != null) Note("err", "Il gioco si è chiuso con un errore", problem.Split('\n')[0], "diag");
                 if (problem == null && Run.Residual == null) SessionSummary(dur, code);
                 if (problem != null) Ask("Il gioco si è chiuso con un errore", problem, ("Apri Diagnostica", true, () => Show("diag")), ("Chiudi", false, null));
@@ -409,20 +412,21 @@ namespace GimzzyLauncher
         UIElement PlayPage()
         {
             var start = Card("Opzioni di avvio", "Lette a ogni avvio del gioco.",
-                Row("Console emulata", "Il gioco vede una Xbox Series X (più memoria) o una Series S (meno memoria video).",
-                    Combo(new[] { ("series-x", "Xbox Series X"), ("series-s", "Xbox Series S") }, Cfg["console", "series-x"], v => { Cfg["console"] = v; })),
+                PortChoiceRow(),
+                Only("console", Row("Console emulata", "Il gioco vede una Xbox Series X (più memoria) o una Series S (meno memoria video).",
+                    Combo(new[] { ("series-x", "Xbox Series X"), ("series-s", "Xbox Series S") }, Cfg["console", "series-x"], v => { Cfg["console"] = v; }))),
                 Row("Filmato introduttivo", "Mostra l'introduzione all'avvio. Spento: si va subito al gioco.", Toggle(Cfg.Flag("intro", true), v => Cfg.SetFlag("intro", v))),
-                Row("Attendi la compilazione degli shader", "Acceso: il gioco aspetta che gli shader siano pronti. Spento: si gioca subito, con scatti finché la compilazione non termina.", Toggle(Options.Get("shader_wait") != "skip", v => Options.Set("shader_wait", v ? "full" : "skip"))),
+                Only("shader_wait", Row("Attendi la compilazione degli shader", "Acceso: il gioco aspetta che gli shader siano pronti. Spento: si gioca subito, con scatti finché la compilazione non termina.", Toggle(Options.Get("shader_wait") != "skip", v => Options.Set("shader_wait", v ? "full" : "skip")))),
                 Row("Dopo l'avvio", "Cosa fa il launcher quando il gioco parte.", Combo(new[] { ("minimize", "Riduci il launcher a icona"), ("stay", "Lascia il launcher aperto"), ("close", "Chiudi il launcher") }, Cfg["after_launch", "minimize"], v => Cfg["after_launch"] = v)),
-                Row("Risoluzione", "Si cambia nella pagina Grafica.", Btn(Resolution == "default" ? "Dal gioco" : Resolution.Replace("x", " × "), () => GoTo("graphics", "Risoluzione"), false, "\ue7f4")));
+                Only("resolution", Row("Risoluzione", "Si cambia nella pagina Grafica.", Btn(Resolution == "default" ? "Dal gioco" : Resolution.Replace("x", " × "), () => GoTo("graphics", "Risoluzione"), false, "\ue7f4"))));
             return PageOf("Avvio e audio", Game.Ok ? (Custom.IsSet("game_name") ? Custom.Get("game_name") : Game.Title ?? Game.ExeName) + "  ·  " + Game.Dir : "Prima indica la cartella del gioco.",
                 SessionCard(), start, AudioCard());
         }
         Border AudioCard()
         {
             return Card("Audio", "Letto dal motore a ogni avvio.",
-                Row("Volume di TV e telefoni", "Valori alti possono causare distorsione e crepitii.", Combo(new[] { ("default", "Predefinito (2)"), ("0.5", "0,5"), ("1", "1 (consigliato)"), ("1.5", "1,5"), ("2", "2"), ("3", "3") }, Options.Get("audio_gain"), v => Options.Set("audio_gain", v))),
-                Row("Riverbero (TV e telefoni)", "Spento contro i crepitii: TV e telefoni restano muti.", Toggle(Options.Get("audio_reverb") != "off", v => Options.Set("audio_reverb", v ? "on" : "off"))));
+                Only("audio_gain", Row("Volume di TV e telefoni", "Valori alti possono causare distorsione e crepitii.", Combo(new[] { ("default", "Predefinito (2)"), ("0.5", "0,5"), ("1", "1 (consigliato)"), ("1.5", "1,5"), ("2", "2"), ("3", "3") }, Options.Get("audio_gain"), v => Options.Set("audio_gain", v)))),
+                Only("audio_reverb", Row("Riverbero (TV e telefoni)", "Spento contro i crepitii: TV e telefoni restano muti.", Toggle(Options.Get("audio_reverb") != "off", v => Options.Set("audio_reverb", v ? "on" : "off")))));
         }
         // The session as it happens: state, processes, memory, shaders; safe and forced stop.
         Border SessionCard()
@@ -539,6 +543,7 @@ namespace GimzzyLauncher
             return list.OrderBy(x => x);
         }
 
+        static UIElement Only(string option, UIElement row) { return Options.Has(option) ? row : null; }
         UIElement GraphicsPage()
         {
             var ini = EngineSettings.Open(SettingsFile);
@@ -552,7 +557,7 @@ namespace GimzzyLauncher
                 (string label, string help) it; It.TryGetValue(key, out it);
                 return Row(it.label ?? s.Label, it.help ?? s.About, Combo(s.Values.Select(v => (v, ItValue(v))), s.Value, v => { var f = EngineSettings.Open(SettingsFile); f.Set(key, v, s.Section); f.Save(); }));
             };
-            Func<string, IEnumerable<(string, string)>, string, string, UIElement> O = (key, items, label, help) =>
+            Func<string, IEnumerable<(string, string)>, string, string, UIElement> O = (key, items, label, help) => !Options.Has(key) ? null :
                 Row(label, help, Combo(items, Options.Get(key), v => Options.Set(key, v)));
 
             var g = Hw?.Main;
@@ -570,7 +575,7 @@ namespace GimzzyLauncher
                 ? new[] { ("default", "Dal menu F10") }.Concat(CommonFps(Options.Get("frame_rate")).Select(fps => (fps.ToString(), fps + " FPS")))
                 : new[] { ("30", "30 FPS"), ("40", "40 FPS"), ("60", "60 FPS") };
             var screen = Card("Schermo", "Risoluzione, modalità finestra e limite dei fotogrammi.",
-                Row("Risoluzione", "Usata all'avvio (prevale su quella del menu F10).", Combo(new[] { ("default", "Dal gioco / menu F10") }.Concat(Sizes.Select(x => (x, x.Replace("x", " × ")))), Resolution, v => Cfg["resolution"] = v)),
+                Only("resolution", Row("Risoluzione", "Usata all'avvio (prevale su quella del menu F10).", Combo(new[] { ("default", "Dal gioco / menu F10") }.Concat(Sizes.Select(x => (x, x.Replace("x", " × ")))), Resolution, v => Cfg["resolution"] = v))),
                 S("fullscreen"),
                 O("frame_rate", frameRates.ToArray(), "Limite FPS", "Fotogrammi al secondo che il gioco cerca di mantenere (prevale sul menu F10)."),
                 S("sync_interval"));
@@ -584,14 +589,17 @@ namespace GimzzyLauncher
                 S("texture_detail"),
                 O("recording_threads", new[] { ("default", "Predefinito (8)"), ("5", "5 (configurazione del gioco)"), ("6", "6"), ("7", "7"), ("8", "8") }, "Thread di rendering", "Se il gioco si blocca per secondi in zone affollate prova 5."),
                 O("cores", new[] { ("fast", "Core più veloci (predefinito)"), ("title", "Come la console"), ("free", "Liberi (gestiti da Windows)") }, "Assegnazione dei core", "Come i thread del gioco vengono assegnati ai core del processore."),
-                Row("Pannello prestazioni all'avvio", "FPS, tempi e memoria (F9 lo mostra o nasconde durante il gioco).", Toggle(Options.Get("perf_overlay") == "on", v => Options.Set("perf_overlay", v ? "on" : "off"))));
+                Only("perf_overlay", Row("Pannello prestazioni all'avvio", "FPS, tempi e memoria (F9 lo mostra o nasconde durante il gioco).", Toggle(Options.Get("perf_overlay") == "on", v => Options.Set("perf_overlay", v ? "on" : "off")))));
             var pic = Advanced("Immagine", "Antialiasing, sfocatura di movimento, gamma: valori letti dal codice del gioco.", S("scaling_mode"), S("taa"), S("motion_blur"), S("motion_blur_limit"), S("motion_blur_scale"), S("gamma"));
 
             var shown = new HashSet<string> { "resolution", "frame_rate", "fullscreen", "sync_interval", "upscaler", "upscaler_mode", "upscaler_sharpening", "frame_generation", "frame_generator", "mfg_unlocker", "reflex", "texture_detail", "scaling_mode", "taa", "motion_blur", "motion_blur_limit", "motion_blur_scale", "gamma" };
             var untested = all.Values.Where(s => !shown.Contains(s.Key)).OrderBy(s => s.Key.StartsWith("rt_") || s.Key == "bvh_quality" ? 0 : It.ContainsKey(s.Key) ? 1 : 2).ThenBy(s => s.Key).ToList();
             var advCard = Advanced("Qualità avanzata e ray tracing", "Valori che il gioco legge ma il cui effetto su PC non è ancora verificato dagli autori del motore: da usare con cautela.", untested.Select(s => S(s.Key)).ToArray());
 
-            return PageOf("Grafica", "Impostazioni supportate dal motore GIMZZY, salvate subito. Le principali sono qui sotto; quelle avanzate restano chiuse finché non le apri.", auto, screen, up, Wide(mem), Wide(pic), Wide(advCard));
+            var found = Options.OtherVariables().Select(v => (UIElement)Row(v, "Letta dal motore di " + (P.Port?.Name ?? "GIMZZY") + ": il launcher la passa così com'è. Vuota: valore del motore.",
+                Field(Options.Get(v) == "default" ? "" : Options.Get(v), t => Options.Set(v, string.IsNullOrWhiteSpace(t) ? "default" : t.Trim())))).ToArray();
+            var other = found.Length == 0 ? null : Advanced("Variabili rilevate nel motore", "Opzioni che questo motore dichiara e per cui il launcher non ha una pagina: rilevate a ogni cambio di port o di versione.", found);
+            return PageOf("Grafica", "Impostazioni supportate dal motore " + (P.Port?.Name ?? "GIMZZY") + ", salvate subito. Le principali sono qui sotto; quelle avanzate restano chiuse finché non le apri.", auto, screen, up, Wide(mem), Wide(pic), Wide(advCard), other == null ? null : Wide(other));
         }
 
         // ---------- CONTROLLER E TASTIERA ----------
@@ -619,10 +627,10 @@ namespace GimzzyLauncher
             slider.PreviewMouseUp += (s, e) => { Options.Set("mouse_sensitivity", slider.Value.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture)); Toast("Salvato"); };
             var sensPanel = new StackPanel(); sensPanel.Children.Add(slider); sensPanel.Children.Add(sval);
             var kb = Card("Mouse e tastiera", null,
-                Row("Gioca con mouse e tastiera", "WASD, mouse per la visuale, clic per sparare e mirare. Spento se usi solo il controller.", Toggle(Options.Get("keyboard") == "on", v => Options.Set("keyboard", v ? "on" : "off"))),
-                Row("Sensibilità del mouse", "Velocità di rotazione della visuale.", sensPanel),
-                Row("", null, Btn("Ripristina sensibilità predefinita", () => { Options.Set("mouse_sensitivity", "default"); Show("input"); })),
-                Row("Inverti asse verticale", null, Toggle(Options.Get("mouse_invert_y") == "on", v => Options.Set("mouse_invert_y", v ? "on" : "off"))));
+                Only("keyboard", Row("Gioca con mouse e tastiera", "WASD, mouse per la visuale, clic per sparare e mirare. Spento se usi solo il controller.", Toggle(Options.Get("keyboard") == "on", v => Options.Set("keyboard", v ? "on" : "off")))),
+                Only("mouse_sensitivity", Row("Sensibilità del mouse", "Velocità di rotazione della visuale.", sensPanel)),
+                Only("mouse_sensitivity", Row("", null, Btn("Ripristina sensibilità predefinita", () => { Options.Set("mouse_sensitivity", "default"); Show("input"); }))),
+                Only("mouse_invert_y", Row("Inverti asse verticale", null, Toggle(Options.Get("mouse_invert_y") == "on", v => Options.Set("mouse_invert_y", v ? "on" : "off")))));
 
             var keys = new Grid();
             keys.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -805,7 +813,7 @@ namespace GimzzyLauncher
                             f => { Toast("Liberati " + Util.Size(f)); Show("cache"); })), ("Annulla", false, null));
                 }, false, "")));
             var opts = Advanced("Opzioni avanzate della cache", "Il comportamento all'avvio (attendere o no gli shader) si sceglie nella pagina Gioca.",
-                Row("Spazio massimo per DirectStorage", "Limite della parte dstorage della cache.", Combo(new[] { ("default", "256 GB (predefinito)"), ("128", "128 GB"), ("64", "64 GB"), ("32", "32 GB"), ("16", "16 GB") }, Options.Get("dstorage_cache_gb"), v => Options.Set("dstorage_cache_gb", v))));
+                Only("dstorage_cache_gb", Row("Spazio massimo per DirectStorage", "Limite della parte dstorage della cache.", Combo(new[] { ("default", "256 GB (predefinito)"), ("128", "128 GB"), ("64", "64 GB"), ("32", "32 GB"), ("16", "16 GB") }, Options.Get("dstorage_cache_gb"), v => Options.Set("dstorage_cache_gb", v)))));
             var pipe = T(Run.Running ? "" : "Il monitoraggio è attivo mentre il gioco è in esecuzione.", "Muted"); var st = T("", "Body");
             if (Run.Running) StartLive(st, pipe);
             var mon = Card("Monitoraggio della compilazione", "Conteggio delle pipeline compilate durante la sessione.", st, pipe);
@@ -852,14 +860,14 @@ namespace GimzzyLauncher
         void AutoUpdateCheck()
         {
             var url = Cfg["update_url", ""];
-            if (string.IsNullOrWhiteSpace(url) || !Cfg.Flag("update_auto", true)) return;
+            if (string.IsNullOrWhiteSpace(url) || !Cfg.Flag("update_auto", true) || Updater.GimzzyPort == null) return;
             long last; long.TryParse(Cfg["update_last", "0"], out last);
             if (DateTime.UtcNow.Ticks - last < TimeSpan.FromHours(24).Ticks) return;
             Bg(() => Updater.Fetch(url), m =>
             {
                 Cfg["update_last"] = DateTime.UtcNow.Ticks.ToString();
                 var r = Updater.Latest(m);
-                if (r != null && Util.CompareVersions(r.version, Updater.Installed().version) > 0)
+                if (r != null && Util.CompareVersions(r.version, Updater.GimzzyPort?.Version ?? Updater.Installed().version) > 0)
                 {
                     PendingUpdate = r; PendingUpdateUrl = url;
                     Toast("Disponibile GIMZZY " + r.version + (Updater.Incompatible(r) == null ? "" : " (non compatibile con le nostre modifiche)"));
@@ -922,9 +930,9 @@ namespace GimzzyLauncher
                     Btn("Ripristina", () => Ask("Ripristinare la versione " + bb.version + "?", "La versione attuale viene salvata in un nuovo backup prima del ripristino. Salvataggi, cache e impostazioni non vengono toccati.",
                         ("Ripristina", true, () => Bg(() => { Updater.Restore(bb.dir); return true; }, _ => { Info("Ripristino completato", "È di nuovo installata la versione " + bb.version + "."); Show("updates"); FixAfterUpdate(); }, ex => PackageError(ex))), ("Annulla", false, null)), false, "")));
             }
-            var back = Card("Backup e ripristino del motore", "Copie di bin\\ e dei file del pacchetto che un aggiornamento ha sostituito.", bl,
+            var back = Card("Backup e ripristino del motore", "Copie del motore di " + (P.Port?.Name ?? "GIMZZY") + " e dei file del pacchetto che un aggiornamento ha sostituito.", bl,
                 Buttons(Btn("Crea backup ora", () => Bg(() => Updater.Backup("manuale"), d => { Toast("Backup creato"); Show("updates"); }), false, ""), Btn("Apri cartella backup", () => Open(P.Backups), false, "")));
-            return PageOf("Aggiornamenti", "Due aggiornamenti indipendenti: il launcher, da GitHub e automatico, e il motore GIMZZY, dal pacchetto ZIP originale.", LauncherCard(), EngineCard(source, prog, result), back);
+            return PageOf("Aggiornamenti", "Il launcher si aggiorna da GitHub, da solo. I port si installano e si aggiornano dal loro ZIP originale, uno accanto all'altro.", LauncherCard(), PortsCard(), EngineCard(source, prog, result), back);
         }
 
         // ---------- DIAGNOSTICA ----------

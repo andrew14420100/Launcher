@@ -31,7 +31,7 @@ namespace GimzzyLauncher
             {
                 if (map == null)
                 {
-                    try { map = FixSystem.Catalog(new FixHome(P.Root)).Fixes.Where(f => f.Runtime.StartsWith("env ")).Select(f => (f.Id, f.Runtime.Substring(4).Trim())).ToList(); }
+                    try { map = FixSystem.Catalog(new FixHome(P.FixRoot)).Fixes.Where(f => f.Runtime.StartsWith("env ")).Select(f => (f.Id, f.Runtime.Substring(4).Trim())).ToList(); }
                     catch (Exception e) { Log.W("fix switches: " + e.Message); map = new List<(string, string)>(); }
                 }
                 return map;
@@ -40,6 +40,8 @@ namespace GimzzyLauncher
         public static bool On(Config cfg, string id) { return cfg.Flag("fix_" + id, true); }
         public static void AddEnv(Config cfg, Dictionary<string, string> env, string engineVersion = null)
         {
+            // the catalogue's switches are GIMZZY's: another port gets none until a fix is adapted to it
+            if (P.Port != null && P.Port.Profile != null && !P.Port.Profile.Gimzzy) return;
             foreach (var m in Map) if (!On(cfg, m.id)) env[m.env] = "0";
             bool playStation = On(cfg, "ps5-prompts");
             // V4 reads its native F10 choice at startup, before installing the prompt hook.
@@ -142,14 +144,14 @@ namespace GimzzyLauncher
         }
 
         // ---------- fix states, as the installed engine declares them ----------
-        static FixCatalog cat; static (string sha, DateTime mtime, long size) engineKey; static EngineInfo engineInfo; static bool enginePrompts;
-        static FixCatalog Cat { get { return cat ?? (cat = FixSystem.Catalog(new FixHome(P.Root))); } }
+        static FixCatalog cat; static (string path, DateTime mtime, long size) engineKey; static EngineInfo engineInfo; static bool enginePrompts;
+        static FixCatalog Cat { get { return cat ?? (cat = FixSystem.Catalog(new FixHome(P.FixRoot))); } }
         static EngineInfo Engine()
         {
             var fi = new FileInfo(P.Larp);
-            if (engineInfo != null && fi.Exists && engineKey.mtime == fi.LastWriteTimeUtc && engineKey.size == fi.Length) return engineInfo;
+            if (engineInfo != null && fi.Exists && engineKey.path == fi.FullName && engineKey.mtime == fi.LastWriteTimeUtc && engineKey.size == fi.Length) return engineInfo;
             engineInfo = EngineInfo.Read(P.Larp);
-            engineKey = (engineInfo.Sha256, fi.Exists ? fi.LastWriteTimeUtc : DateTime.MinValue, fi.Exists ? fi.Length : 0);
+            engineKey = (fi.FullName, fi.Exists ? fi.LastWriteTimeUtc : DateTime.MinValue, fi.Exists ? fi.Length : 0);
             try
             {
                 var markers = File.Exists(P.Larp) ? Encoding.ASCII.GetString(File.ReadAllBytes(P.Larp)) : "";
@@ -211,7 +213,7 @@ namespace GimzzyLauncher
         // ---------- fix system: start, end of a session, after an update ----------
         static bool fixBusy; static CancellationTokenSource fixCts; static readonly StringBuilder fixLog = new StringBuilder(); static List<FixReport> srcReport; static string srcInfo;
         TextBox fixLogBox;
-        static FixHome FixHomeOf() { return new FixHome(P.Root); }
+        static FixHome FixHomeOf() { return new FixHome(P.FixRoot); }
         void FixSay(string m)
         {
             lock (fixLog) fixLog.AppendLine(DateTime.Now.ToString("HH:mm:ss") + "  " + m);

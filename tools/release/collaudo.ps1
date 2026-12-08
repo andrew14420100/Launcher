@@ -50,7 +50,11 @@ $until = (Get-Date).AddSeconds(120)
 while (-not (Test-Path $health) -and -not $p.HasExited -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 300 }
 $answer = if (Test-Path $health) { (Get-Content $health -Raw).Trim() } else { $null }
 if (-not $p.HasExited) { $p.Kill() }
-if ($answer -ne "ok $versions") { throw "Riavvio dopo l'aggiornamento senza motore non confermato (risposta: '$answer', uscita: $(if ($p.HasExited) { $p.ExitCode }))" }
+if ($answer -ne "ok $versions") {
+    Get-ChildItem (Join-Path $bare 'UserData') -Recurse -File -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
+        Write-Host "== $($_.FullName)"; Get-Content $_.FullName -Tail 80 | Write-Host
+    }
+    throw "Riavvio dopo l'aggiornamento senza motore non confermato (risposta: '$answer', uscita: $(if ($p.HasExited) { $p.ExitCode }))" }
 Write-Host "Riavvio dopo l'aggiornamento confermato anche senza motore: $answer"
 
 Write-Host 'Collaudo superato.'
