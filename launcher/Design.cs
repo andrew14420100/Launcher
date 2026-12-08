@@ -1,4 +1,4 @@
-// GIMZZY Launcher (unofficial) - the 2.0 look: responsive layout, dynamic sidebar, the game's live state everywhere,
+﻿// GIMZZY Launcher (unofficial) - the 2.0 look: responsive layout, dynamic sidebar, the game's live state everywhere,
 // settings search, the Home's cinematic header with its layout options.
 using System;
 using System.Collections.Generic;
@@ -292,7 +292,9 @@ namespace GimzzyLauncher
                     dot.Fill = StateColor(st);
                 }
                 sub.Text = RunLine();
-                stateText.Text = Run.LabelNow(st) + (st == RunState.Running && Run.NotResponding ? "" : "");
+                bool noGame = st == RunState.Ready && (Game == null || !Game.Ok);
+                stateText.Text = noGame ? "Cartella del gioco da indicare" : Run.LabelNow(st);
+                dot.Fill = noGame ? new SolidColorBrush(Color.FromRgb(0xF5, 0xB7, 0x4F)) : StateColor(st);
                 var p = Run.CompileProgress;
                 bar.Visibility = st == RunState.Compiling || st == RunState.Stopping ? Visibility.Visible : Visibility.Collapsed;
                 bar.IsIndeterminate = st == RunState.Stopping || (st == RunState.Compiling && p < 0);

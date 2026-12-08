@@ -1,4 +1,4 @@
-// GIMZZY Launcher (unofficial) - the 2.0 shell: rail, glass panels, page frame with sections and details, Home, notifications, session summary.
+﻿// GIMZZY Launcher (unofficial) - the 2.0 shell: rail, glass panels, page frame with sections and details, Home, notifications, session summary.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -98,6 +98,7 @@ namespace GimzzyLauncher
             ((FrameworkElement)W.FindName("StatusRight")).Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
             ((FrameworkElement)W.FindName("RailState")).HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
             ((FrameworkElement)W.FindName("RailState")).Margin = compact ? new Thickness(0, 0, 0, 10) : new Thickness(8, 0, 4, 10);
+            ((FrameworkElement)W.FindName("RailFoot")).Margin = compact ? new Thickness(9, 6, 9, 12) : new Thickness(12, 6, 12, 12);
             ((ContentControl)W.FindName("RailPlay")).Content = RailPlay();
         }
 
@@ -230,7 +231,11 @@ namespace GimzzyLauncher
             if (strip.Children.Count > 0)
             {
                 var bar = new Border { Style = (Style)W.FindResource("Glass"), CornerRadius = new CornerRadius(18), Padding = new Thickness(4), Margin = new Thickness(0, 18, 0, 18), HorizontalAlignment = HorizontalAlignment.Left,
-                    Child = new ScrollViewer { Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false } };
+                    Child = new ScrollViewer { Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false } };
+                // a hidden bar: the wheel moves the strip sideways when it does not fit, and the lit tab is kept in view
+                var tsv = (ScrollViewer)bar.Child;
+                tsv.PreviewMouseWheel += (s, e) => { if (tsv.ScrollableWidth <= 0) return; tsv.ScrollToHorizontalOffset(tsv.HorizontalOffset - e.Delta * 0.6); e.Handled = true; };
+                foreach (var t in tabs) { var tb = t.tab; tb.Checked += (s, e) => tb.BringIntoView(); }
                 Glass(bar); content.Children.Add(bar);
             }
             else content.Children.Add(new Border { Height = 20 });

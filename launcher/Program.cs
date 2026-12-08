@@ -1,4 +1,4 @@
-// GIMZZY Launcher (unofficial) - entry point, single instance, test modes.
+﻿// GIMZZY Launcher (unofficial) - entry point, single instance, test modes.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -95,6 +95,9 @@ namespace GimzzyLauncher
                     string dir = args[ri + 1]; var sizes = args.Skip(ri + 2).Where(a => a.Contains("x")).ToList();
                     if (sizes.Count == 0) sizes.Add("1280x780");
                     shell.W.WindowStartupLocation = WindowStartupLocation.Manual; shell.W.Left = -20000; shell.W.Top = 0; shell.W.ShowActivated = false;
+                    // Windows caps a window at the screen size; CI screens are 1024x768, so lift the cap to render the real sizes.
+                    shell.W.SourceInitialized += (s, e) =>
+                        System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(shell.W).Handle).AddHook(SelfTest.LiftSizeCap);
                     shell.W.ContentRendered += (s, e) =>
                     {
                         shell.W.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
@@ -363,6 +366,17 @@ namespace GimzzyLauncher
             // Leave no test traces in the package.
             foreach (var d in Directory.GetDirectories(P.Backups)) Directory.Delete(d, true);
             foreach (var f in Directory.GetFiles(P.Updates)) File.Delete(f);
+        }
+
+        internal static IntPtr LiftSizeCap(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == 0x0024) // WM_GETMINMAXINFO: ptMaxSize at offset 8, ptMaxTrackSize at offset 24
+            {
+                System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 8, 8000); System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 12, 8000);
+                System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 24, 8000); System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 28, 8000);
+                handled = true;
+            }
+            return IntPtr.Zero;
         }
     }
 }
