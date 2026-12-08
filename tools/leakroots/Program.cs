@@ -16,16 +16,23 @@ var found = heap.EnumerateObjects().Where(o => o.Type?.Name == type).Select(o =>
 Console.WriteLine($"radici: {found.Count} istanze di {type}");
 if (found.Count == 0) return;
 
-var gcroot = new GCRoot(heap, found);
+// one path for each instance: a single search over all of them stops at the first one any root reaches
 var chains = new Dictionary<string, int>();
-foreach (var (root, path) in gcroot.EnumerateRootPaths())
+foreach (var addr in found)
 {
-    var types = new List<string> { root.RootKind + ":" + (heap.GetObjectType(root.Object)?.Name ?? "?") };
-    for (var link = path; link != null; link = link.Next)
-        types.Add(heap.GetObjectType(link.Object)?.Name ?? "?");
-    // the far end of a chain is the page's own tree, the same for every page: what matters is how it is reached
-    var key = string.Join("\n    -> ", types.Take(30)) + (types.Count > 30 ? "\n    -> … (" + (types.Count - 30) + " altri)" : "");
-    chains[key] = chains.TryGetValue(key, out var n) ? n + 1 : 1;
+    var gcroot = new GCRoot(heap, new[] { addr });
+    foreach (var (root, path) in gcroot.EnumerateRootPaths())
+    {
+        var types = new List<string> { root.RootKind + ":" + (heap.GetObjectType(root.Object)?.Name ?? "?") };
+        for (var link = path; link != null; link = link.Next)
+            types.Add(heap.GetObjectType(link.Object)?.Name ?? "?");
+        // the Dispatcher's own plumbing is the same for every chain: start from the first object of the launcher
+        int from = types.FindIndex(t => t.StartsWith("GimzzyLauncher.") && !t.StartsWith("GimzzyLauncher.Program"));
+        var tail = from > 0 ? types.Skip(from - 1).ToList() : types;
+        var key = string.Join("\n    -> ", tail.Take(40)) + (tail.Count > 40 ? "\n    -> … (" + (tail.Count - 40) + " altri)" : "");
+        chains[key] = chains.TryGetValue(key, out var n) ? n + 1 : 1;
+        break;
+    }
 }
 foreach (var kv in chains.OrderByDescending(k => k.Value).Take(max))
-    Console.WriteLine($"radici: {kv.Value} percorsi\n    {kv.Key}\n");
+    Console.WriteLine($"radici: {kv.Value} istanze\n    {kv.Key}\n");
