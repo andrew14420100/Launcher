@@ -1052,7 +1052,7 @@ namespace GimzzyLauncher
                         return f;
                     }, f => { Toast("Report esportato"); Process.Start("explorer.exe", "/select,\"" + f + "\""); });
                 }, true, "")));
-            return PageOf("Diagnostica e riparazione", "Hardware, driver, dipendenze, log ed errori di avvio.", Card("Sistema", null, sys), Card("Dipendenze", null, deps), Card("Suggerimenti", null, sugg), logCard, engine, export);
+            return PageOf("Diagnostica e riparazione", "Se il gioco non parte o si chiude da solo, inizia da qui.", DiagSummary(), Card("Sistema", null, sys), Card("Dipendenze", null, deps), Card("Suggerimenti", null, sugg), logCard, engine, export);
         }
 
         // ---------- IMPOSTAZIONI GENERALI ----------
