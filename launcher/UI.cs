@@ -77,7 +77,12 @@ namespace GimzzyLauncher
             ((Button)W.FindName("BtnClose")).Click += (s, e) => W.Close();
             W.StateChanged += (s, e) =>
             {
-                ((TextBlock)W.FindName("MaxGlyph")).Text = W.WindowState == WindowState.Maximized ? "" : "";
+                var maxGlyph = (System.Windows.Shapes.Path)W.FindName("MaxGlyph"); var maxBtn = (Button)W.FindName("BtnMax");
+                bool max = W.WindowState == WindowState.Maximized;
+                // maximised: two overlapping squares (restore), otherwise one
+                maxGlyph.Data = Geometry.Parse(max ? "M4,1.5 H8.5 A2,2 0 0 1 10.5,3.5 V8 M1.5,5 A1.5,1.5 0 0 1 3,3.5 H7.5 A1.5,1.5 0 0 1 9,5 V9 A1.5,1.5 0 0 1 7.5,10.5 H3 A1.5,1.5 0 0 1 1.5,9 Z"
+                    : "M1.5,3.5 A2,2 0 0 1 3.5,1.5 H8.5 A2,2 0 0 1 10.5,3.5 V8.5 A2,2 0 0 1 8.5,10.5 H3.5 A2,2 0 0 1 1.5,8.5 Z");
+                maxBtn.ToolTip = max ? "Ripristina" : "Ingrandisci";
                 rootGrid.Margin = W.WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
             };
             var inst = Updater.Installed();

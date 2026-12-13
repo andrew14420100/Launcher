@@ -23,21 +23,39 @@ Correzioni emerse dal collaudo dopo la 2.0.0. Dettagli e limiti delle verifiche 
   invece di segnalare un file danneggiato. Un errore del server non viene più scambiato per un file corrotto.
 - Ogni installazione tiene un registro dei passaggi su disco: dopo un'interruzione improvvisa (crash,
   chiusura forzata, mancanza di corrente) il launcher, alla riapertura, rimette il port com'era.
-- Lo stesso vale per i salvataggi durante un'importazione interrotta.
+- Lo stesso vale per i salvataggi: importazioni, ripristini e cambi di profilo scrivono un registro
+  dell'operazione e, se vengono interrotti, alla riapertura sono completati o annullati senza perdere,
+  sovrascrivere o scambiare salvataggi.
+- I profili dei salvataggi appartengono alla cartella dei salvataggi del port: cambiare profilo con un
+  port non tocca i salvataggi di un altro, anche con port che usano formati diversi.
+- Una prima installazione di un port interrotta viene riconosciuta all'avvio: si può installarla di
+  nuovo con la stessa anteprima o annullarla, e la cartella a metà non viene più scambiata per un port.
+  Una rimozione interrotta viene completata.
 - L'aggiornamento del launcher attende la fine del download o dell'aggiornamento di un port.
 - Chiudendo la finestra durante un'installazione viene chiesto se attendere.
 - Impostazioni, elenco dei port e cronologia si scrivono in modo atomico, anche quando un antivirus
   tiene il file aperto per un istante.
 
 ### Interfaccia e controller
+- Ingrandire o ripristinare la finestra (pulsante, doppio clic sulla barra del titolo, Win+Freccia) non
+  mostra più un messaggio di errore, e la finestra ingrandita non perde più i bordi sullo schermo. Il
+  pulsante mostra l'icona e la descrizione giuste per ingrandire o ripristinare.
 - Cambiare port non blocca più la finestra durante la copia dei salvataggi.
-- Aggiornare la pagina aperta mantiene la posizione di scorrimento e il testo che si sta scrivendo.
+- Aggiornare la pagina aperta mantiene la posizione di scorrimento e il testo scritto, anche se nel
+  frattempo si è cliccato altrove.
 - Stato nella barra laterale leggibile anche quando il testo è lungo.
 - Schede video: Intel Arc riconosciute come dedicate, Radeon integrate (Vega, serie M) come integrate;
   con più schede viene scelta quella dedicata.
 - DualShock 4 con adattatore wireless riconosciuto; le scorciatoie si aggiornano quando si collega un
   controller; nessun tasto resta premuto quando la finestra perde il fuoco.
 - Nomi dei tasti per controller PlayStation corretti nelle scorciatoie.
+
+### Sicurezza e collaudo
+- Gli argomenti passati al motore, ai programmi dei port e all'updater seguono le regole di Windows:
+  un percorso che termina con una barra (ad esempio `D:\`) non si unisce più all'argomento seguente.
+- Nuovo collaudo automatico dell'interfaccia su Windows (UI Automation, mouse e tastiera reali) con una
+  copia locale di GitHub: navigazione, ricerca, importazione, aggiornamenti dei port, download,
+  chiusura durante un'installazione, errori, ogni pulsante; misura CPU e memoria.
 
 ## [2.0.0] - 2026-12-13
 

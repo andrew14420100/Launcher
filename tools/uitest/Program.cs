@@ -125,12 +125,35 @@ namespace UiTest
             Notes.Add("Avvio: " + ready + " · finestra pronta per UI Automation dopo " + clock.Elapsed.TotalSeconds.ToString("0.0") + " s");
             U.Maximize();
             DismissStartupDialogs();
+            Thread.Sleep(4000);   // the checks the launcher starts after showing the window
             return p;
+        }
+
+        // A Windows message box of the launcher (an error it could not show in its own window): its text goes into the
+        // report as an error, and it is closed so the next scenarios are not blocked behind it.
+        public static List<string> SystemBoxes = new List<string>();
+        public static void CloseSystemBoxes()
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                var box = U.FileDialog();
+                if (box == null) return;
+                var text = string.Join(" ", box.FindAll(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.Text))
+                    .Cast<System.Windows.Automation.AutomationElement>().Select(t => t.Current.Name).Where(t => !string.IsNullOrWhiteSpace(t)));
+                SystemBoxes.Add(text);
+                Notes.Add("Finestra di messaggio di Windows: " + text);
+                var ok = box.FindAll(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.Button))
+                    .Cast<System.Windows.Automation.AutomationElement>().FirstOrDefault();
+                if (ok != null && ok.TryGetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern, out var p)) ((System.Windows.Automation.InvokePattern)p).Invoke();
+                else U.Keys("{ESC}");
+                Thread.Sleep(500);
+            }
         }
 
         // A dialog the launcher opens by itself at start (a note, a recovery) is read into the report and closed.
         public static void DismissStartupDialogs()
         {
+            CloseSystemBoxes();
             for (int i = 0; i < 4; i++)
             {
                 Thread.Sleep(600);
@@ -171,7 +194,10 @@ namespace UiTest
             try
             {
                 if (U != null) { U.Proc.Refresh(); if (U.Proc.HasExited) throw new UiFailure("Il launcher non è in esecuzione (codice " + U.Proc.ExitCode + ")"); }
+                int boxes = SystemBoxes.Count;
                 body();
+                CloseSystemBoxes();
+                if (SystemBoxes.Count > boxes) throw new UiFailure("Finestra di errore di Windows: " + SystemBoxes.Last());
                 Errors(name);
                 Results.Add((name, true, Detail, clock.Elapsed.TotalSeconds));
                 Console.WriteLine("  ok " + Detail);
@@ -184,6 +210,7 @@ namespace UiTest
                 Results.Add((name, false, msg, clock.Elapsed.TotalSeconds));
                 Console.WriteLine("  NON RIUSCITO " + msg);
                 // a dialog left open would make every next scenario fail for the same reason
+                try { CloseSystemBoxes(); } catch (Exception) { }
                 try { for (int i = 0; i < 3 && U?.DialogTitle() != null; i++) U.Press(U.ById("dialog-GhostButton") ?? U.ById("dialog-BaseButton") ?? U.ById("dialog-PrimaryButton")); } catch (Exception) { }
             }
             Detail = "";
