@@ -670,14 +670,14 @@ namespace GimzzyLauncher
                 hero.pads(list);
                 pads.Children.Clear();
                 if (list.Count == 0) pads.Children.Add(Check(false, "Nessun controller collegato", "Collega un DualSense, un DualShock 4 o un controller Xbox via USB o Bluetooth.", true));
-                foreach (var p in list) pads.Children.Add(Check(true, p.Name, p.Connection + (p.Kind == "dualsense" ? " · icone PlayStation e touchpad attivi" : p.Kind == "xbox" ? " · supporto nativo" : "")));
+                foreach (var p in list) pads.Children.Add(Check(true, p.Name, p.Connection + " · nel launcher: " + (p.Kind == "xbox" ? "navigazione con XInput" : "navigazione letta direttamente dal controller, tasti con i nomi PlayStation")));
             });
             refresh();
             var detected = Card("Controller rilevati", null, pads, Buttons(Btn("Aggiorna", refresh, false, "")));
 
             var mods = Card("Modifiche ai controlli", "Stato reale nel motore installato; si attivano e disattivano in Fix e miglioramenti.",
                 FixStates("Controller", "Mouse"),
-                Check(true, "Supporto DualSense, DualShock 4 e Xbox", "Tramite SDL3, via USB e Bluetooth."),
+                RuntimePadSupport(),
                 Buttons(Btn("Fix e miglioramenti", () => Show("fixes"), false, "\ue90f")));
 
             double sens; if (!double.TryParse(Options.Get("mouse_sensitivity"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out sens)) sens = 0.0015;

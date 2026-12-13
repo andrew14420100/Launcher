@@ -68,7 +68,10 @@ namespace GimzzyLauncher
             var cols = new Grid(); cols.ColumnDefinitions.Add(new ColumnDefinition()); cols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) }); cols.ColumnDefinitions.Add(new ColumnDefinition());
             cols.Children.Add(KeyList("Tastiera", ("Ctrl K", "Cerca"), ("[ ]", "Pagina precedente e successiva"), ("Alt ← Alt →", "Indietro e avanti"),
                 ("Tab", "Sposta il focus nell'ordine: barra del titolo, ricerca, menu, pagina, dettagli"), ("Esc", "Chiude menu, ricerca e finestre"), ("?", "Questa schermata")));
-            var pad = KeyList("Controller", ("LB RB", "Pagina precedente e successiva"), ("Croce", "Sposta la selezione"), ("A", "Conferma"), ("B", "Indietro"), ("Y", "Cerca"), ("Start", "Gioca"));
+            Func<string, string> k = x => SonyPad.Label(padFamily, x);
+            var pad = KeyList(padFamily == PadFamily.PlayStation ? "Controller PlayStation" : padFamily == PadFamily.Xbox ? "Controller Xbox" : "Controller",
+                (k("LB") + " " + k("RB"), "Pagina precedente e successiva"), ("Croce", "Sposta la selezione"), (k("A"), "Conferma"), (k("B"), "Indietro"), (k("Y"), "Cerca"), (k("Start"), "Gioca"));
+            if (padFamily == PadFamily.None) ((StackPanel)pad).Children.Add(new TextBlock { Text = "Su DualSense e DualShock 4: ✕ conferma, ○ indietro, △ cerca, L1 R1 pagine, Options gioca.", FontSize = 12, Foreground = Ink3, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) });
             Grid.SetColumn(pad, 2); cols.Children.Add(pad);
             body.Children.Add(cols);
             sheet.Child = body;

@@ -40,6 +40,13 @@ prestazioni sono descritte nella PR.
 - Controllo all'apertura (attivo, al massimo ogni 6 ore) e installazione automatica facoltativa (spenta),
   limitata agli aggiornamenti che non richiedono decisioni.
 
+### Controller
+- Il launcher si usa anche con DualSense, DualSense Edge e DualShock 4, via USB e Bluetooth, senza Steam:
+  legge direttamente i loro report HID, oltre ai controller Xbox con XInput.
+- La guida dei tasti usa i nomi del controller usato per ultimo (✕ ○ △ L1 R1 Options oppure A B Y LB RB Start).
+- La pagina Controller distingue il supporto del launcher da quello del gioco: questo dipende dal port in uso
+  (SDL3 nel motore GIMZZY) e non viene dichiarato per un port che non lo mostra.
+
 ### Download
 - Port dalle release GitHub: download ripristinabile con pausa, annullamento, limite di velocità e pausa
   durante il gioco; percentuale, quantità, velocità e tempo rimanente nella pagina Download; SHA-256
