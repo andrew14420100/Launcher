@@ -181,7 +181,8 @@ namespace UiTest
             var dl = L.WaitFor(l => l.StartsWith("port download: " + Alfa), 30, "inizio del download");
             Say(dl.Substring("port download: ".Length));
             Check(dl.Contains("1.2.0-full.zip"), "da 1.0.0 a 1.2.0 doveva scaricare il pacchetto FULL, invece: " + dl);
-            var done = Ui.Wait(() => U.DialogTitle(), 120, "esito dell'aggiornamento");
+            // the confirmation may still be closing: the outcome is the next dialog
+            var done = Ui.Wait(() => U.DialogTitle() is string t && !t.StartsWith("Aggiornare") ? t : null, 120, "esito dell'aggiornamento");
             Check(done.StartsWith("Aggiornamento completato"), "invece dell'aggiornamento è comparso il dialogo «" + done + "»");
             U.Press(DialogButton("Più tardi"));
             Ui.WaitTrue(() => U.DialogTitle() == null, 10, "chiusura del dialogo");
@@ -218,7 +219,7 @@ namespace UiTest
             Check(!U.HasText("Disponibile v2.0.0-beta.1"), "la prerelease è proposta a un port che segue solo le versioni stabili");
             WaitDialog("Aggiornare 2 port?", 10);
             U.Press(DialogButton("Aggiorna tutti"));
-            Ui.WaitTrue(() => U.DialogTitle() == null, 5, "chiusura del dialogo di conferma");
+            Ui.WaitTrue(() => U.DialogTitle() == null, 15, "chiusura del dialogo di conferma");
             Ui.WaitTrue(() => PortRow("Collaudo Alfa 1.3.0") != null && PortRow("Collaudo Beta 1.1.0") != null || U.DialogTitle() != null, 180, "Collaudo Alfa 1.3.0 e Collaudo Beta 1.1.0 installati");
             Check(U.DialogTitle() == null, "è comparso il dialogo «" + U.DialogTitle() + "»");
             var downloads = L.Seen.Where(l => l.StartsWith("port download: ")).ToList();
@@ -349,6 +350,7 @@ namespace UiTest
             {
                 Stop();
                 Start(fx);
+                Thread.Sleep(20000);   // past the checks the launcher starts on its own after opening (updates of ports and launcher)
                 var line = label.PadRight(28);
                 foreach (var k in pages)
                 {

@@ -142,7 +142,7 @@ namespace GimzzyLauncher
             EnableDrop();
             if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Indica la cartella del gioco", Game.Ok ? "ok" : "warn");
             Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "diag" || current == "graphics" || current == "input" || current == "perf") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
-            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("render and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + (UiTest && fxTrial.Length > 0 ? "; trial " + string.Join(",", fxTrial) : "") + ")"); RecoverInterruptedInstalls(); LauncherUpdatesStartup(); PortUpdatesStartup(); AutoUpdateCheck(); FixStartup(); if (UiTest) WatchAnimations();
+            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("render and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + (UiTest && fxTrial.Length > 0 ? "; trial " + string.Join(",", fxTrial) : "") + ")"); RecoverInterruptedInstalls(); LauncherUpdatesStartup(); PortUpdatesStartup(); AutoUpdateCheck(); FixStartup(); if (UiTest) { WatchAnimations(); Log.W("uitest ui thread " + GetCurrentThreadId()); }
                 // a power plan left switched by a session the launcher did not see end goes back now
                 if (!string.IsNullOrEmpty(Cfg["boost_power_restore", ""])) Bg(() => Runner.EngineAlreadyRunning(), running => { if (!running && !Run.Running) { var r = Booster.End(Cfg); if (r != null) Log.W("game booster at start: " + r); } });
             };
@@ -241,9 +241,10 @@ namespace GimzzyLauncher
                 if (samples < 10) return;
                 var line = counts.Count == 0 ? "nessuno" : string.Join(", ", counts.OrderByDescending(kv => kv.Value).Select(kv => kv.Key + " (" + kv.Value + "/" + samples + ")"));
                 counts.Clear(); samples = 0;
+                line = current + ": " + line;
                 if (line == last) return;
                 last = line;
-                Log.W("uitest clocks " + current + ": " + line);
+                Log.W("uitest clocks " + line);
             };
             t.Start();
         }
@@ -254,11 +255,22 @@ namespace GimzzyLauncher
             var mc = from.Invoke(null, new object[] { Dispatcher.CurrentDispatcher });
             var tm = mcType.GetProperty("TimeManager", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic).GetValue(mc);
             var root = tm.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Select(f => f.GetValue(tm)).OfType<ClockGroup>().First();
+            var rootChildren = typeof(ClockGroup).GetField("_rootChildren", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                ?? typeof(Clock).GetField("_rootChildren", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                ?? throw new MissingFieldException("ClockGroup._rootChildren");
             var stack = new Stack<Clock>(); stack.Push(root);
             while (stack.Count > 0)
             {
                 var c = stack.Pop();
-                if (c is ClockGroup g) { foreach (var ch in g.Children) stack.Push(ch); if (c != root && c.CurrentState == ClockState.Active && !(c.Timeline is ParallelTimeline)) yield return Describe(c.Timeline); continue; }
+                if (c is ClockGroup g)
+                {
+                    if (g.Children != null) foreach (var ch in g.Children) stack.Push(ch);
+                    // the time manager's own clock keeps the clocks begun from code (BeginAnimation) apart, held weakly
+                    if (c == root && rootChildren.GetValue(c) is System.Collections.IEnumerable weak)
+                        foreach (var w in weak) if (w is WeakReference r && r.Target is Clock rc) stack.Push(rc);
+                    if (c != root && c.CurrentState == ClockState.Active && !(c.Timeline is ParallelTimeline)) yield return Describe(c.Timeline);
+                    continue;
+                }
                 if (c.CurrentState == ClockState.Active) yield return Describe(c.Timeline);
             }
         }
@@ -270,6 +282,7 @@ namespace GimzzyLauncher
 
         // --uitest: every page built is written to the log, so the tests can tell a refresh from a needless rebuild
         public static bool UiTest;
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern int GetCurrentThreadId();
         // --uitest with GIMZZY_UITEST_FX: effects left out (or caches added) one at a time, so the interface test can measure
         // what each one costs; without --uitest the variable is ignored
         static readonly string[] fxTrial = (Environment.GetEnvironmentVariable("GIMZZY_UITEST_FX") ?? "").Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);

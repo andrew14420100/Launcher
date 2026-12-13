@@ -247,12 +247,19 @@ namespace UiTest
             var p = U.Proc; p.Refresh();
             double pct = 0;
             L.Read(); int mark = L.Seen.Count;
+            string threads = null;
             if (cpuSeconds > 0)
             {
+                var before = ThreadTimes(p);
                 var t0 = p.TotalProcessorTime; var c = Stopwatch.StartNew();
                 Thread.Sleep((int)(cpuSeconds * 1000));
                 p.Refresh();
                 pct = (p.TotalProcessorTime - t0).TotalMilliseconds / c.Elapsed.TotalMilliseconds / Environment.ProcessorCount * 100;
+                // where the time went: the busiest threads, named by the module they started in (the interface thread by its id)
+                var after = ThreadTimes(p);
+                var busy = after.Select(kv => (id: kv.Key, ms: kv.Value.ms - (before.TryGetValue(kv.Key, out var b) ? b.ms : 0), where: kv.Value.where))
+                    .Where(x => x.ms >= 50).OrderByDescending(x => x.ms).Take(4).ToList();
+                if (busy.Count > 0) threads = string.Join(", ", busy.Select(x => (x.id == UiThread() ? "interfaccia" : x.where) + " " + (x.ms / c.Elapsed.TotalMilliseconds * 100).ToString("0") + "% di un processore"));
             }
             var s = new Sample { When = when, WorkingMb = p.WorkingSet64 / 1048576.0, PrivateMb = p.PrivateMemorySize64 / 1048576.0, CpuPct = pct,
                 Handles = p.HandleCount, Threads = p.Threads.Count, Gdi = GetGuiResources(p.Handle, 0), User = GetGuiResources(p.Handle, 1) };
@@ -263,9 +270,36 @@ namespace UiTest
                 s.Work = work.Count == 0 ? "nessun lavoro in corso" : string.Join(", ", work.Take(8)) + (work.Count > 8 ? " (+" + (work.Count - 8) + ")" : "");
                 var anim = L.Seen.LastOrDefault(l => l.StartsWith("uitest clocks "));
                 if (anim != null) s.Work += " · animazioni attive (" + anim.Substring(14) + ")";
+                if (threads != null) s.Work += " · thread: " + threads;
             }
             Samples.Add(s);
             return s;
+        }
+
+        static int UiThread()
+        {
+            var l = L.Seen.LastOrDefault(x => x.StartsWith("uitest ui thread "));
+            return l != null && int.TryParse(l.Substring(17), out var id) ? id : -1;
+        }
+        // thread id -> (processor time in ms, the module its start address falls in)
+        static Dictionary<int, (double ms, string where)> ThreadTimes(Process p)
+        {
+            var r = new Dictionary<int, (double, string)>();
+            List<(long from, long to, string name)> mods;
+            try { mods = p.Modules.Cast<ProcessModule>().Select(m => ((long)m.BaseAddress, (long)m.BaseAddress + m.ModuleMemorySize, m.ModuleName)).ToList(); }
+            catch (Exception) { mods = new List<(long, long, string)>(); }
+            p.Refresh();
+            foreach (ProcessThread t in p.Threads)
+            {
+                try
+                {
+                    long a = (long)t.StartAddress;
+                    var m = mods.FirstOrDefault(x => a >= x.from && a < x.to).name ?? "?";
+                    r[t.Id] = (t.TotalProcessorTime.TotalMilliseconds, "thread " + t.Id + " (" + m + ")");
+                }
+                catch (Exception) { }
+            }
+            return r;
         }
 
         // ---------- report ----------
