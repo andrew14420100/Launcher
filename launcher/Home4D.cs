@@ -32,7 +32,7 @@ namespace GimzzyLauncher
             string shape = null;
             Action place = () =>
             {
-                double ww = W.ActualWidth, wh = W.ActualHeight; if (root.ActualWidth <= 0) return;
+                double ww = WinW, wh = WinH; if (root.ActualWidth <= 0) return;
                 bool b = ww >= 1440 && wh >= 820;
                 if ((wh <= 819) != heroShort)
                 {
@@ -102,7 +102,7 @@ namespace GimzzyLauncher
 
         FrameworkElement HomeHero(HomeStatus status, bool shortWin, out Action<double, double> fit)
         {
-            double vh = W.ActualHeight > 0 ? W.ActualHeight : 900, vw = W.ActualWidth > 0 ? W.ActualWidth : 1440;
+            double vh = WinH > 0 ? WinH : 900, vw = WinW > 0 ? WinW : 1440;
             Image logoImg = null;
             var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch };
 

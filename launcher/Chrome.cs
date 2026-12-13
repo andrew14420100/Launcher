@@ -77,7 +77,7 @@ namespace GimzzyLauncher
         }
         void FitSearch(bool focused)
         {
-            double w = W.ActualWidth > 0 ? W.ActualWidth : W.Width;
+            double w = WinW;
             double to = focused ? Math.Max(420, Math.Min(680, w * .38)) : Math.Max(320, Math.Min(560, w * .30));
             var wrap = (Grid)W.FindName("SearchWrap");
             if (double.IsNaN(wrap.Width) || !IsLoadedWindow) { wrap.Width = to; return; }
@@ -220,7 +220,7 @@ namespace GimzzyLauncher
         // The design's breakpoints: compact rail at 1279 px and below, wider rail and gaps from 1700 px, short windows below 820 px.
         void FitChrome()
         {
-            double w = W.ActualWidth > 0 ? W.ActualWidth : W.Width, h = W.ActualHeight > 0 ? W.ActualHeight : W.Height;
+            double w = WinW, h = WinH;
             bool compact = w <= 1279, shortW = h <= 819;
             railWidth = compact ? 72 : w >= 1700 ? 256 : 236;
             gap = w >= 2300 ? 24 : w >= 1700 ? 20 : 16;

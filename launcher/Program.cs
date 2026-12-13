@@ -403,8 +403,6 @@ namespace GimzzyLauncher
                 System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 32, 8000); System.Runtime.InteropServices.Marshal.WriteInt32(lParam, 36, 8000);
                 handled = true;
             }
-            // WM_WINDOWPOSCHANGING: left to DefWindowProc it trims the size to the screen again; the renderer sizes the window itself
-            if (msg == 0x0046) handled = true;
             return IntPtr.Zero;
         }
     }

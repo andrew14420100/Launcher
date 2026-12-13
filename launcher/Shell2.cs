@@ -114,7 +114,7 @@ namespace GimzzyLauncher
             var cards = items.Where(i => i != null).ToList();
             var content = new StackPanel { Margin = new Thickness(0, 2, 6, 24) };
             // .phead: padding 6 8 0 6; h1 clamp(30px, 2.4vw, 44px) / 1.1; p 14.5/22 in ink2, 8 below, at most 720 wide
-            var head = T(title, "H1", Math.Max(30, Math.Min(44, W.ActualWidth * .024))); head.Margin = new Thickness(6, 6, 8, 0); content.Children.Add(head);
+            var head = T(title, "H1", Math.Max(30, Math.Min(44, WinW * .024))); head.Margin = new Thickness(6, 6, 8, 0); content.Children.Add(head);
             if (!string.IsNullOrEmpty(sub)) { var s = T(sub, "Muted", 14.5); s.LineHeight = 22; s.Foreground = new SolidColorBrush(Hex("#D3CAE6")); s.Margin = new Thickness(6, 8, 8, 0); s.MaxWidth = 720; s.HorizontalAlignment = HorizontalAlignment.Left; content.Children.Add(s); }
 
             var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, PanningMode = PanningMode.VerticalOnly };
@@ -279,7 +279,7 @@ namespace GimzzyLauncher
             parts.Toggle.HorizontalAlignment = open ? HorizontalAlignment.Right : HorizontalAlignment.Center;
             parts.Toggle.Margin = open ? new Thickness(0, 12, 12, 0) : new Thickness(0, 12, 0, 0);
             parts.Body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            double target = beside ? (open ? Math.Max(300, Math.Min(380, W.ActualWidth * 0.21)) : 52) : double.NaN;
+            double target = beside ? (open ? Math.Max(300, Math.Min(380, WinW * 0.21)) : 52) : double.NaN;
             if (beside && Cfg.Flag("animations", true) && !double.IsNaN(panel.ActualWidth) && panel.ActualWidth > 0 && Math.Abs(panel.ActualWidth - target) > 2)
             {
                 var a = new DoubleAnimation(panel.ActualWidth, target, TimeSpan.FromMilliseconds(240)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };

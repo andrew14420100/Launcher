@@ -1136,22 +1136,28 @@ namespace GimzzyLauncher
         {
             Directory.CreateDirectory(outDir);
             string tag = w + "x" + h + (scale != 1 ? "@" + Math.Round(scale * 100) : "");
-            double dpi = 96 * scale;
-            W.Width = w / scale; W.Height = h / scale; W.UpdateLayout(); HideSplash();
-            // Windows keeps a window within the screen (plus its frame) while it is sized, and says so a moment later; a size
-            // beyond the screen of the machine that renders is then set directly, without that check
+            double lw = w / scale, lh = h / scale;
+            var root = (FrameworkElement)W.Content;
+            viewOverride = null; root.LayoutTransform = Transform.Identity;
+            W.Width = lw; W.Height = lh; W.UpdateLayout(); HideSplash();
+            // Windows keeps a window within the screen, and says so a moment later. Beyond the screen of the machine that
+            // renders, the window stays as large as it can and its content is laid out in the size asked, shrunk by f with a
+            // layout transform and drawn back at 1/f: the same pixels a window of that size would show.
             Pump(); W.UpdateLayout();
-            if (W.ActualWidth < w / scale - 1 || W.ActualHeight < h / scale - 1)
+            double shrink = Math.Min(1, Math.Min(W.ActualWidth / lw, W.ActualHeight / lh));
+            if (shrink < .999)
             {
-                var src = PresentationSource.FromVisual(W); double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1, sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1;
-                SetWindowPos(new System.Windows.Interop.WindowInteropHelper(W).Handle, IntPtr.Zero, 0, 0, (int)Math.Round(w / scale * sx), (int)Math.Round(h / scale * sy), 0x0002 | 0x0004 | 0x0010 | 0x0400);
-                Pump(); W.UpdateLayout();
+                viewOverride = new Size(lw, lh);
+                W.Width = lw * shrink; W.Height = lh * shrink;
+                root.LayoutTransform = new ScaleTransform(shrink, shrink);
+                Pump(); W.UpdateLayout(); FitChrome();
             }
-            File.AppendAllText(System.IO.Path.Combine(outDir, "layout.txt"), tag + " finestra: " + Math.Round(W.ActualWidth) + "x" + Math.Round(W.ActualHeight) + " unità logiche\r\n");
+            File.AppendAllText(System.IO.Path.Combine(outDir, "layout.txt"), tag + " finestra: " + Math.Round(lw) + "x" + Math.Round(lh) + " unità logiche" + (shrink < .999 ? ", disegnata dalla finestra ridotta a " + Math.Round(shrink * 100) + " %" : "") + "\r\n");
             Func<Visual, int, int, System.Windows.Media.Imaging.RenderTargetBitmap> draw = (v, pw, ph) =>
             {
-                var b = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(pw * scale), (int)Math.Ceiling(ph * scale), dpi, dpi, PixelFormats.Pbgra32);
-                b.Render(v); return b;
+                // the window itself when its content is shrunk, so the shrinking is part of what is drawn
+                var b = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96 * scale / shrink, 96 * scale / shrink, PixelFormats.Pbgra32);
+                b.Render(shrink < .999 ? W : v); return b;
             };
             var layout = new List<string>();
             foreach (var p in Pages)
@@ -1199,12 +1205,16 @@ namespace GimzzyLauncher
             AskStyled("Arresto forzato", "Prova di rendering della finestra di conferma con testo lungo che deve andare a capo senza essere troncato. Vengono chiusi solo i processi avviati da questo launcher per il gioco.", ("Termina subito", "DangerButton", null), ("Annulla", "BaseButton", null));
             snap("dialog-confirm"); CloseDialog(); Pump();
             File.AppendAllLines(System.IO.Path.Combine(outDir, "layout.txt"), layout);
+            viewOverride = null; root.LayoutTransform = Transform.Identity;
 
         }
         // Lets the window work as it would with nobody touching it: everything queued runs, down to the idle work WPF keeps
         // for when the window is still (stopping at ContextIdle left that work queued for the whole soak, and the pages it
         // refers to looked held when a still window lets them go)
-        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        // The size the pages are laid out for: the window's, or the one being rendered when it is larger than the screen
+        Size? viewOverride;
+        double WinW => viewOverride?.Width ?? (W.ActualWidth > 0 ? W.ActualWidth : W.Width);
+        double WinH => viewOverride?.Height ?? (W.ActualHeight > 0 ? W.ActualHeight : W.Height);
 
         static IEnumerable<DependencyObject> Ancestors(DependencyObject d, DependencyObject stop)
         {
