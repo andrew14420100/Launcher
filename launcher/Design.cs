@@ -210,7 +210,7 @@ namespace GimzzyLauncher
                     case RunState.Stopping: SetStatus(Run.LabelNow(st) + (detail.Length > 0 ? ": " + detail : ""), "warn"); break;
                     case RunState.Stopped: SetStatus(detail.Length > 0 ? detail : "Gioco arrestato", "ok"); break;
                     case RunState.Error: SetStatus("Errore di esecuzione" + (detail.Length > 0 ? ": " + detail : ""), "err"); break;
-                    default: SetStatus(Game != null && Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in Motore e file", Game != null && Game.Ok ? "ok" : "warn"); break;
+                    default: SetStatus(Game != null && Game.Ok ? "Pronto per giocare" : "Indica la cartella del gioco", Game != null && Game.Ok ? "ok" : "warn"); break;
                 }
             }
         }

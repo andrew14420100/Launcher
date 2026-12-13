@@ -115,7 +115,7 @@ namespace GimzzyLauncher
             // the first layout pass, apart from drawing: tells the measure which of the two the first frame waits on
             EventHandler laidOut = null; laidOut = (s, e) => { W.LayoutUpdated -= laidOut; if (splash) StartPart("layout"); }; W.LayoutUpdated += laidOut;
             EnableDrop();
-            if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in Motore e file", Game.Ok ? "ok" : "warn");
+            if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Indica la cartella del gioco", Game.Ok ? "ok" : "warn");
             Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "diag" || current == "graphics" || current == "input" || current == "perf") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
             W.ContentRendered += (s, e) => { if (!splash) return; StartPart("render and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + ")"); LauncherUpdatesStartup(); PortUpdatesStartup(); AutoUpdateCheck(); FixStartup();
                 // a power plan left switched by a session the launcher did not see end goes back now
@@ -329,6 +329,7 @@ namespace GimzzyLauncher
         public void SetStatus(string text, string kind)
         {
             statusText.Text = text;
+            statusText.ToolTip = text;
             statusDot.Fill = kind == "ok" ? Ok : kind == "run" ? (Brush)W.FindResource("AccentBrush") : kind == "err" ? Err : Warn;
         }
 

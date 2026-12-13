@@ -276,7 +276,12 @@ namespace GimzzyLauncher
         // quiet: an update started by the launcher on its own; the outcome goes to the notifications, not to a dialog
         void InstallPort(string file, string sha, PortProposal prop, string engine, string args, string release = null, bool authorize = false, Action<PortEntry> after = null, bool quiet = false, Action<Exception> failed = null)
         {
-            if (Run.Running || Runner.EngineAlreadyRunning()) { Error("Gioco in esecuzione", "Chiudi il gioco prima di installare."); return; }
+            if (Run.Running || Runner.EngineAlreadyRunning())
+            {
+                if (quiet || failed != null) { Note("info", prop.Name + ": installazione rimandata", "Il gioco è in esecuzione: chiudilo, poi premi Aggiorna in Gestione port.", "ports"); failed?.Invoke(new InvalidOperationException("gioco in esecuzione")); }
+                else Error("Gioco in esecuzione", "Chiudi il gioco prima di installare.");
+                return;
+            }
             pkgBusy = true;
             var back = current == "ports" ? "ports" : "updates";
             Show(back);

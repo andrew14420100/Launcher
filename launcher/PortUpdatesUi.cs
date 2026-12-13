@@ -43,7 +43,7 @@ namespace GimzzyLauncher
         {
             var ports = P.Ports.State.Ports.Where(p => p.Release != null).ToList();
             if (ports.Count == 0) { if (!auto) Info("Nessun repository associato", "Associa il repository GitHub di un port (pulsante Repository… accanto al port) per ricevere i suoi aggiornamenti."); done?.Invoke(); return; }
-            if (portUpdBusy) return;
+            if (portUpdBusy) { done?.Invoke(); return; }
             portUpdBusy = true;
             var gpus = ports.ToDictionary(p => p.Id, GpuOf);
             Bg(() =>
@@ -105,6 +105,7 @@ namespace GimzzyLauncher
             if (Run.Running || Runner.EngineAlreadyRunning())
             {
                 if (auto) Note("info", "Aggiornamenti dei port in attesa", "Si installano dopo la partita: apri Gestione port e premi Aggiorna.", "ports");
+                else Error("Gioco in esecuzione", "Chiudi il gioco prima di aggiornare i port: non è stato scaricato nulla.");
                 portUpdQueue.Clear(); portUpdRunning = false; return;
             }
             portUpdRunning = true;
