@@ -208,7 +208,7 @@ namespace GimzzyLauncher
             if (!prop.Recognized)
             {
                 var h = T("Motore non riconosciuto: configurazione guidata", "Body"); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 12, 0, 4); sp.Children.Add(h);
-                sp.Children.Add(T("Nessun profilo descrive " + plan.EngineName + ". Scrivi gli argomenti come li indica chi distribuisce il port: {game_exe} è l'eseguibile del gioco, {game_dir} la sua cartella. Le impostazioni compariranno quando il motore le descrive (settings-template.ini) o le legge. Il port resta «da verificare» finché una partita non dura almeno un minuto.", "Muted"));
+                sp.Children.Add(T("Nessun profilo descrive " + plan.EngineName + ". La configurazione passo per passo ti fa scegliere programma, argomenti, impostazioni, salvataggi e una prova di avvio. Se conosci già gli argomenti, scrivili qui come li indica chi distribuisce il port: {game_exe} è l'eseguibile del gioco, {game_dir} la sua cartella. Le impostazioni compariranno quando il motore le descrive (settings-template.ini) o le legge. Il port resta «da verificare» finché una partita non dura almeno un minuto.", "Muted"));
                 args = new TextBox { Text = prop.Existing?.Args ?? "\"{game_exe}\"", Margin = new Thickness(0, 8, 0, 0), MaxWidth = 600, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 360 };
                 sp.Children.Add(args);
                 keepProfile = new CheckBox { Content = "Ricorda questo motore: i prossimi pacchetti con la stessa struttura si avvieranno così", IsChecked = true, Margin = new Thickness(0, 10, 0, 0), Foreground = (System.Windows.Media.Brush)W.FindResource("TextBrush") };
@@ -226,6 +226,15 @@ namespace GimzzyLauncher
             Action cancel = () => P.Ports.CleanPacked();
             if (blocked)
                 ShowDialog(prop.Name + (plan.Version != null ? " " + plan.Version : ""), Path.GetFileName(file), body, 780, ("Chiudi", "PrimaryButton", cancel));
+            else if (!prop.Recognized && !plan.IsUpdate)
+                ShowDialog(prop.Name + (plan.Version != null ? " " + plan.Version : ""), Path.GetFileName(file), body, 780,
+                    ("Configura passo per passo", "PrimaryButton", () => StartPortWizard(file, plan, prop, engine, release)),
+                    ("Installa con questi argomenti", "GhostButton", () =>
+                    {
+                        if (keepProfile?.IsChecked == true) SaveManualProfile(prop, plan, args?.Text);
+                        InstallPort(file, plan.Sha256, prop, engine, args?.Text, release);
+                    }),
+                    ("Annulla", "GhostButton", cancel));
             else
                 ShowDialog(prop.Name + (plan.Version != null ? " " + plan.Version : ""), Path.GetFileName(file), body, 780,
                     (plan.IsUpdate ? "Aggiorna" : "Installa", "PrimaryButton", () =>
@@ -259,7 +268,7 @@ namespace GimzzyLauncher
             catch (Exception e) { Log.W("manual profile: " + e.Message); }
         }
 
-        void InstallPort(string file, string sha, PortProposal prop, string engine, string args, string release = null, bool authorize = false)
+        void InstallPort(string file, string sha, PortProposal prop, string engine, string args, string release = null, bool authorize = false, Action<PortEntry> after = null)
         {
             if (Run.Running || Runner.EngineAlreadyRunning()) { Error("Gioco in esecuzione", "Chiudi il gioco prima di installare."); return; }
             pkgBusy = true;
@@ -300,12 +309,13 @@ namespace GimzzyLauncher
                     Ask(prop.Existing == null ? "Port installato" : "Aggiornamento completato", msg + "\n\nVuoi giocare con " + port.Display + "?",
                         ("Usa " + port.Name, true, () => SwitchPort(port.Id)), ("Più tardi", false, null));
                 Show(back);
+                after?.Invoke(port);
             }, ex =>
             {
                 pkgBusy = false; PkgDone(); Show(back);
                 var pe = ex as PackageException;
                 if (pe != null && pe.Kind == ProblemKind.Locked)
-                    Ask(pe.Title, pe.Message, ("Riprova", true, () => InstallPort(file, sha, prop, engine, args, release, authorize)), ("Annulla", false, null));
+                    Ask(pe.Title, pe.Message, ("Riprova", true, () => InstallPort(file, sha, prop, engine, args, release, authorize, after)), ("Annulla", false, null));
                 else PackageError(ex);
             });
         }
