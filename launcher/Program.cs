@@ -56,6 +56,13 @@ namespace GimzzyLauncher
             // Started by GIMZZY Updater.exe: confirm that this new version works, or say why the previous one is back.
             int pu = Array.IndexOf(args, GimzzyLauncher.SelfUpdate.Swap.PostUpdateArg);
             if (pu >= 0 && pu + 1 < args.Length) Shell.PostUpdateHealthFile = args[pu + 1];
+            // --uitest <http://127.0.0.1:port/>: the interface tests' local copy of GitHub (see tools/uitest)
+            int ut = Array.IndexOf(args, "--uitest");
+            if (ut >= 0)
+            {
+                if (ut + 1 >= args.Length || !GimzzyLauncher.SelfUpdate.Http.SetMirror(args[ut + 1])) { Console.Error.WriteLine("--uitest: indirizzo locale non valido"); return 2; }
+                Shell.UiTest = true;
+            }
             int uf = Array.IndexOf(args, GimzzyLauncher.SelfUpdate.Swap.FailedArg);
             if (uf >= 0 && uf + 1 < args.Length) Shell.UpdateFailedReason = args[uf + 1];
 

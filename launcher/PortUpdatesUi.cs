@@ -1,4 +1,4 @@
-// Gestione port · Aggiornamenti: every installed port can be tied to its GitHub repository. "Controlla aggiornamenti"
+﻿// Gestione port · Aggiornamenti: every installed port can be tied to its GitHub repository. "Controlla aggiornamenti"
 // reads them all, picks the package that fits (update or full, for this PC's card), and one click downloads it, checks
 // its SHA-256 against the one GitHub published, and installs it with the usual backup and rollback. At start the
 // launcher can check by itself and, only if the user turned it on, install the updates that need no decision.
@@ -197,6 +197,7 @@ namespace GimzzyLauncher
         void AssociateRepository(PortEntry p)
         {
             var box = new TextBox { Text = p.Release ?? PortRegistry.SuggestedRepo(p) ?? "", MinWidth = 380, Margin = new Thickness(0, 6, 0, 0) };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(box, "repo-association");
             string channel = p.Channel, gpu = p.GpuVariant;
             var detected = Hw?.Main != null ? Hw.Main.Vendor : null;
             var sp = new StackPanel();

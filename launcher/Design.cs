@@ -536,13 +536,15 @@ namespace GimzzyLauncher
         {
             CloseDialog();
             CloseToolTips();
+            if (UiTest) Log.W("uitest dialog " + title);
             var overlay = new Border { Background = new SolidColorBrush(Color.FromArgb(0x9A, 4, 2, 10)) };
             var card = new Border { Style = (Style)W.FindResource("Card"), MaxWidth = maxWidth, MinWidth = Math.Min(440, maxWidth), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(30, 26, 30, 24), Margin = new Thickness(28),
                 Background = new LinearGradientBrush(Color.FromRgb(0x1C, 0x13, 0x2E), Color.FromRgb(0x12, 0x0D, 0x1E), 90), Effect = new DropShadowEffect { BlurRadius = 50, ShadowDepth = 12, Opacity = 0.6, Color = Colors.Black, RenderingBias = RenderingBias.Performance } };
             var sp = new StackPanel();
             var accent = new Border { Height = 3, Width = 46, CornerRadius = new CornerRadius(2), Background = (Brush)W.FindResource("SunsetBrush"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 14) };
             sp.Children.Add(accent);
-            sp.Children.Add(T(title, "H2", 22));
+            var head = T(title, "H2", 22); sp.Children.Add(head);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(head, "dialog-title");
             if (!string.IsNullOrEmpty(sub)) { var s = T(sub, "Muted"); s.Margin = new Thickness(0, -4, 0, 14); sp.Children.Add(s); }
             if (body is FrameworkElement bf) bf.Margin = new Thickness(0, 0, 0, 20);
             sp.Children.Add(body);
@@ -552,6 +554,7 @@ namespace GimzzyLauncher
             {
                 var bb = b; var btn = Btn(bb.label, () => { CloseDialog(); bb.act?.Invoke(); });
                 btn.Style = (Style)W.FindResource(bb.style); btn.Margin = new Thickness(10, 0, 0, 6); bp.Children.Add(btn);
+                System.Windows.Automation.AutomationProperties.SetAutomationId(btn, "dialog-" + bb.style);
                 if (first == null) first = btn;
             }
             sp.Children.Add(bp); card.Child = sp; overlay.Child = card;

@@ -57,6 +57,7 @@ namespace GimzzyLauncher
         public Shell(Runner run = null, bool splash = true)
         {
             if (run != null) Run = run;
+            TrackTyping();
             startParts.Add("before the window " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0"));
             string xaml;
             using (var s = typeof(Shell).Assembly.GetManifestResourceStream("MainWindow.xaml")) using (var r = new StreamReader(s)) xaml = r.ReadToEnd();
@@ -160,6 +161,17 @@ namespace GimzzyLauncher
                 tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(280)) { EasingFunction = ease });
             }
         }
+        // the fields the user has typed in (keys or paste), so a refresh keeps only their text, never a value set by the page
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextBox, object> Typed = new System.Runtime.CompilerServices.ConditionalWeakTable<TextBox, object>();
+        static bool typingTracked;
+        static void TrackTyping()
+        {
+            if (typingTracked) return; typingTracked = true;
+            EventManager.RegisterClassHandler(typeof(TextBox), UIElement.PreviewTextInputEvent, new System.Windows.Input.TextCompositionEventHandler((s, e) => Mark(s)));
+            EventManager.RegisterClassHandler(typeof(TextBox), UIElement.PreviewKeyDownEvent, new System.Windows.Input.KeyEventHandler((s, e) => { if (e.Key == System.Windows.Input.Key.Back || e.Key == System.Windows.Input.Key.Delete) Mark(s); }));
+            EventManager.RegisterClassHandler(typeof(TextBox), System.Windows.Input.CommandManager.PreviewExecutedEvent, new System.Windows.Input.ExecutedRoutedEventHandler((s, e) => { if (e.Command == System.Windows.Input.ApplicationCommands.Paste || e.Command == System.Windows.Input.ApplicationCommands.Cut) Mark(s); }));
+        }
+        static void Mark(object s) { if (s is TextBox t && !Typed.TryGetValue(t, out _)) Typed.Add(t, null); }
         void Refresh()
         {
             var old = pageHost.Children[0];
@@ -171,8 +183,11 @@ namespace GimzzyLauncher
             if (pageHost.Children.Count == 0 || ReferenceEquals(pageHost.Children[0], old)) return;
             var page = pageHost.Children[0];
             var now = Descendants(page).OfType<TextBox>().ToList();
-            // the same page built again has the same fields in the same order: the one being typed in keeps what was typed
-            if (focused >= 0 && now.Count == texts.Count && !now[focused].IsReadOnly && string.IsNullOrEmpty(now[focused].Text)) now[focused].Text = texts[focused];
+            // the same page built again has the same fields in the same order: what was typed and not yet used stays, in the
+            // field being typed in and in one the user left to click elsewhere (a field the action itself emptied is empty in both)
+            if (now.Count == texts.Count)
+                for (int i = 0; i < now.Count; i++)
+                    if (!now[i].IsReadOnly && string.IsNullOrEmpty(now[i].Text) && !string.IsNullOrEmpty(texts[i]) && (i == focused || Typed.TryGetValue(boxes[i], out _))) now[i].Text = texts[i];
             W.Dispatcher.BeginInvoke(new Action(() =>
             {
                 var views = Descendants(page).OfType<ScrollViewer>().ToList();
@@ -190,8 +205,11 @@ namespace GimzzyLauncher
             try { page = Build(current); } catch (Exception e) { Log.W("page " + current + ": " + e); return; }
             pageHost.Children.Clear(); pageHost.Children.Add(page);
         }
+        // --uitest: every page built is written to the log, so the tests can tell a refresh from a needless rebuild
+        public static bool UiTest;
         UIElement Build(string key)
         {
+            if (UiTest && !indexing) Log.W("uitest build " + key);
             switch (key)
             {
                 case "home": return HomePage();
@@ -250,6 +268,7 @@ namespace GimzzyLauncher
             if (!string.IsNullOrEmpty(label)) { var l = T(label, "Body"); l.FontWeight = FontWeights.SemiBold; left.Children.Add(l); }
             if (!string.IsNullOrEmpty(help)) { var h = T(help, "Muted"); h.Margin = new Thickness(0, 2, 0, 0); left.Children.Add(h); }
             g.Children.Add(left);
+            if (!string.IsNullOrEmpty(label)) LabelButtons(control, label);
             if (control is FrameworkElement fe) fe.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(control, 1); g.Children.Add(control);
             bool stacked = false;
@@ -265,6 +284,14 @@ namespace GimzzyLauncher
                 left.Margin = stack ? new Thickness(0) : new Thickness(0, 0, 24, 0);
             };
             return g;
+        }
+        // A button in a row says which row it acts on (screen readers read it after the name; the interface tests find
+        // "Aggiorna" of one port among several by it).
+        static void LabelButtons(object e, string label)
+        {
+            if (e is ButtonBase b) { if (string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetHelpText(b))) System.Windows.Automation.AutomationProperties.SetHelpText(b, label); }
+            else if (e is Panel p) foreach (var c in p.Children) LabelButtons(c, label);
+            else if (e is Decorator d) LabelButtons(d.Child, label);
         }
         Button Btn(string text, Action click, bool primary = false, string glyph = null)
         {
@@ -349,6 +376,7 @@ namespace GimzzyLauncher
         public void Toast(string text, string kind)
         {
             if (indexing) return;
+            if (UiTest) Log.W("uitest toast " + text);
             toastText.Text = text;
             ((TextBlock)W.FindName("ToastIcon")).Text = kind == "err" ? "\ue783" : kind == "warn" ? "\ue7ba" : kind == "info" ? "\ue946" : "\ue73e";
             var sb = new Storyboard();

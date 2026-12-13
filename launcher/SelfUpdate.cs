@@ -152,6 +152,14 @@ namespace GimzzyLauncher.SelfUpdate
         public Func<bool> Paused = () => false;          // while true the download waits (the game is running, for example)
         public string NotFoundMessage = "Nessuna versione del launcher è ancora pubblicata.";
 
+        // Interface tests only (--uitest): requests for the authorised hosts are served by a local copy of GitHub on this
+        // computer. Set at start from the command line, loopback addresses only; every check on the address the launcher
+        // asked for, on sizes, SHA-256 and signatures stays as it is.
+        public static Uri Mirror;
+        public static bool SetMirror(string origin) { Mirror = MirrorOf(origin); return Mirror != null; }
+        public static Uri MirrorOf(string origin)
+            => Uri.TryCreate(origin, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttp && u.IsLoopback && u.AbsolutePath == "/" && string.IsNullOrEmpty(u.Query) ? u : null;
+
         public Http(UpdateSource source, HttpMessageHandler handler = null)
         {
             src = source;
@@ -176,7 +184,7 @@ namespace GimzzyLauncher.SelfUpdate
             for (int hop = 0; hop < 6; hop++)
             {
                 Allowed(u);
-                var req = new HttpRequestMessage(HttpMethod.Get, u);
+                var req = new HttpRequestMessage(HttpMethod.Get, Mirror == null ? u : new Uri(Mirror, u.Host + u.PathAndQuery));
                 if (from > 0) req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(from, null);
                 using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {

@@ -162,6 +162,7 @@ namespace GimzzyLauncher
         Border PortImportCard()
         {
             var repo = new TextBox { Width = 300 };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(repo, "repo-box");
             Action add = () =>
             {
                 var r = PortSources.Normalize(repo.Text);

@@ -115,9 +115,11 @@ namespace GimzzyLauncher
             var content = new StackPanel { Margin = new Thickness(0, 2, 6, 24) };
             // .phead: padding 6 8 0 6; h1 clamp(30px, 2.4vw, 44px) / 1.1; p 14.5/22 in ink2, 8 below, at most 720 wide
             var head = T(title, "H1", Math.Max(30, Math.Min(44, WinW * .024))); head.Margin = new Thickness(6, 6, 8, 0); content.Children.Add(head);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(head, "page-title");
             if (!string.IsNullOrEmpty(sub)) { var s = T(sub, "Muted", 14.5); s.LineHeight = 22; s.Foreground = new SolidColorBrush(Hex("#D3CAE6")); s.Margin = new Thickness(6, 8, 8, 0); s.MaxWidth = 720; s.HorizontalAlignment = HorizontalAlignment.Left; content.Children.Add(s); }
 
             var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, PanningMode = PanningMode.VerticalOnly };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(sv, "page-scroll");
             // sections: the page's cards (or, in the launcher's settings, its three pages)
             var sections = cards.OfType<FrameworkElement>().Where(c => c.Tag is CardInfo).ToList();
             var strip = new StackPanel { Orientation = Orientation.Horizontal };
@@ -331,6 +333,7 @@ namespace GimzzyLauncher
         public void Note(string kind, string title, string text, string page = null)
         {
             if (indexing) return;
+            if (UiTest) Log.W("uitest note " + kind + " " + title);
             notes.Insert(0, (DateTime.Now, kind, title, text, page));
             if (notes.Count > 40) notes.RemoveAt(notes.Count - 1);
             var panel = (Border)W.FindName("NotesPanel");

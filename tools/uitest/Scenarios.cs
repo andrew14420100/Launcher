@@ -1,0 +1,482 @@
+// The scenarios, in the order a person would meet them: from the first start to an install cut by closing the window.
+// Each one says what it checked; a failure leaves a screenshot and does not stop the ones after it.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows.Automation;
+using static UiTest.Program;
+
+namespace UiTest
+{
+    static class Scenarios
+    {
+        const string Alfa = "collaudo/port-alfa", Beta = "collaudo/port-beta", Lento = "collaudo/lento";
+        static string pkgs, engine, alfa100, gamma;
+        static FakeAsset lento;
+        static readonly DateTime T0 = DateTime.UtcNow.AddDays(-10);
+
+        public static void Prepare(string dir, string engineExe)
+        {
+            pkgs = dir; engine = engineExe;
+            Directory.CreateDirectory(dir);
+            alfa100 = TestPackages.Full(dir, engine, "collaudo-alfa", "Collaudo Alfa", "1.0.0");
+            var a = Hub.Repo(Alfa);
+            a.Releases.Add(Rel("v1.0.0", 0, alfa100));
+            a.Releases.Add(Rel("v1.1.0", 1, TestPackages.Update(dir, "collaudo-alfa", "Collaudo Alfa", "1.0.0", "1.1.0")));
+            // 1.2.0 has both: from 1.0.0 the update package does not fit, so the FULL one is the one to take
+            a.Releases.Add(Rel("v1.2.0", 2, TestPackages.Update(dir, "collaudo-alfa", "Collaudo Alfa", "1.1.0", "1.2.0"), TestPackages.Full(dir, engine, "collaudo-alfa", "Collaudo Alfa", "1.2.0")));
+            Hub.Repo(Beta).Releases.Add(Rel("v1.0.0", 0, TestPackages.Full(dir, engine, "collaudo-beta", "Collaudo Beta", "1.0.0")));
+            lento = FakeAsset.Of(TestPackages.Large(dir, engine, "collaudo-lento", "Collaudo Lento", "1.0.0", 128), 3 << 20);
+            lento.CutOnceAt = lento.Size / 7;
+            Hub.Repo(Lento).Releases.Add(new FakeRelease { Tag = "v1.0.0", Title = "v1.0.0", Published = T0, Assets = { lento } });
+            gamma = TestPackages.Large(dir, engine, "collaudo-gamma", "Collaudo Gamma", "1.0.0", 192);
+        }
+
+        static FakeRelease Rel(string tag, int day, params string[] files)
+        {
+            var r = new FakeRelease { Tag = tag, Title = tag, Published = T0.AddDays(day), Body = "Collaudo " + tag };
+            foreach (var f in files) r.Assets.Add(FakeAsset.Of(f));
+            return r;
+        }
+
+        public static void RunAll()
+        {
+            Scenario("Avvio e inattività", () =>
+            {
+                Start();
+                var s = Measure("dopo l'avvio, inattivo 15 s", 15);
+                Say("CPU a riposo " + s.CpuPct.ToString("0.00") + "% · " + s.PrivateMb.ToString("0") + " MB privati");
+                Check(s.CpuPct < 3, "CPU a riposo sopra il 3%: " + s.CpuPct.ToString("0.00") + "%");
+            });
+            Scenario("Navigazione tra tutte le pagine (4 giri)", Navigation);
+            Scenario("Ricerca nelle impostazioni", Search);
+            Scenario("Importazione di un port da ZIP", ImportZip);
+            Scenario("Repository GitHub associato al port", Associate);
+            Scenario("Aggiornamento di un port con una versione saltata (pacchetto FULL)", UpdateSkipping);
+            Scenario("Installazione da una fonte GitHub, senza ZIP manuale", InstallFromSource);
+            Scenario("Aggiorna tutti: incrementale, prerelease esclusa", UpdateAll);
+            Scenario("Download: un solo download, interruzione e ripresa, pausa, annullamento", DownloadControls);
+            Scenario("Chiusura della finestra durante un'installazione (Attendi)", CloseDuringInstall);
+            Scenario("Cambio del port attivo e ritorno", SwitchPort);
+            Scenario("Testo digitato e posizione di scorrimento dopo un aggiornamento della pagina", KeepState);
+            Scenario("Nessuna ricostruzione delle pagine a riposo, CPU per pagina", IdlePages);
+            Scenario("Errori: server, limite di richieste, repository non valido", Errors);
+            Scenario("Disinstallazione con conferma", Uninstall);
+            Scenario("Ogni pulsante di ogni pagina", EveryButton);
+            Scenario("Chiusura forzata durante un'installazione e ripristino al riavvio", ForcedClose);
+            Scenario("Fine sessione: memoria e risorse", () =>
+            {
+                EnsureRunning();
+                var s = Measure("fine sessione, inattivo 15 s", 15);
+                Say(s.PrivateMb.ToString("0") + " MB privati · CPU " + s.CpuPct.ToString("0.00") + "% · " + s.Handles + " handle · " + s.Gdi + " GDI");
+            });
+        }
+
+        // ---------- helpers ----------
+        static void EnsureRunning()
+        {
+            U.Proc.Refresh();
+            if (U.Proc.HasExited) { Notes.Add("Il launcher era chiuso: riavviato dal collaudo."); Start(); }
+        }
+
+        // A page through its rail item, by a real click; the time until the page is built and its title is there.
+        static double Go(string key)
+        {
+            L.Read();
+            var clock = Stopwatch.StartNew();
+            U.Nav(key);
+            L.WaitFor(l => l == "uitest build " + key, 15, "costruzione della pagina «" + key + "»");
+            Ui.WaitTrue(() => U.ById("page-scroll") != null || key == "home", 10, "contenuto della pagina «" + key + "»");
+            return clock.Elapsed.TotalMilliseconds;
+        }
+
+        static AutomationElement DialogButton(string name, double seconds = 15)
+            => Ui.Wait(() => U.All(ControlType.Button).FirstOrDefault(b => (b.Current.AutomationId ?? "").StartsWith("dialog-") && Ui.Name(b) == name && b.Current.IsEnabled), seconds, "pulsante «" + name + "» del dialogo");
+        static void WaitDialog(string titlePart, double seconds)
+            => L.WaitFor(l => l.StartsWith("uitest dialog ") && l.Contains(titlePart), seconds, "dialogo «" + titlePart + "»");
+        static string WaitToast(string part, double seconds)
+            => L.WaitFor(l => l.StartsWith("uitest toast ") && l.Contains(part), seconds, "messaggio «" + part + "»");
+        static string PortRow(string name) => U.All(ControlType.Button).Select(b => b.Current.HelpText ?? "").FirstOrDefault(h => h.StartsWith(name + " "));
+
+        // ---------- scenarios ----------
+        static void Navigation()
+        {
+            var keys = U.All(ControlType.RadioButton).Select(r => r.Current.AutomationId ?? "").Where(id => id.StartsWith("nav-")).Select(id => id.Substring(4)).ToList();
+            Check(keys.Count >= 10, "voci della barra laterale trovate: " + keys.Count);
+            var times = new Dictionary<string, List<double>>();
+            for (int round = 1; round <= 4; round++)
+            {
+                foreach (var k in keys)
+                {
+                    var ms = Go(k);
+                    if (!times.ContainsKey(k)) times[k] = new List<double>();
+                    times[k].Add(ms);
+                }
+                Go("home");
+                Thread.Sleep(2000);
+                Measure("navigazione, dopo il giro " + round);
+            }
+            var first = Samples[Samples.Count - 3]; var last = Samples[Samples.Count - 1];
+            Say(keys.Count + " pagine");
+            Say("tempi (primo giro / mediana dei successivi, ms): " + string.Join(", ", times.Select(t => t.Key + " " + t.Value[0].ToString("0") + "/" + t.Value.Skip(1).OrderBy(x => x).ElementAt(1).ToString("0"))));
+            Say("memoria privata dal giro 2 al giro 4: " + (last.PrivateMb - first.PrivateMb).ToString("+0.0;-0.0") + " MB");
+            Check(last.PrivateMb - first.PrivateMb < 80, "la memoria cresce di " + (last.PrivateMb - first.PrivateMb).ToString("0") + " MB tra il secondo e il quarto giro delle stesse pagine");
+            var slow = times.Where(t => t.Value.Skip(1).Max() > 3000).Select(t => t.Key).ToList();
+            Check(slow.Count == 0, "pagine oltre 3 s dopo la prima apertura: " + string.Join(", ", slow));
+        }
+
+        static void Search()
+        {
+            Go("home");
+            var box = Ui.Wait(() => U.ById("SearchBox"), 10, "campo di ricerca");
+            U.Click(box);
+            U.Type(box, "risoluzione");
+            Ui.WaitTrue(() => (U.PageTitle() ?? "").StartsWith("Risultati per"), 10, "pagina dei risultati");
+            var scroll = U.ById("page-scroll");
+            var hit = Ui.Wait(() => scroll.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)).Cast<AutomationElement>()
+                .FirstOrDefault(t => (t.Current.Name ?? "").StartsWith("Risoluzione", StringComparison.OrdinalIgnoreCase)), 10, "risultato «Risoluzione…»");
+            Say("trovato «" + hit.Current.Name + "»");
+            U.Click(hit);
+            Ui.WaitTrue(() => { var t = U.PageTitle(); return t != null && !t.StartsWith("Risultati per"); }, 10, "apertura della pagina del risultato");
+            Say("aperta la pagina «" + U.PageTitle() + "»");
+            U.Keys("{ESC}");
+        }
+
+        static void ImportZip()
+        {
+            Go("ports");
+            U.Press("Importa port…");
+            U.ChooseFile(alfa100);
+            WaitDialog("Collaudo Alfa", 90);
+            Say("anteprima: " + U.DialogTitle());
+            U.Press(DialogButton("Installa"));
+            WaitDialog("Port installato", 120);
+            U.Press(DialogButton("Più tardi"));
+            Ui.WaitTrue(() => PortRow("Collaudo Alfa 1.0.0") != null, 20, "riga di Collaudo Alfa 1.0.0 in Gestione port");
+        }
+
+        static void Associate()
+        {
+            Go("ports");
+            U.Press("Repository…", "Collaudo Alfa");
+            WaitDialog("Aggiornamenti di Collaudo Alfa", 10);
+            var box = Ui.Wait(() => U.ById("repo-association"), 10, "campo del repository");
+            U.Click(box); U.Keys("^a"); U.Type(box, Alfa);
+            U.Press(DialogButton("Salva"));
+            WaitToast("da " + Alfa, 10);
+        }
+
+        static void UpdateSkipping()
+        {
+            Go("ports");
+            U.Press("Controlla aggiornamenti");
+            U.Press("Aggiorna", "Collaudo Alfa 1.0.0", 45);
+            WaitDialog("Aggiornare Collaudo Alfa", 10);
+            U.Press(DialogButton("Scarica e installa"));
+            var dl = L.WaitFor(l => l.StartsWith("port download: " + Alfa), 30, "inizio del download");
+            Say(dl.Substring("port download: ".Length));
+            Check(dl.Contains("1.2.0-full.zip"), "da 1.0.0 a 1.2.0 doveva scaricare il pacchetto FULL, invece: " + dl);
+            Ui.WaitTrue(() => PortRow("Collaudo Alfa 1.2.0") != null || U.DialogTitle() != null, 120, "Collaudo Alfa 1.2.0 installato");
+            Check(U.DialogTitle() == null || PortRow("Collaudo Alfa 1.2.0") != null, "invece dell'aggiornamento è comparso il dialogo «" + U.DialogTitle() + "»");
+        }
+
+        static void InstallFromSource()
+        {
+            Go("ports");
+            var box = Ui.Wait(() => U.ById("repo-box"), 10, "campo «Importa un port» › repository");
+            U.Click(box); U.Type(box, Beta); U.Keys("{ENTER}");
+            WaitToast(Beta + " aggiunto alle fonti", 10);
+            U.Press("Controlla aggiornamenti");
+            U.Press("Installa", Beta, 45);
+            WaitDialog("Collaudo Beta", 90);
+            U.Press(DialogButton("Installa"));
+            WaitDialog("Port installato", 120);
+            U.Press(DialogButton("Più tardi"));
+            Go("ports");
+            Ui.WaitTrue(() => PortRow("Collaudo Beta 1.0.0") != null, 20, "riga di Collaudo Beta 1.0.0");
+            Check(U.Button("Repository…", "Collaudo Beta") != null, "Collaudo Beta non risulta nella scheda degli aggiornamenti");
+        }
+
+        static void UpdateAll()
+        {
+            Hub.Repo(Alfa).Releases.Add(Rel("v1.3.0", 3, TestPackages.Update(pkgs, "collaudo-alfa", "Collaudo Alfa", "1.2.0", "1.3.0"), TestPackages.Full(pkgs, engine, "collaudo-alfa", "Collaudo Alfa", "1.3.0")));
+            Hub.Repo(Beta).Releases.Add(Rel("v1.1.0", 3, TestPackages.Full(pkgs, engine, "collaudo-beta", "Collaudo Beta", "1.1.0")));
+            var pre = Rel("v2.0.0-beta.1", 4, TestPackages.Full(pkgs, engine, "collaudo-beta", "Collaudo Beta", "2.0.0-beta.1"));
+            pre.Prerelease = true;
+            Hub.Repo(Beta).Releases.Add(pre);
+            Go("ports");
+            U.Press("Controlla aggiornamenti");
+            U.Press("Aggiorna tutti (2)", null, 45);
+            Check(!U.HasText("Disponibile v2.0.0-beta.1"), "la prerelease è proposta a un port che segue solo le versioni stabili");
+            WaitDialog("Aggiornare 2 port?", 10);
+            U.Press(DialogButton("Aggiorna tutti"));
+            Ui.WaitTrue(() => PortRow("Collaudo Alfa 1.3.0") != null && PortRow("Collaudo Beta 1.1.0") != null || U.DialogTitle() != null, 180, "Collaudo Alfa 1.3.0 e Collaudo Beta 1.1.0 installati");
+            Check(U.DialogTitle() == null, "è comparso il dialogo «" + U.DialogTitle() + "»");
+            var downloads = L.Seen.Where(l => l.StartsWith("port download: ")).ToList();
+            Check(downloads.Any(l => l.Contains("1.3.0-update-from-1.2.0.zip")), "da 1.2.0 a 1.3.0 doveva usare il pacchetto incrementale");
+            Check(!downloads.Any(l => l.Contains("2.0.0-beta.1")), "è stata scaricata la prerelease");
+            Say("scaricati: " + string.Join("; ", downloads.Skip(downloads.Count - 2).Select(l => l.Substring(15))));
+        }
+
+        static string LentoPart() => Directory.GetFiles(Path.Combine(Root, "UserData"), lento.Name + ".part", SearchOption.AllDirectories).FirstOrDefault();
+        static long Size(string f) { try { return f != null && File.Exists(f) ? new FileInfo(f).Length : -1; } catch (IOException) { return -1; } }
+
+        static void DownloadControls()
+        {
+            Go("ports");
+            var box = Ui.Wait(() => U.ById("repo-box"), 10, "campo del repository");
+            U.Click(box); U.Type(box, Lento); U.Keys("{ENTER}");
+            WaitToast(Lento + " aggiunto alle fonti", 10);
+            U.Press("Controlla aggiornamenti");
+            U.Press("Installa", Lento, 45);
+            L.WaitFor(l => l == "uitest build download", 10, "pagina Download");
+            var part = Ui.Wait(LentoPart, 20, "file .part del download");
+            // the connection is cut once: the download goes on from where it was (a request with Range)
+            Ui.WaitTrue(() => Hub.Requests.Any(r => r.Contains(lento.Name) && r.Contains(" Range ")), 90, "ripresa con Range dopo l'interruzione della connessione");
+            Say("ripreso con Range dopo l'interruzione a " + (lento.Size / 7 >> 20) + " MB");
+            // a second download while one is running is refused, with a message
+            Go("ports");
+            U.Press("Installa", Lento, 15);
+            WaitToast("Un download è già in corso", 10);
+            Say("secondo download rifiutato con un messaggio");
+            if (!(U.PageTitle() ?? "").StartsWith("Download")) Go("download");
+            // pause: the file stops growing; resume: it grows again
+            U.Press("Pausa");
+            Thread.Sleep(1500);
+            long a = Size(part); Thread.Sleep(3000); long b = Size(part);
+            Check(b - a <= 256 * 1024, "in pausa il file è cresciuto di " + (b - a) + " byte");
+            U.Press("Riprendi");
+            Thread.Sleep(3000);
+            long c = Size(part);
+            Check(c > b, "dopo Riprendi il file non cresce");
+            Say("pausa: +" + (b - a) + " byte in 3 s · ripresa: +" + ((c - b) >> 10) + " KB in 3 s");
+            Measure("durante un download a 3 MB/s", 5);
+            U.Press("Annulla");
+            WaitDialog("Annullare il download?", 10);
+            U.Press(DialogButton("Annulla il download"));
+            WaitToast("Download annullato", 15);
+            Ui.WaitTrue(() => !File.Exists(part), 10, "eliminazione della parte scaricata");
+        }
+
+        static void CloseDuringInstall()
+        {
+            EnsureRunning();
+            lento.BytesPerSecond = 0;
+            Go("ports");
+            U.Press("Installa", Lento, 15);
+            WaitDialog("Collaudo Lento", 180);
+            U.Press(DialogButton("Installa"));
+            U.RequestClose();
+            WaitDialog("Installazione in corso", 10);
+            Say("alla chiusura: dialogo «Installazione in corso»");
+            Measure("durante l'installazione di 128 MB");
+            U.Press(DialogButton("Attendi"));
+            WaitDialog("Port installato", 180);
+            U.Press(DialogButton("Più tardi"));
+            U.Proc.Refresh();
+            Check(!U.Proc.HasExited, "il launcher si è chiuso");
+            Go("ports");
+            Check(PortRow("Collaudo Lento 1.0.0") != null, "Collaudo Lento non risulta installato");
+        }
+
+        static void SwitchPort()
+        {
+            EnsureRunning();
+            Go("ports");
+            U.Press("Attiva", "Collaudo Alfa");
+            WaitToast("Collaudo Alfa 1.3.0 pronto per giocare", 60);
+            Ui.WaitTrue(() => U.Button("Attiva", "Collaudo Alfa") == null, 10, "Collaudo Alfa in uso");
+            var builtin = Ui.Wait(() => U.All(ControlType.Button).FirstOrDefault(b => Ui.Name(b) == "Attiva" && !(b.Current.HelpText ?? "").StartsWith("Collaudo")), 10, "port incluso nel pacchetto");
+            var name = builtin.Current.HelpText;
+            U.Press(builtin);
+            WaitToast(name + " pronto per giocare", 60);
+            Say("Collaudo Alfa 1.3.0, poi di nuovo " + name);
+        }
+
+        static void KeepState()
+        {
+            EnsureRunning();
+            Go("ports");
+            var box = Ui.Wait(() => U.ById("repo-box"), 10, "campo del repository");
+            const string typed = "collaudo/scritto-a-meta";
+            U.Click(box); U.Type(box, typed);
+            double before = -1;
+            var sv = U.ById("page-scroll");
+            if (sv != null && sv.TryGetCurrentPattern(ScrollPattern.Pattern, out var sp) && ((ScrollPattern)sp).Current.VerticallyScrollable) { U.ScrollTo(60); before = U.ScrollPercent(); }
+            // the page drawn again: its rail item clicked (the focus leaves the field), then a check that ends with a refresh
+            L.Read();
+            U.Nav("ports");
+            L.WaitFor(l => l == "uitest build ports", 10, "aggiornamento della pagina");
+            Thread.Sleep(600);
+            Check(Ui.Value(U.ById("repo-box")) == typed, "il testo digitato non c'è più dopo l'aggiornamento della pagina: «" + Ui.Value(U.ById("repo-box")) + "»");
+            if (before >= 0)
+            {
+                var after = U.ScrollPercent();
+                Check(Math.Abs(after - before) < 3, "posizione di scorrimento " + before.ToString("0") + "% prima, " + after.ToString("0") + "% dopo");
+                Say("scorrimento " + before.ToString("0") + "% conservato");
+            }
+            else Say("pagina non scorrevole a questa risoluzione: scorrimento non verificato");
+            // a refresh the user did not ask for: the update check ending while the text is still there
+            L.Read();
+            var check = U.WaitButton("Controlla aggiornamenti");
+            U.Press(check);
+            L.WaitFor(l => l == "uitest build ports", 30, "aggiornamento della pagina a fine controllo");
+            Thread.Sleep(800);
+            Check(Ui.Value(U.ById("repo-box")) == typed, "il testo digitato non c'è più dopo il controllo degli aggiornamenti");
+            Say("testo conservato dopo due aggiornamenti della pagina");
+            Ui.SetValue(U.ById("repo-box"), "");
+        }
+
+        static void IdlePages()
+        {
+            EnsureRunning();
+            var report = new List<string>();
+            foreach (var k in new[] { "home", "ports", "download", "perf", "updates" })
+            {
+                if (U.ById("nav-" + k) == null) continue;
+                Go(k);
+                Thread.Sleep(2500);
+                L.Read(); int seen = L.Seen.Count;
+                var s = Measure("pagina «" + k + "», inattivo 12 s", 12);
+                L.Read();
+                var builds = L.Seen.Skip(seen).Count(l => l.StartsWith("uitest build "));
+                report.Add(k + " " + s.CpuPct.ToString("0.00") + "% CPU, " + builds + " ricostruzioni");
+                Check(builds == 0, "la pagina «" + k + "» è stata ricostruita " + builds + " volte senza che nulla cambiasse");
+                Check(s.CpuPct < 5, "pagina «" + k + "»: CPU a riposo " + s.CpuPct.ToString("0.00") + "%");
+            }
+            Say(string.Join(" · ", report));
+        }
+
+        static void Errors()
+        {
+            EnsureRunning();
+            Go("ports");
+            var repo = Hub.Repo(Alfa);
+            repo.Status = 500;
+            U.Press("Controlla aggiornamenti");
+            Ui.WaitTrue(() => U.HasText("non letto:"), 90, "messaggio «non letto» per l'errore del server");
+            Say("errore 500: «" + U.Text(t => t.Contains("non letto:")).Current.Name.Split('\n')[0] + "»");
+            repo.Status = 403;
+            U.Press(U.WaitButton("Controlla aggiornamenti", null, 60));
+            Ui.WaitTrue(() => U.HasText("limite di richieste"), 60, "messaggio sul limite di richieste");
+            int reads = repo.Reads;
+            Thread.Sleep(1500);
+            U.Press(U.WaitButton("Controlla aggiornamenti", null, 60));
+            Thread.Sleep(4000);
+            Say("limite di richieste: dopo un nuovo controllo " + (repo.Reads - reads) + " letture del repository");
+            Check(repo.Reads == reads, "con il limite di richieste raggiunto il launcher legge di nuovo il repository");
+            repo.Status = 200;
+            var box = Ui.Wait(() => U.ById("repo-box"), 10, "campo del repository");
+            U.Click(box); U.Type(box, "non è un repository"); U.Keys("{ENTER}");
+            WaitDialog("Repository non valido", 10);
+            U.Press(DialogButton("OK"));
+            Ui.SetValue(U.ById("repo-box"), "");
+        }
+
+        static void Uninstall()
+        {
+            EnsureRunning();
+            Go("ports");
+            U.Press("Disinstalla", "Collaudo Beta");
+            WaitDialog("Rimuovere Collaudo Beta", 10);
+            U.Press(DialogButton("Annulla"));
+            Thread.Sleep(800);
+            Check(PortRow("Collaudo Beta") != null, "Collaudo Beta sparito dopo Annulla");
+            U.Press("Disinstalla", "Collaudo Beta");
+            WaitDialog("Rimuovere Collaudo Beta", 10);
+            U.Press(DialogButton("Rimuovi"));
+            Ui.WaitTrue(() => L.Seen.Any(l => l.StartsWith("uitest toast Collaudo Beta") && l.EndsWith("rimosso")) || U.DialogTitle() != null && U.DialogTitle().EndsWith("rimosso"), 60, "conferma della rimozione");
+            if (U.DialogTitle() != null) { Say("dialogo «" + U.DialogTitle() + "»"); U.Press(DialogButton("OK")); }
+            Ui.WaitTrue(() => PortRow("Collaudo Beta") == null, 15, "riga di Collaudo Beta rimossa");
+        }
+
+        // Every enabled button inside each page, pressed once. Those that leave the launcher or change what the tests
+        // cannot put back (play, remove, reset, open folders and sites, install) are listed as skipped, not pressed.
+        static readonly string[] Skip = { "GIOCA", "Gioca", "Avvia", "Termina", "Arresta", "Disinstalla", "Rimuovi", "Elimina", "Svuota", "Pulisci", "Ripristina", "Reimposta",
+            "Predefinit", "Apri", "Scegli", "Sfoglia", "Importa", "Esporta", "Installa", "Aggiorna", "Applica", "Riavvia", "Scarica", "Segnala", "Copia", "Cambia cartella",
+            "Da cartella", "Attiva", "Usa ", "Annulla l'installazione", "Ricrea", "Compila", "Crea", "Nuovo profilo", "Sostituisci", "Scollega" };
+
+        static void EveryButton()
+        {
+            EnsureRunning();
+            var keys = U.All(ControlType.RadioButton).Select(r => r.Current.AutomationId ?? "").Where(id => id.StartsWith("nav-")).Select(id => id.Substring(4)).ToList();
+            int pressed = 0, skipped = 0; var dialogs = new SortedSet<string>(); var problems = new List<string>();
+            foreach (var k in keys)
+            {
+                Go(k);
+                var scroll = U.ById("page-scroll") ?? U.Window;
+                var list = scroll.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)).Cast<AutomationElement>()
+                    .Where(b => b.Current.IsEnabled).Select(b => (name: Ui.Name(b), help: b.Current.HelpText ?? "")).ToList();
+                var seen = new Dictionary<string, int>();
+                foreach (var (name, help) in list)
+                {
+                    var id = name + "\u0001" + help;
+                    seen.TryGetValue(id, out var nth); seen[id] = nth + 1;
+                    if (string.IsNullOrWhiteSpace(name) || Skip.Any(s => name.StartsWith(s, StringComparison.OrdinalIgnoreCase))) { skipped++; continue; }
+                    var root = U.ById("page-scroll") ?? U.Window;
+                    var b = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)).Cast<AutomationElement>()
+                        .Where(x => Ui.Name(x) == name && (x.Current.HelpText ?? "") == help && x.Current.IsEnabled).Skip(nth).FirstOrDefault();
+                    if (b == null) continue;   // the page changed after an earlier button (a list that grew or shrank)
+                    L.Read(); int mark = L.Seen.Count;
+                    try { U.Press(b); } catch (Exception e) { problems.Add(k + " › " + name + ": " + e.Message); continue; }
+                    pressed++;
+                    Thread.Sleep(700);
+                    if (U.FileDialog() != null) { U.Keys("{ESC}"); Thread.Sleep(400); }
+                    for (int i = 0; i < 3; i++)
+                    {
+                        var t = U.DialogTitle(); if (t == null) break;
+                        dialogs.Add(t);
+                        var close = new[] { "Annulla", "Chiudi", "Indietro", "OK", "Più tardi", "Continua", "No" }.Select(n => U.All(ControlType.Button)
+                            .FirstOrDefault(x => (x.Current.AutomationId ?? "").StartsWith("dialog-") && Ui.Name(x) == n)).FirstOrDefault(x => x != null);
+                        if (close != null) U.Press(close); else U.Keys("{ESC}");
+                        Thread.Sleep(500);
+                    }
+                    L.Read();
+                    var bad = L.Seen.Skip(mark).Where(l => l.StartsWith("ui error") || l.StartsWith("button ") && l.Contains("Exception") || l.StartsWith("page ") && l.Contains("Exception")).ToList();
+                    if (bad.Count > 0) problems.Add(k + " › " + name + ": " + bad[0]);
+                    // a button that opens another page: back to this one for the next
+                    if (L.Seen.Skip(mark).Any(l => l.StartsWith("uitest build ") && l != "uitest build " + k)) Go(k);
+                }
+            }
+            Say(pressed + " pulsanti premuti, " + skipped + " esclusi (avvio del gioco, rimozioni, cartelle e siti esterni, installazioni)");
+            Say(dialogs.Count + " dialoghi aperti e chiusi: " + string.Join("; ", dialogs.Take(30)));
+            Check(problems.Count == 0, string.Join(" | ", problems.Take(5)));
+        }
+
+        static void ForcedClose()
+        {
+            EnsureRunning();
+            Go("ports");
+            U.Press("Importa port…");
+            U.ChooseFile(gamma);
+            WaitDialog("Collaudo Gamma", 180);
+            U.Press(DialogButton("Installa"));
+            U.RequestClose();
+            WaitDialog("Installazione in corso", 10);
+            U.Press(DialogButton("Chiudi comunque"));
+            if (!U.Proc.WaitForExit(30000)) { U.Proc.Kill(); Say("il processo non è uscito entro 30 s: terminato"); }
+            var folders = Directory.GetDirectories(Path.Combine(Root, "ports")).Select(Path.GetFileName).ToList();
+            Say("cartelle in ports dopo la chiusura: " + string.Join(", ", folders));
+            Start();
+            Go("ports");
+            if (U.HasText("Installazione interrotta"))
+            {
+                Say("al riavvio: «Installazione interrotta» proposta per Collaudo Gamma");
+                Check(U.Button("Installa di nuovo", "Collaudo Gamma") != null, "manca «Installa di nuovo» con lo ZIP ancora disponibile");
+                U.Press("Annulla l'installazione", "Collaudo Gamma");
+                WaitDialog("Annullare l'installazione di Collaudo Gamma", 10);
+                U.Press(DialogButton("Annulla l'installazione"));
+                WaitToast("Cartella rimossa", 60);
+                Ui.WaitTrue(() => !U.HasText("Installazione interrotta"), 10, "scheda dell'installazione interrotta chiusa");
+                var left = Directory.GetDirectories(Path.Combine(Root, "ports")).Select(Path.GetFileName).Where(f => f.IndexOf("Gamma", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+                Check(left.Count == 0, "cartelle rimaste: " + string.Join(", ", left));
+                Check(PortRow("Collaudo Gamma") == null, "Collaudo Gamma risulta installato dopo l'annullamento");
+            }
+            else if (PortRow("Collaudo Gamma 1.0.0") != null) Say("l'installazione si era già conclusa prima della chiusura: il port è installato e integro");
+            else throw new UiFailure("Collaudo Gamma non è installato e nessuna installazione interrotta è segnalata");
+        }
+    }
+}

@@ -49,3 +49,23 @@ namespace Launcher.Tests
         }
     }
 }
+
+namespace Launcher.Tests
+{
+    public class TestMirrorTests
+    {
+        [Theory]
+        [InlineData("http://127.0.0.1:8123/", true)]
+        [InlineData("http://localhost:8123/", true)]
+        [InlineData("http://[::1]:8123/", true)]
+        [InlineData("https://127.0.0.1:8123/", false)]
+        [InlineData("http://192.168.1.10:8123/", false)]
+        [InlineData("http://example.com/", false)]
+        [InlineData("http://127.0.0.1.example.com/", false)]
+        [InlineData("http://127.0.0.1:8123/altro/", false)]
+        [InlineData("file:///C:/", false)]
+        [InlineData("", false)]
+        public void Only_a_loopback_origin_is_accepted_for_the_interface_tests(string origin, bool ok)
+            => Assert.Equal(ok, GimzzyLauncher.SelfUpdate.Http.MirrorOf(origin) != null);
+    }
+}

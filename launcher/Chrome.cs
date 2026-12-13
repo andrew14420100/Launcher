@@ -166,6 +166,7 @@ namespace GimzzyLauncher
             root.Children.Add(row);
             rb.Content = root;
             AutomationProps(rb, label);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(rb, "nav-" + key);
             rb.Click += (s, e) => Show(key);
             rb.Checked += (s, e) => { NavLook(it, true); MoveLens(true); };
             rb.Unchecked += (s, e) => NavLook(it, false);

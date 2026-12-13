@@ -1,0 +1,251 @@
+// Collaudo dell'interfaccia del launcher installato, su Windows: lo avvia con --uitest contro una copia locale di
+// GitHub, lo usa come una persona (mouse, tastiera, UI Automation) e scrive un report con l'esito di ogni scenario,
+// le misure di memoria e CPU e una schermata per ogni scenario non riuscito.
+//
+//   UiTest.exe <cartella del launcher installato> <cartella del report>
+//
+// Esce con 0 se tutti gli scenari sono riusciti, 1 altrimenti, 2 se non è stato possibile avviare il collaudo.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+
+namespace UiTest
+{
+    // The launcher's log read from where the last look stopped: every page built, toast, dialog and note of a
+    // --uitest run is written there, so a scenario can tell what happened and not only what is on the screen.
+    sealed class LogTail
+    {
+        readonly string file;
+        long pos;
+        public readonly List<string> Seen = new List<string>();
+        public LogTail(string file) { this.file = file; }
+
+        public List<string> Read()
+        {
+            var fresh = new List<string>();
+            try
+            {
+                if (!File.Exists(file)) return fresh;
+                using (var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    if (s.Length < pos) pos = 0;   // rotated
+                    s.Position = pos;
+                    using (var r = new StreamReader(s, new UTF8Encoding(false)))
+                    {
+                        var text = r.ReadToEnd();
+                        int end = text.LastIndexOf('\n');
+                        if (end < 0) return fresh;
+                        pos += new UTF8Encoding(false).GetByteCount(text.Substring(0, end + 1));
+                        foreach (var l in text.Substring(0, end + 1).Split('\n'))
+                        {
+                            var line = l.TrimEnd('\r');
+                            if (line.Length == 0) continue;
+                            var msg = line.Length > 21 ? line.Substring(21) : line;
+                            fresh.Add(msg); Seen.Add(msg);
+                        }
+                    }
+                }
+            }
+            catch (IOException) { }
+            return fresh;
+        }
+
+        public void Skip() => Read();
+
+        public string WaitFor(Func<string, bool> match, double seconds, string what)
+        {
+            var until = DateTime.Now.AddSeconds(seconds);
+            while (DateTime.Now < until)
+            {
+                var hit = Read().FirstOrDefault(match);
+                if (hit != null) return hit;
+                Thread.Sleep(150);
+            }
+            throw new UiFailure("Non comparso nel log entro " + seconds + " s: " + what);
+        }
+    }
+
+    sealed class Sample
+    {
+        public string When;
+        public double WorkingMb, PrivateMb, CpuPct;
+        public int Handles, Threads, Gdi, User;
+    }
+
+    static class Program
+    {
+        public static string Root, Out, Exe, LogFile;
+        public static FakeGitHub Hub;
+        public static readonly List<(string name, bool ok, string detail, double seconds)> Results = new List<(string, bool, string, double)>();
+        public static readonly List<string> Notes = new List<string>();
+        public static readonly List<Sample> Samples = new List<Sample>();
+        public static Ui U;
+        public static LogTail L;
+
+        static int Main(string[] args)
+        {
+            if (args.Length < 2) { Console.Error.WriteLine("uso: UiTest.exe <cartella del launcher> <cartella del report>"); return 2; }
+            Root = Path.GetFullPath(args[0]); Out = Path.GetFullPath(args[1]);
+            Exe = Path.Combine(Root, "GIMZZY Launcher.exe");
+            LogFile = Path.Combine(Root, "UserData", "logs", "launcher.log");
+            if (!File.Exists(Exe)) { Console.Error.WriteLine("Launcher non trovato: " + Exe); return 2; }
+            var engine = Path.Combine(Root, "bin", "larp.exe");
+            if (!File.Exists(engine)) { Console.Error.WriteLine("Motore non trovato: " + engine); return 2; }
+            Directory.CreateDirectory(Out);
+            Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+
+            using (Hub = new FakeGitHub())
+            {
+                Scenarios.Prepare(Path.Combine(Out, "pacchetti"), engine);
+                Console.WriteLine("GitHub di collaudo su " + Hub.Origin);
+                try { Scenarios.RunAll(); }
+                catch (Exception e) { Results.Add(("Esecuzione del collaudo", false, e.ToString(), 0)); }
+                finally { Stop(); }
+            }
+            Write();
+            int failed = Results.Count(r => !r.ok);
+            Console.WriteLine(Results.Count - failed + " scenari riusciti, " + failed + " non riusciti");
+            return failed == 0 ? 0 : 1;
+        }
+
+        // ---------- the launcher process ----------
+        public static Process Start()
+        {
+            L = new LogTail(LogFile); L.Skip();
+            var p = Process.Start(new ProcessStartInfo(Exe, "--uitest " + Hub.Origin) { WorkingDirectory = Root, UseShellExecute = false });
+            U = new Ui(p);
+            var clock = Stopwatch.StartNew();
+            var ready = L.WaitFor(l => l.StartsWith("ui ready in "), 90, "«ui ready» (avvio dell'interfaccia)");
+            U.Attach(30);
+            Notes.Add("Avvio: " + ready + " · finestra pronta per UI Automation dopo " + clock.Elapsed.TotalSeconds.ToString("0.0") + " s");
+            U.Maximize();
+            DismissStartupDialogs();
+            return p;
+        }
+
+        // A dialog the launcher opens by itself at start (a note, a recovery) is read into the report and closed.
+        public static void DismissStartupDialogs()
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                Thread.Sleep(600);
+                var t = U.DialogTitle();
+                if (t == null) return;
+                Notes.Add("Dialogo all'avvio: «" + t + "»");
+                var close = U.ById("dialog-GhostButton") ?? U.ById("dialog-BaseButton") ?? U.ById("dialog-PrimaryButton");
+                if (close == null) return;
+                U.Press(close);
+            }
+        }
+
+        public static void Stop()
+        {
+            if (U == null) return;
+            try
+            {
+                U.Proc.Refresh();
+                if (!U.Proc.HasExited)
+                {
+                    try { U.RequestClose(); } catch (Exception) { }
+                    if (!U.Proc.WaitForExit(15000))
+                    {
+                        // a dialog asked to confirm the close: the test leaves nothing running behind it
+                        try { var b = U.Button("Chiudi comunque") ?? U.Button("Chiudi il launcher"); if (b != null) U.Press(b); } catch (Exception) { }
+                        if (!U.Proc.WaitForExit(10000)) { U.Proc.Kill(); Notes.Add("Il launcher non si è chiuso entro 25 s: terminato dal collaudo."); }
+                    }
+                }
+            }
+            catch (Exception e) { Notes.Add("Chiusura: " + e.Message); }
+        }
+
+        // ---------- one scenario ----------
+        public static void Scenario(string name, Action body)
+        {
+            Console.WriteLine("» " + name);
+            var clock = Stopwatch.StartNew();
+            try
+            {
+                if (U != null) { U.Proc.Refresh(); if (U.Proc.HasExited) throw new UiFailure("Il launcher non è in esecuzione (codice " + U.Proc.ExitCode + ")"); }
+                body();
+                Errors(name);
+                Results.Add((name, true, Detail, clock.Elapsed.TotalSeconds));
+                Console.WriteLine("  ok " + Detail);
+            }
+            catch (Exception e)
+            {
+                var file = "fallito-" + (Results.Count + 1).ToString("00") + ".png";
+                U?.Screenshot(Path.Combine(Out, file));
+                var msg = (e is UiFailure ? e.Message : e.GetType().Name + ": " + e.Message) + (Detail.Length > 0 ? " · " + Detail : "") + " · schermata " + file;
+                Results.Add((name, false, msg, clock.Elapsed.TotalSeconds));
+                Console.WriteLine("  NON RIUSCITO " + msg);
+                // a dialog left open would make every next scenario fail for the same reason
+                try { for (int i = 0; i < 3 && U?.DialogTitle() != null; i++) U.Press(U.ById("dialog-GhostButton") ?? U.ById("dialog-BaseButton") ?? U.ById("dialog-PrimaryButton")); } catch (Exception) { }
+            }
+            Detail = "";
+        }
+        public static string Detail = "";
+        public static void Say(string what) => Detail += (Detail.Length > 0 ? " · " : "") + what;
+        public static void Check(bool ok, string what) { if (!ok) throw new UiFailure(what); }
+
+        // An exception the launcher caught in a page or a button is a failure of the scenario that caused it.
+        static void Errors(string name)
+        {
+            L.Read();
+            var bad = L.Seen.Skip(errorsSeen).Where(l => l.StartsWith("ui error") || l.StartsWith("button ") && l.Contains("Exception") || l.StartsWith("unhandled")).ToList();
+            errorsSeen = L.Seen.Count;
+            if (bad.Count > 0) throw new UiFailure("Errori nel log del launcher: " + string.Join(" | ", bad.Take(3)));
+        }
+        static int errorsSeen;
+
+        // ---------- measures ----------
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetGuiResources(IntPtr process, int flags);
+
+        public static Sample Measure(string when, double cpuSeconds = 0)
+        {
+            var p = U.Proc; p.Refresh();
+            double pct = 0;
+            if (cpuSeconds > 0)
+            {
+                var t0 = p.TotalProcessorTime; var c = Stopwatch.StartNew();
+                Thread.Sleep((int)(cpuSeconds * 1000));
+                p.Refresh();
+                pct = (p.TotalProcessorTime - t0).TotalMilliseconds / c.Elapsed.TotalMilliseconds / Environment.ProcessorCount * 100;
+            }
+            var s = new Sample { When = when, WorkingMb = p.WorkingSet64 / 1048576.0, PrivateMb = p.PrivateMemorySize64 / 1048576.0, CpuPct = pct,
+                Handles = p.HandleCount, Threads = p.Threads.Count, Gdi = GetGuiResources(p.Handle, 0), User = GetGuiResources(p.Handle, 1) };
+            Samples.Add(s);
+            return s;
+        }
+
+        // ---------- report ----------
+        static void Write()
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("Collaudo dell'interfaccia (UI Automation) · " + DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
+            sb.AppendLine("Launcher: " + Exe + " · " + FileVersionInfo.GetVersionInfo(Exe).ProductVersion);
+            sb.AppendLine("Schermo: " + System.Windows.Forms.Screen.PrimaryScreen.Bounds.Size + " · processori logici: " + Environment.ProcessorCount);
+            sb.AppendLine("Rete: solo la copia locale di GitHub del collaudo (" + Hub.Origin + "); nessun pacchetto di terzi.");
+            sb.AppendLine();
+            foreach (var r in Results) sb.AppendLine((r.ok ? "OK    " : "FALLITO ") + r.name + " (" + r.seconds.ToString("0.0") + " s)" + (r.detail.Length > 0 ? "\n        " + r.detail : ""));
+            sb.AppendLine();
+            sb.AppendLine("Memoria, CPU e risorse del processo");
+            sb.AppendLine("  momento                                              working set   privata   CPU    handle  thread  GDI  USER");
+            foreach (var s in Samples)
+                sb.AppendLine("  " + s.When.PadRight(52) + s.WorkingMb.ToString("0.0").PadLeft(9) + " MB" + s.PrivateMb.ToString("0.0").PadLeft(7) + " MB" +
+                    (s.CpuPct > 0 || s.When.Contains("inattivo") ? s.CpuPct.ToString("0.00").PadLeft(6) + "%" : "      -") +
+                    s.Handles.ToString().PadLeft(8) + s.Threads.ToString().PadLeft(8) + s.Gdi.ToString().PadLeft(5) + s.User.ToString().PadLeft(6));
+            sb.AppendLine();
+            sb.AppendLine("Note");
+            foreach (var n in Notes) sb.AppendLine("  " + n);
+            sb.AppendLine();
+            sb.AppendLine("Richieste alla copia di GitHub: " + Hub.Requests.Count);
+            File.WriteAllText(Path.Combine(Out, "collaudo-ui.txt"), sb.ToString(), new UTF8Encoding(false));
+            Console.WriteLine(sb.ToString());
+        }
+    }
+}
