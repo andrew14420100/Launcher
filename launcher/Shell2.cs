@@ -30,7 +30,7 @@ namespace GimzzyLauncher
         {
             { "graphics", new[] { "play", "cache", "diag" } }, { "input", new[] { "fixes", "play" } }, { "play", new[] { "graphics", "saves", "cache" } },
             { "updates", new[] { "fixes", "files", "about" } }, { "files", new[] { "saves", "updates", "diag" } }, { "fixes", new[] { "updates", "files", "input" } },
-            { "cache", new[] { "graphics", "files" } }, { "saves", new[] { "files", "play" } }, { "diag", new[] { "files", "cache", "updates" } }, { "perf", new[] { "graphics", "diag" } }, { "download", new[] { "updates", "files" } },
+            { "cache", new[] { "graphics", "files" } }, { "saves", new[] { "files", "play" } }, { "diag", new[] { "files", "cache", "updates" } }, { "perf", new[] { "graphics", "diag" } }, { "download", new[] { "ports", "updates" } }, { "ports", new[] { "download", "saves", "updates" } },
             { "general", new[] { "custom", "updates" } }, { "custom", new[] { "general", "about" } }, { "about", new[] { "general", "updates" } },
         };
 

@@ -41,7 +41,7 @@ namespace GimzzyLauncher
 
         void DownloadRelease(string repo, GhRelease rel, GhAsset asset, string forPort)
         {
-            if (portDl != null) { Toast("Un download è già in corso: attendi che finisca o annullalo", "info"); Show("downloads"); return; }
+            if (portDl != null) { Toast("Un download è già in corso: attendi che finisca o annullalo", "info"); Show("download"); return; }
             string path;
             try { path = PortSources.DownloadPath(P.Root, repo, asset.Name); }
             catch (ArgumentException e) { Error("Download non avviato", e.Message); return; }
@@ -58,7 +58,7 @@ namespace GimzzyLauncher
             var dl = new PortDownload { Repo = repo, Tag = rel.Tag, Asset = asset.Name, File = path, ForPort = forPort, Size = asset.Size, Published = asset.Sha256 };
             portDl = dl;
             Log.W("port download: " + repo + " " + rel.Tag + " " + asset.Name + " (" + asset.Size + " bytes" + (have > 0 ? ", resuming at " + have : "") + ")");
-            Show("downloads");
+            Show("download");
             Task.Run(async () =>
             {
                 dl.Phase = have > 0 ? "Ripresa del download" : "Download";

@@ -39,7 +39,7 @@ namespace GimzzyLauncher
         static readonly (string key, string glyph, string label, string group)[] Pages =
         {
             ("home", "\ue80f", "Home", "GIOCO"), ("graphics", "\ue7f4", "Grafica", "GIOCO"), ("input", "\ue7fc", "Controlli", "GIOCO"), ("play", "\ue768", "Avvio e audio", "GIOCO"),
-            ("updates", "\ue895", "Aggiornamenti", "GESTIONE"), ("download", "\ue896", "Download", "GESTIONE"), ("files", "\ue8b7", "Motore e file", "GESTIONE"), ("fixes", "\ue90f", "Fix e miglioramenti", "GESTIONE"),
+            ("updates", "\ue895", "Aggiornamenti", "GESTIONE"), ("ports", "\ue7b8", "Gestione port", "GESTIONE"), ("download", "\ue896", "Download", "GESTIONE"), ("files", "\ue8b7", "Motore e file", "GESTIONE"), ("fixes", "\ue90f", "Fix e miglioramenti", "GESTIONE"),
             ("cache", "\ue81e", "Shader e cache", "GESTIONE"), ("saves", "\ue74e", "Salvataggi", "GESTIONE"),
             ("perf", "\ue9d9", "Prestazioni e hardware", "SISTEMA"), ("diag", "\ue9d9", "Diagnostica e riparazione", "SISTEMA"), ("general", "\ue713", "Impostazioni del launcher", "SISTEMA"),
             ("custom", "\ue771", "Personalizzazione", null), ("about", "\ue946", "Informazioni", null),
@@ -114,6 +114,7 @@ namespace GimzzyLauncher
             Show("home"); StartPart("home");
             // the first layout pass, apart from drawing: tells the measure which of the two the first frame waits on
             EventHandler laidOut = null; laidOut = (s, e) => { W.LayoutUpdated -= laidOut; if (splash) StartPart("layout"); }; W.LayoutUpdated += laidOut;
+            EnableDrop();
             if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in Motore e file", Game.Ok ? "ok" : "warn");
             Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "diag" || current == "graphics" || current == "input" || current == "perf") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
             W.ContentRendered += (s, e) => { if (!splash) return; StartPart("render and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + ")"); LauncherUpdatesStartup(); AutoUpdateCheck(); FixStartup();
@@ -170,6 +171,7 @@ namespace GimzzyLauncher
                 case "diag": return DiagPage();
                 case "perf": return PerfPage();
                 case "download": return DownloadPage();
+                case "ports": return PortsPage();
                 case "saves": return SavesPage();
                 case "fixes": return FixPage();
                 case "custom": return CustomPage();
@@ -989,7 +991,7 @@ namespace GimzzyLauncher
             }
             var back = Card("Backup e ripristino del motore", "Copie del motore di " + (P.Port?.Name ?? "GIMZZY") + " e dei file del pacchetto che un aggiornamento ha sostituito.", bl,
                 Buttons(Btn("Crea backup ora", () => Bg(() => Updater.Backup("manuale"), d => { Toast("Backup creato"); Show("updates"); }), false, ""), Btn("Apri cartella backup", () => Open(P.Backups), false, "")));
-            return PageOf("Aggiornamenti", "Il launcher si aggiorna da GitHub, da solo. I port si installano e si aggiornano dal loro ZIP originale, uno accanto all'altro.", LauncherTrack(), LauncherCard(), PortsCard(), EngineCard(source, prog, result), back);
+            return PageOf("Aggiornamenti", "Il launcher si aggiorna da GitHub, da solo. I port si installano e si aggiornano dal loro ZIP originale, uno accanto all'altro.", LauncherTrack(), LauncherCard(), PortsSummaryCard(), EngineCard(source, prog, result), back);
         }
 
         // ---------- DIAGNOSTICA ----------

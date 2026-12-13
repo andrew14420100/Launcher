@@ -40,7 +40,7 @@ namespace GimzzyLauncher
                     Note("info", "Impostazioni di " + reg.Active.Display, "Grafica, audio, controlli e opzioni di avvio partono dai valori predefiniti di questo motore" +
                         (backup != null ? ". Le precedenti sono in UserData\\backups\\impostazioni-motore\\" + Path.GetFileName(backup) + "." : "."), "graphics");
             }
-            catch (Exception e) { Log.W("engine settings reset: " + e); Error("Impostazioni del motore non preparate", e.Message + "\n\nIl port è stato scelto, ma le impostazioni del motore precedente sono rimaste: riprova dalla pagina Aggiornamenti."); }
+            catch (Exception e) { Log.W("engine settings reset: " + e); Error("Impostazioni del motore non preparate", e.Message + "\n\nIl port è stato scelto, ma le impostazioni del motore precedente sono rimaste: riprova da Gestione port."); }
         }
 
         void SwitchPort(string id)
@@ -67,33 +67,18 @@ namespace GimzzyLauncher
             {
                 P.Ports.MarkVerified(p, r.ok, r.note);
                 Log.W("port " + p.Id + " probe: " + r.ok + " " + r.note);
-                if (!r.ok) Note("warn", p.Display + " non risponde", "Il motore non si avvia: " + r.note + ". Reinstalla lo ZIP del port o scegline un altro.", "updates");
-                if (current == "updates" || current == "play") Show(current);
+                if (!r.ok) Note("warn", p.Display + " non risponde", "Il motore non si avvia: " + r.note + ". Reinstalla lo ZIP del port o scegline un altro.", "ports");
+                if (current == "updates" || current == "play" || current == "ports") Show(current);
             }, e => Log.W("probe: " + e.Message));
         }
 
-        // ---------- the list ----------
-        Border PortsCard()
+        // Aggiornamenti: the ports are managed in their own page; here only which one is in use, next to the launcher's update
+        Border PortsSummaryCard()
         {
-            var reg = P.Ports;
-            var items = new List<UIElement>();
-            if (reg.State.Ports.Count == 0)
-                items.Add(T("Nessun port installato. Importa lo ZIP di un port (GIMZZY, LARP, LarpCity o un altro): il launcher ne riconosce nome, versione ed eseguibile.", "Muted"));
-            foreach (var p in reg.State.Ports)
-            {
-                var pp = p; bool active = reg.Active == p;
-                var where = p.Builtin ? "bin\\ del pacchetto" : p.Root + "\\bin";
-                var help = (active ? "In uso · " : "") + PortState(p) + "\n" + p.Engine + " in " + where + (p.Source != null ? " · da " + p.Source : "");
-                var acts = new List<UIElement>();
-                if (!active) acts.Add(Btn("Usa", () => SwitchPort(pp.Id), true));
-                acts.Add(Btn("Aggiorna da ZIP…", () => InstallFromFile(pp.Id)));
-                if (!p.Verified && p.Contract == Contract.Larp) acts.Add(Btn("Verifica", () => VerifySoon(pp)));
-                if (!p.Builtin) acts.Add(Btn("Rimuovi", () => RemovePort(pp)));
-                items.Add(Row(p.Display, help, Buttons(acts.ToArray())));
-            }
-            items.Add(Row("Importa un port", "Scegli lo ZIP così come l'hai scaricato. Lo SHA-256 lo calcola il launcher; se il pacchetto è un aggiornamento di un port già installato lo riconosce, altrimenti lo installa accanto agli altri.",
-                Btn("Importa da ZIP…", () => InstallFromFile(null), true)));
-            return Card("Port installati", "Il gioco parte con il port in uso. Cambiandolo, le impostazioni del motore ripartono dai valori predefiniti del port scelto: salvataggi, preferenze del launcher e shader compilati restano.", items.ToArray());
+            var reg = P.Ports; var a = reg.Active;
+            var help = a == null ? "Nessun port installato." : "In uso: " + a.Display + " · " + PortState(a) + (reg.State.Ports.Count > 1 ? " · " + reg.State.Ports.Count + " port installati" : "");
+            return Card("Port", "Gli aggiornamenti dei port sono separati da quelli del launcher: si installano dal loro ZIP o dalla loro release.",
+                Row(a?.Display ?? "Port", help, Buttons(Btn("Gestione port", () => Show("ports"), true), Btn("Aggiorna da ZIP…", () => InstallFromFile(a?.Id)))));
         }
 
         // Gioca: which port starts the game.

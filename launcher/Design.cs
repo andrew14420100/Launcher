@@ -373,7 +373,7 @@ namespace GimzzyLauncher
         // =====================================================================================================
         TextBox searchBox; DispatcherTimer searchTimer; string searchBack; bool indexing;
         List<(string page, string label, string help, bool card)> searchIndex; DateTime searchIndexAt;
-        static readonly string[] SearchPages = { "play", "graphics", "input", "files", "saves", "fixes", "custom", "cache", "updates", "download", "perf", "diag", "general", "about" };
+        static readonly string[] SearchPages = { "play", "graphics", "input", "files", "saves", "fixes", "custom", "cache", "updates", "ports", "download", "perf", "diag", "general", "about" };
         void SetupSearch()
         {
             searchBox = (TextBox)W.FindName("SearchBox"); var hint = (TextBlock)W.FindName("SearchHint");

@@ -62,7 +62,7 @@ namespace GimzzyLauncher
         {
             switch (key)
             {
-                case "updates": case "download": case "files": case "fixes": case "cache": case "saves": return "gestione";
+                case "updates": case "ports": case "download": case "files": case "fixes": case "cache": case "saves": return "gestione";
                 case "perf": case "diag": case "general": return "sistema";
                 default: return "gioco";
             }

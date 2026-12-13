@@ -23,7 +23,7 @@ namespace GimzzyLauncher
         // page keys of this launcher -> the design's icon names
         static readonly Dictionary<string, string> NavIcon = new Dictionary<string, string>
         {
-            ["home"] = "home", ["graphics"] = "grafica", ["input"] = "controlli", ["play"] = "avvio", ["updates"] = "aggiornamenti", ["download"] = "download",
+            ["home"] = "home", ["graphics"] = "grafica", ["input"] = "controlli", ["play"] = "avvio", ["updates"] = "aggiornamenti", ["download"] = "download", ["ports"] = "porte",
             ["files"] = "motore", ["fixes"] = "fix", ["cache"] = "shader", ["saves"] = "salvataggi", ["perf"] = "hardware", ["diag"] = "diagnostica", ["general"] = "impostazioni",
         };
 

@@ -28,6 +28,7 @@ namespace GimzzyLauncher
             ["warn"] = "M12 7v6M12 17h.01",
             ["wait"] = "M12 12h.01",
             ["download"] = "M12 3.5v10M8 9.5l4 4 4-4M4 15.5v3.5h16v-3.5M7 15.5h.01",
+            ["porte"] = "M3.5 5h7v6h-7zM13.5 5h7v6h-7zM3.5 13h7v6h-7zM13.5 13h7v6h-7z",
             ["check"] = "M5 12.5l4.5 4.5L19 7.5",
             ["x"] = "M6 6l12 12M18 6 6 18",
             ["pause"] = "M8 5v14M16 5v14",
@@ -55,6 +56,7 @@ namespace GimzzyLauncher
             ["diagnostica"] = "M3 12h4l2.5-6 4 12 2.5-6H21v8H3z",
             ["impostazioni"] = "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
             ["download"] = "M4 15.5h16V19H4z",
+            ["porte"] = "M3.5 5h7v6h-7z",
         };
         public static readonly Dictionary<string, string> Section = new Dictionary<string, string>
         {
