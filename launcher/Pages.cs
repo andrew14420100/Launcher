@@ -1,4 +1,4 @@
-// GIMZZY Launcher (unofficial) - the sections added in 1.1: Salvataggi, Personalizzazione, Gestione Fix, Informazioni,
+﻿// GIMZZY Launcher (unofficial) - the sections added in 1.1: Salvataggi, Personalizzazione, Gestione Fix, Informazioni,
 // plus the look (backgrounds, skyline, splash, branding) and the fix system's hooks (new engine at start, pending installs).
 using System;
 using System.Collections.Generic;
@@ -500,20 +500,15 @@ namespace GimzzyLauncher
                     ("Annulla", false, null));
             });
         }
+        // A name to type, in the same dialog as every other question: Invio confirms, Esc closes.
         void Prompt(string title, string text, string def, Action<string> ok)
         {
-            CloseDialog();
-            var box = new TextBox { Text = def, Width = 460, Margin = new Thickness(0, 4, 0, 18) };
-            var overlay = new Border { Background = new SolidColorBrush(Color.FromArgb(0xB0, 5, 2, 12)) };
-            var card = new Border { Style = (Style)W.FindResource("Card"), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(28), Background = new SolidColorBrush(Color.FromRgb(0x1A, 0x10, 0x2C)) };
-            var sp = new StackPanel(); sp.Children.Add(T(title, "H2", 21)); sp.Children.Add(T(text, "Body")); sp.Children.Add(box);
-            var bp = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-            var go = Btn("OK", () => { var v = box.Text; CloseDialog(); try { ok(v); } catch (Exception e) { Error("Operazione non riuscita", e.Message); } }, true);
-            var no = Btn("Annulla", CloseDialog); no.Margin = new Thickness(10, 0, 0, 0); go.Margin = new Thickness(10, 0, 0, 0);
-            bp.Children.Add(no); bp.Children.Add(go); sp.Children.Add(bp); card.Child = sp; overlay.Child = card;
-            Grid.SetColumnSpan(overlay, 2); rootGrid.Children.Add(overlay); dialog = overlay;
+            var box = new TextBox { Text = def, MinWidth = 420, Margin = new Thickness(0, 8, 0, 0) };
+            Action go = () => { var v = box.Text; CloseDialog(); try { ok(v); } catch (Exception e) { Error("Operazione non riuscita", e.Message); } };
+            var sp = new StackPanel(); sp.Children.Add(T(text, "Body")); sp.Children.Add(box);
             box.Loaded += (s, e) => { box.Focus(); box.SelectAll(); };
-            box.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) go.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); };
+            box.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; go(); } };
+            ShowDialog(title, null, sp, 560, ("OK", "PrimaryButton", () => { try { ok(box.Text); } catch (Exception e) { Error("Operazione non riuscita", e.Message); } }), ("Annulla", "GhostButton", null));
         }
 
         // ---------- PERSONALIZZAZIONE ----------

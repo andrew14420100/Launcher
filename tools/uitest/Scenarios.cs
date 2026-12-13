@@ -213,6 +213,7 @@ namespace UiTest
             Check(!U.HasText("Disponibile v2.0.0-beta.1"), "la prerelease è proposta a un port che segue solo le versioni stabili");
             WaitDialog("Aggiornare 2 port?", 10);
             U.Press(DialogButton("Aggiorna tutti"));
+            Ui.WaitTrue(() => U.DialogTitle() == null, 5, "chiusura del dialogo di conferma");
             Ui.WaitTrue(() => PortRow("Collaudo Alfa 1.3.0") != null && PortRow("Collaudo Beta 1.1.0") != null || U.DialogTitle() != null, 180, "Collaudo Alfa 1.3.0 e Collaudo Beta 1.1.0 installati");
             Check(U.DialogTitle() == null, "è comparso il dialogo «" + U.DialogTitle() + "»");
             var downloads = L.Seen.Where(l => l.StartsWith("port download: ")).ToList();

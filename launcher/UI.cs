@@ -130,7 +130,7 @@ namespace GimzzyLauncher
             EnableDrop();
             if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Indica la cartella del gioco", Game.Ok ? "ok" : "warn");
             Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "diag" || current == "graphics" || current == "input" || current == "perf") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
-            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("render and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + ")"); RecoverInterruptedInstalls(); LauncherUpdatesStartup(); PortUpdatesStartup(); AutoUpdateCheck(); FixStartup();
+            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("render and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + ")"); RecoverInterruptedInstalls(); LauncherUpdatesStartup(); PortUpdatesStartup(); AutoUpdateCheck(); FixStartup(); if (UiTest) WatchAnimations();
                 // a power plan left switched by a session the launcher did not see end goes back now
                 if (!string.IsNullOrEmpty(Cfg["boost_power_restore", ""])) Bg(() => Runner.EngineAlreadyRunning(), running => { if (!running && !Run.Running) { var r = Booster.End(Cfg); if (r != null) Log.W("game booster at start: " + r); } });
             };
@@ -210,6 +210,27 @@ namespace GimzzyLauncher
             try { page = Build(current); } catch (Exception e) { Log.W("page " + current + ": " + e); return; }
             pageHost.Children.Clear(); pageHost.Children.Add(page);
         }
+        // --uitest: the elements with an animation running, written when the set changes, so the CPU the tests measure at
+        // rest can be put down to what keeps the window redrawing
+        void WatchAnimations()
+        {
+            string last = null;
+            var t = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(5) };
+            t.Tick += (s, e) =>
+            {
+                var now = string.Join(", ", Descendants(W).OfType<UIElement>().Where(x => x.HasAnimatedProperties).Select(x =>
+                {
+                    var name = x is FrameworkElement f && !string.IsNullOrEmpty(f.Name) ? "#" + f.Name : "";
+                    var parent = VisualTreeHelper.GetParent(x) as FrameworkElement;
+                    return x.GetType().Name + name + (parent != null ? " in " + parent.GetType().Name + (string.IsNullOrEmpty(parent.Name) ? "" : "#" + parent.Name) : "");
+                }).GroupBy(d => d).Select(g => g.Key + (g.Count() > 1 ? " ×" + g.Count() : "")));
+                if (now == last) return;
+                last = now;
+                Log.W("uitest animated " + current + ": " + (now.Length == 0 ? "nessuno" : now));
+            };
+            t.Start();
+        }
+
         // --uitest: every page built is written to the log, so the tests can tell a refresh from a needless rebuild
         public static bool UiTest;
         UIElement Build(string key)

@@ -256,7 +256,12 @@ namespace UiTest
                 Handles = p.HandleCount, Threads = p.Threads.Count, Gdi = GetGuiResources(p.Handle, 0), User = GetGuiResources(p.Handle, 1) };
             L.Read();
             var work = L.Seen.Skip(mark).Where(l => l.StartsWith("uitest bg ") || l.StartsWith("uitest build ")).Select(l => l.Substring(7)).ToList();
-            if (cpuSeconds > 0) s.Work = work.Count == 0 ? "nessun lavoro in corso" : string.Join(", ", work.Take(8)) + (work.Count > 8 ? " (+" + (work.Count - 8) + ")" : "");
+            if (cpuSeconds > 0)
+            {
+                s.Work = work.Count == 0 ? "nessun lavoro in corso" : string.Join(", ", work.Take(8)) + (work.Count > 8 ? " (+" + (work.Count - 8) + ")" : "");
+                var anim = L.Seen.LastOrDefault(l => l.StartsWith("uitest animated "));
+                if (anim != null) s.Work += " · animazioni (" + anim.Substring(16) + ")";
+            }
             Samples.Add(s);
             return s;
         }
