@@ -44,6 +44,7 @@ namespace GimzzyLauncher.Porting
         [DataMember(Name = "aliases")] public List<string> Aliases = new List<string>();        // names the family goes by: labels only
         [DataMember(Name = "priority")] public int Priority;
         [DataMember(Name = "note")] public string Note;
+        [DataMember(Name = "runtime")] public RuntimeSpec Runtime;                                // how it starts, its paths and steps
         public string Origin;                                                                     // "integrato" or the file it came from
         // a profile with nothing to check inside the package is a family label, never a match
         public bool Structural => (Engines?.Count ?? 0) > 0 && ((Files?.Count ?? 0) + (Markers?.Count ?? 0) + (EnvAny?.Count ?? 0)) > 0;
@@ -69,6 +70,7 @@ namespace GimzzyLauncher.Porting
         [DataMember(Name = "delete")] public List<string> Delete = new List<string>();
         [DataMember(Name = "changelog")] public string Changelog;
         [DataMember(Name = "homepage")] public string Homepage;
+        [DataMember(Name = "runtime")] public RuntimeSpec Runtime;
         public string Path;                                          // where it was in the archive
         public bool IsUpdate => string.Equals(Type, "update", StringComparison.OrdinalIgnoreCase);
     }
@@ -141,6 +143,8 @@ namespace GimzzyLauncher.Porting
                 if (string.IsNullOrWhiteSpace(p.Id) || !Regex.IsMatch(p.Id, "^[a-z0-9][a-z0-9-]{0,39}$")) throw new InvalidDataException("id mancante o non valido (minuscole, cifre e trattini)");
                 if (p.Contract != null && p.Contract != Porting.Contract.Larp && p.Contract != Porting.Contract.Custom) throw new InvalidDataException(p.Id + ": contract deve essere larp o custom");
                 foreach (var e in p.Engines ?? new List<string>()) if (!SafeName(e)) throw new InvalidDataException(p.Id + ": nome di programma non valido " + e);
+                var bad = RuntimePolicy.Validate(p.Runtime);
+                if (bad.Count > 0) throw new InvalidDataException(p.Id + ": " + string.Join("; ", bad));
                 p.Engines = p.Engines ?? new List<string>(); p.Files = p.Files ?? new List<string>(); p.Markers = p.Markers ?? new List<string>();
                 p.EnvAny = p.EnvAny ?? new List<string>(); p.Env = p.Env ?? new List<string>(); p.Dependencies = p.Dependencies ?? new List<string>();
                 p.Official = p.Official ?? new List<OfficialBuild>(); p.Aliases = p.Aliases ?? new List<string>();
@@ -235,6 +239,8 @@ namespace GimzzyLauncher.Porting
             }
             foreach (var v in m.Env)
                 if (!Regex.IsMatch(v ?? "", @"^[A-Z][A-Z0-9_]{1,63}=")) throw new PackageException(ProblemKind.Structure, path + ": variabile non valida (" + v + "), serve NOME=valore.");
+            var bad = RuntimePolicy.Validate(m.Runtime);
+            if (bad.Count > 0) throw new PackageException(ProblemKind.Security, path + ": descrizione del runtime non accettata: " + string.Join("; ", bad) + ".");
             m.Path = path;
             return m;
         }

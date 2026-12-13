@@ -12,7 +12,7 @@ namespace Launcher.Tests
     // Port profiles, package manifests, incremental updates and kept versions. Synthetic engines only: no real port is run here.
     public class PortCatalogTests
     {
-        static byte[] Engine(string text, byte[] pe = null)
+        internal static byte[] Engine(string text, byte[] pe = null)
         {
             var b = pe != null ? pe.Concat(new byte[16384]).ToArray() : new byte[16384];
             b[0] = (byte)'M'; b[1] = (byte)'Z';
@@ -51,9 +51,9 @@ namespace Launcher.Tests
             return b;
         }
 
-        static PortRegistry Registry(Fixture f) => new PortRegistry(f.Root).Load();
+        internal static PortRegistry Registry(Fixture f) => new PortRegistry(f.Root).Load();
 
-        static (PortEntry port, InstallResult result) Import(PortRegistry r, string zip, string forPort = null, string published = null)
+        internal static (PortEntry port, InstallResult result) Import(PortRegistry r, string zip, string forPort = null, string published = null)
         {
             var sha = Sha256Text.OfFile(zip);
             var (plan, a) = r.Read(zip, sha, forPort, null, published, published != null ? "prova" : null);

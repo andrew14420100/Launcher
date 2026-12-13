@@ -75,7 +75,8 @@ namespace GimzzyLauncher
         public static string Larp => (Port != null ? Ports.ExeOf(Port) : null) ?? Path.Combine(Bin, "larp.exe");
         public static string UserData => Path.Combine(Root, "UserData");
         public static string Logs => Path.Combine(UserData, "logs");
-        public static string Data => Path.Combine(UserData, "data");
+        // the saves folder of the port in use: shared with the ports of its save format, or its own (see PortIsolation)
+        public static string Data => Ports.DataDirFor(Port);
         public static string Backups => Path.Combine(EngineRoot, "UserData", "backups");
         public static string Updates => Path.Combine(UserData, "updates");
         public static string Reports => Path.Combine(UserData, "reports");
@@ -661,13 +662,36 @@ namespace GimzzyLauncher
             foreach (var kv in named) if (prof == null || prof.Gimzzy || prof.HasEnv(kv.Key)) env[kv.Key] = kv.Value;
             // what the port's profile or its package's manifest asks for, with this port's own folders
             if (P.Port?.Env != null) foreach (var kv in PortCatalog.ExtraEnv(P.Port.Env, P.EngineRoot, P.Bin)) env[kv.Key] = kv.Value;
+            // and the runtime description's own variables, with its paths resolved under the same rules as the launch
+            if (P.Port?.Runtime?.Env != null)
+                foreach (var kv in RuntimePolicy.EnvOf(P.Port.Runtime, P.Ports.ContextFor(P.Port, cfg.GameExe, cfg.CacheDir))) env[kv.Key] = kv.Value;
             return env;
+        }
+
+        // A port with a runtime description: what the user has not allowed stops the start; the preparation steps run here,
+        // every time, and are idempotent. Returns the program and folder to start, or null for the port's engine as usual.
+        public static RuntimeLaunch PrepareRuntime(GameInfo game, Config cfg)
+        {
+            var port = P.Port;
+            if (port?.Runtime == null) return null;
+            if (P.Ports.NeedsConsent(port))
+                throw new InvalidOperationException(port.Display + " chiede autorizzazioni che non hai ancora dato (" + string.Join("; ", RuntimePolicy.ConsentItems(port.Runtime)) + "). Aprile in Gestione port.");
+            var ctx = P.Ports.ContextFor(port, game?.Exe, cfg.CacheDir);
+            Directory.CreateDirectory(ctx.DataDir);
+            foreach (var r in RuntimePolicy.RunPrepare(port.Runtime, ctx))
+            {
+                Log.W("runtime prepare: " + r);
+                if (!r.Ok) throw new InvalidOperationException("Preparazione del port non riuscita: " + r.What + " (" + r.Detail + ").");
+            }
+            return port.Contract == Contract.Custom && port.Runtime.Launches ? RuntimePolicy.BuildLaunch(port.Runtime, ctx, P.Larp) : null;
         }
 
         public static List<string> BuildArgs(string exe, Config cfg, IniFile opt, bool execute = true)
         {
             Func<string, string> o = k => (opt.Get(k, Options.Defaults[k]) ?? Options.Defaults[k]).ToLowerInvariant();
             var port = P.Port;
+            if (port != null && port.Contract == Contract.Custom && port.Runtime?.Launches == true)
+                return RuntimePolicy.BuildLaunch(port.Runtime, P.Ports.ContextFor(port, exe, cfg.CacheDir), P.Larp).Args;
             if (port != null && port.Contract == Contract.Custom)
                 return PortRegistry.ExpandArgs(string.IsNullOrWhiteSpace(port.Args) ? "\"{game_exe}\"" : port.Args, exe, Path.GetDirectoryName(exe));
             var a = new List<string> { "run", exe };
@@ -685,11 +709,12 @@ namespace GimzzyLauncher
 
         public static string Quote(string s) { return s.Length > 0 && !s.Contains(" ") && !s.Contains("\"") ? s : "\"" + s.Replace("\"", "\\\"") + "\""; }
 
-        public static ProcessStartInfo Psi(IEnumerable<string> args, Dictionary<string, string> env)
+        // The program and folder a runtime description names, else the port's engine in its own folder.
+        public static ProcessStartInfo Psi(IEnumerable<string> args, Dictionary<string, string> env, RuntimeLaunch launch = null)
         {
-            var psi = new ProcessStartInfo(P.Larp, string.Join(" ", args.Select(Quote)))
+            var psi = new ProcessStartInfo(launch?.Exe ?? P.Larp, string.Join(" ", args.Select(Quote)))
             {
-                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = P.EngineRoot,
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = launch?.WorkDir ?? P.EngineRoot,
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             };
@@ -736,6 +761,7 @@ namespace GimzzyLauncher
             if (bad != null) throw new InvalidOperationException("options.ini: " + bad);
             Directory.CreateDirectory(cfg.CacheDir); Directory.CreateDirectory(P.Data); Directory.CreateDirectory(P.Logs);
             PrepareMfg(game);
+            var launch = PrepareRuntime(game, cfg);
             var env = BuildEnv(cfg, opt, resolution);
             var args = BuildArgs(game.Exe, cfg, opt);
             if (File.Exists(P.PlayLog)) { try { File.Copy(P.PlayLog, P.PlayLog + ".prev", true); } catch { } }
@@ -744,7 +770,7 @@ namespace GimzzyLauncher
             log.WriteLine("# GIMZZY Launcher " + AppInfo.LauncherVersion + " - " + DateTime.Now.ToString("s"));
             log.WriteLine("# larp " + string.Join(" ", args.Select(Quote)));
             foreach (var kv in env) log.WriteLine("# " + kv.Key + "=" + kv.Value);
-            var p = new Process { StartInfo = Psi(args, env), EnableRaisingEvents = true };
+            var p = new Process { StartInfo = Psi(args, env, launch), EnableRaisingEvents = true };
             p.OutputDataReceived += (s, e) => { if (e.Data != null) { lock (sync) try { log.WriteLine(e.Data); } catch { } OnLine(e.Data); } };
             p.ErrorDataReceived += (s, e) => { if (e.Data != null) { lock (sync) try { log.WriteLine(e.Data); } catch { } OnLine(e.Data); } };
             p.Exited += (s, e) => OnMainExit(p);

@@ -74,6 +74,10 @@ namespace GimzzyLauncher.Porting
         [DataMember] public List<string> Env;       // NAME=value the profile or the package's manifest asks for
         [DataMember] public string Release;         // owner/repo on GitHub it was imported from, to look for updates
         [DataMember] public string Homepage;
+        [DataMember] public RuntimeSpec Runtime;        // from the profile or the package's manifest
+        [DataMember] public string RuntimeConsent;      // fingerprint of the runtime description the user allowed
+        [DataMember] public string SaveFormat;          // ports with the same format may share saves
+        [DataMember] public string SavesMode;           // shared | isolated; null: shared (ports installed before 2.0)
         public bool Builtin => Root == ".";
         public string Display => Name + (string.IsNullOrEmpty(Version) ? "" : " " + Version);
         // Settings written for one engine are not left to another: a different port or version is a different signature.
@@ -104,6 +108,7 @@ namespace GimzzyLauncher.Porting
         public string Contract;
         public bool Update;         // an incremental package, applied over the installed version of Existing
         public string Args;         // a custom contract's arguments, when a profile or the manifest gives them
+        public RuntimeSpec Runtime; // a runtime description from the manifest or the matching profile
         public PortAnalysis Analysis;
     }
 
@@ -420,6 +425,9 @@ namespace GimzzyLauncher.Porting
                 prop.Contract = prop.Recognized ? Contract.Larp : (prop.Existing?.Contract ?? Contract.Custom);
             }
             if (declared == Contract.Custom && !string.IsNullOrWhiteSpace(m?.Args ?? analysis?.Profile?.Args)) prop.Args = m?.Args ?? analysis.Profile.Args;
+            prop.Runtime = m?.Runtime ?? analysis?.Profile?.Runtime;
+            // a runtime that says how it starts is known, whatever its program is called
+            if (prop.Runtime?.Launches == true && !(plan.IsUpdate && prop.Existing != null)) { prop.Recognized = true; prop.Contract = declared ?? Contract.Custom; }
             return prop;
         }
 
@@ -480,6 +488,13 @@ namespace GimzzyLauncher.Porting
                 if (a.Family != null) { entry.Family = a.Family; entry.FamilySource = a.FamilySource; }
             }
             if (release != null) entry.Release = release;
+            if (prop.Runtime != null || !plan.IsUpdate)
+            {
+                if (RuntimePolicy.Fingerprint(prop.Runtime) != RuntimePolicy.Fingerprint(entry.Runtime)) entry.RuntimeConsent = null;   // changed: asked again
+                entry.Runtime = prop.Runtime;
+            }
+            entry.SaveFormat = entry.Runtime?.SaveFormat ?? (entry.Contract == Contract.Larp ? "larp" : entry.SaveFormat);
+            if (isNew) entry.SavesMode = entry.SaveFormat == "larp" ? "shared" : "isolated";
             entry.Installed = DateTime.Now.ToString("s", CultureInfo.InvariantCulture);
             entry.Profile = null; entry.Verified = false; entry.VerifiedNote = null;
             RefreshLocked(entry);
@@ -617,6 +632,19 @@ namespace GimzzyLauncher.Porting
                 list.Add(a.Replace("{game_exe}", gameExe ?? "").Replace("{game_dir}", gameDir ?? ""));
             }
             return list;
+        }
+
+        // Starts a port's own program with the given arguments, without a window, and returns its exit code and output.
+        public static (int exit, string output) RunProgram(string exe, IEnumerable<string> args, string workDir, int timeoutMs)
+        {
+            var psi = new ProcessStartInfo(exe, string.Join(" ", args.Select(a => a.Length > 0 && !a.Contains(" ") && !a.Contains("\"") ? a : "\"" + a.Replace("\"", "\\\"") + "\"")))
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = workDir ?? Path.GetDirectoryName(exe) };
+            using (var p = Process.Start(psi))
+            {
+                var outText = p.StandardOutput.ReadToEndAsync(); var errText = p.StandardError.ReadToEndAsync();
+                if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } return (-1, "nessuna risposta in " + timeoutMs / 1000 + " s"); }
+                return (p.ExitCode, Regex.Replace(outText.Result + "\n" + errText.Result, @"\x1b\[[0-9;]*m", "").Trim());
+            }
         }
 
         // Starts "<engine> --version" (larp contract) and reports whether it answered.
