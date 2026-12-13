@@ -101,6 +101,13 @@ jobs:
             schermate/
             tests/**/TestResults/*.trx
           if-no-files-found: ignore
+      # the packages as built, to look at before a release: signed and published only by the Release workflow
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pacchetti-${{ steps.version.outputs.version }}
+          path: dist/*.zip
+          retention-days: 30
+          compression-level: 0
 
   linux:
     name: Test e verifica dei pacchetti (Linux)
