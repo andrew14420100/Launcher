@@ -1,0 +1,272 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using GimzzyLauncher.Packaging;
+using GimzzyLauncher.Porting;
+using Xunit;
+
+namespace Launcher.Tests
+{
+    // Port profiles, package manifests, incremental updates and kept versions. Synthetic engines only: no real port is run here.
+    public class PortCatalogTests
+    {
+        static byte[] Engine(string text, byte[] pe = null)
+        {
+            var b = pe != null ? pe.Concat(new byte[16384]).ToArray() : new byte[16384];
+            b[0] = (byte)'M'; b[1] = (byte)'Z';
+            var t = Encoding.ASCII.GetBytes(" " + text + " "); Buffer.BlockCopy(t, 0, b, b.Length - 8000, t.Length);
+            return b;
+        }
+        static byte[] Gimzzy(string v) => Engine("GIMZZY build g" + v + " GIMZZY v" + v + " LARP_DATA_DIR LARP_CACHE_DIR --execute");
+        static byte[] LarpLike(string tag) => Engine("other engine " + tag + " LARP_DATA_DIR LARP_CACHE_DIR --execute");
+
+        // A minimal x64 program header importing the given DLLs: what PeInfo reads, nothing more.
+        internal static byte[] Pe(ushort machine, params string[] imports)
+        {
+            var b = new byte[0x800];
+            b[0] = (byte)'M'; b[1] = (byte)'Z';
+            BitConverter.GetBytes(0x80).CopyTo(b, 0x3C);
+            Encoding.ASCII.GetBytes("PE\0\0").CopyTo(b, 0x80);
+            BitConverter.GetBytes(machine).CopyTo(b, 0x84);
+            BitConverter.GetBytes((ushort)1).CopyTo(b, 0x86);        // sections
+            BitConverter.GetBytes((ushort)0xF0).CopyTo(b, 0x94);     // size of the optional header
+            int opt = 0x98;
+            BitConverter.GetBytes((ushort)0x20B).CopyTo(b, opt);
+            BitConverter.GetBytes(0x1000).CopyTo(b, opt + 112 + 8); // import directory RVA
+            int sec = opt + 0xF0;
+            Encoding.ASCII.GetBytes(".rdata").CopyTo(b, sec);
+            BitConverter.GetBytes(0x1000).CopyTo(b, sec + 8);       // virtual size
+            BitConverter.GetBytes(0x1000).CopyTo(b, sec + 12);      // virtual address
+            BitConverter.GetBytes(0x600).CopyTo(b, sec + 16);       // raw size
+            BitConverter.GetBytes(0x200).CopyTo(b, sec + 20);       // raw offset
+            int names = 0x300;
+            for (int i = 0; i < imports.Length; i++)
+            {
+                BitConverter.GetBytes(0x1100 + (names - 0x300)).CopyTo(b, 0x200 + i * 20 + 12);
+                Encoding.ASCII.GetBytes(imports[i] + "\0").CopyTo(b, names);
+                names += imports[i].Length + 1;
+            }
+            return b;
+        }
+
+        static PortRegistry Registry(Fixture f) => new PortRegistry(f.Root).Load();
+
+        static (PortEntry port, InstallResult result) Import(PortRegistry r, string zip, string forPort = null, string published = null)
+        {
+            var sha = Sha256Text.OfFile(zip);
+            PackagePlan plan;
+            string updateOf = null;
+            using (var z = PackageInstaller.OpenZip(zip))
+            {
+                var (m, hasEngine) = PortRegistry.Peek(z);
+                if (m?.IsUpdate == true || !hasEngine) updateOf = r.UpdateTarget(m, forPort)?.Engine;
+            }
+            using (var z = PackageInstaller.OpenZip(zip)) plan = PackageInstaller.Prepare(zip, z, sha, null, updateOf);
+            var a = r.Analyze(zip, plan, published, published != null ? "prova" : null);
+            var prop = r.Propose(plan, plan.IsUpdate ? r.UpdateTarget(a.Manifest, forPort)?.Id : forPort, a);
+            return r.Install(zip, sha, prop, null, null, () => false, null);
+        }
+
+        [Fact]
+        public void The_built_in_catalog_names_the_families_and_matches_only_by_structure()
+        {
+            var c = PortCatalog.Load(null);
+            foreach (var fam in new[] { "GIMZZY", "LARP", "LARP Enhanced", "LarpCity", "LarpAMD", "CNF", "Darner", "FoxHound", "Vodka" })
+                Assert.Contains(c.Profiles, p => p.Family == fam);
+            // only the two contracts have checks inside the package; the rest are names
+            Assert.Equal(new[] { "gimzzy", "larp" }, c.Profiles.Where(p => p.Structural).Select(p => p.Id).OrderBy(x => x));
+            Assert.Equal("larpcity", c.FamilyByName("LarpCity_v1.2-win64")?.Id);
+            Assert.Equal("larp-enhanced", c.FamilyByName("LARP Enhanced 2.0")?.Id);
+            Assert.Null(c.FamilyByName("Vodkaesque"));
+            // a name alone never matches a structure
+            Assert.Null(c.Match("game.exe", new[] { "game.exe" }, null));
+        }
+
+        [Fact]
+        public void A_profile_file_adds_a_port_without_a_new_launcher_and_a_bad_one_is_reported()
+        {
+            var f = new Fixture();
+            f.Write("UserData/port-profiles/nuovo.json", @"{ ""id"": ""nuovo"", ""name"": ""Nuovo Port"", ""family"": ""Nuovo"",
+                ""engines"": [""nuovo.exe""], ""files"": [""nuovo.dat""], ""contract"": ""custom"", ""args"": ""--run \""{game_exe}\"""",
+                ""env"": [""NUOVO_HOME={port_dir}""] }");
+            f.Write("UserData/port-profiles/rotto.json", "{ \"id\": \"Non Valido\" }");
+            var c = PortCatalog.Load(f.Root);
+            Assert.Contains(c.Problems, p => p.StartsWith("rotto.json"));
+            var p = c.Match("nuovo.exe", new[] { "nuovo.exe", "nuovo.dat" }, null);
+            Assert.Equal("nuovo", p?.Id);
+            Assert.Null(c.Match("nuovo.exe", new[] { "nuovo.exe" }, null));     // a required file is missing: no match
+            Assert.Contains("nuovo.exe", c.EngineNames);
+            Assert.Equal("C:\\Porte\\x", PortCatalog.ExtraEnv(p.Env, "C:\\Porte\\x", null)["NUOVO_HOME"]);
+            Assert.Empty(PortCatalog.ExtraEnv(new[] { "LARP_DATA_DIR=x", "PATH=y" }, "", ""));
+        }
+
+        [Fact]
+        public void A_package_with_its_manifest_installs_with_the_declared_contract_and_family()
+        {
+            var f = new Fixture();
+            var r = Registry(f);
+            var zip = f.Zip("pacchetto.zip", new (string, object)[]
+            {
+                ("Port/port.json", @"{ ""name"": ""Vodka"", ""family"": ""Vodka"", ""version"": ""2.1.0"", ""type"": ""full"", ""engine"": ""vodka.exe"",
+                    ""contract"": ""custom"", ""args"": ""--game \""{game_exe}\"""", ""changelog"": ""Prima versione pubblica."" }"),
+                ("Port/bin/vodka.exe", Engine("vodka runtime")),
+                ("Port/bin/runtime.dll", "rt"),
+            });
+            var (p, _) = Import(r, zip);
+            Assert.Equal("Vodka", p.Name); Assert.Equal("2.1.0", p.Version);
+            Assert.Equal(Contract.Custom, p.Contract); Assert.Equal("--game \"{game_exe}\"", p.Args);
+            Assert.Equal("Vodka", p.Family); Assert.Equal("nome dichiarato, non verificato", p.FamilySource);
+            Assert.Equal("sconosciuta", p.Provenance);
+            Assert.False(p.Verified);                         // declared, not proven: only a session or a probe verifies it
+            Assert.Contains("Prima versione pubblica.", r.Changelog(p, "2.1.0"));
+        }
+
+        [Fact]
+        public void A_published_checksum_marks_the_package_and_a_different_file_is_refused()
+        {
+            var f = new Fixture();
+            var r = Registry(f);
+            var zip = f.Zip("larp-0.6.0.zip", new (string, object)[] { ("larp/bin/larp.exe", LarpLike("0.6.0")), ("larp/bin/version.ini", "version = 0.6.0\nname = LARP\n") });
+            var sha = Sha256Text.OfFile(zip);
+            var (p, _) = Import(r, zip, null, sha);
+            Assert.Equal("pubblicato", p.Provenance);
+            Assert.Equal("larp", p.ProfileId);
+
+            var f2 = new Fixture(); var r2 = Registry(f2);
+            var other = f2.Zip("larp-0.6.0.zip", new (string, object)[] { ("larp/bin/larp.exe", LarpLike("altro")), ("larp/bin/version.ini", "version = 0.6.0\n") });
+            var ex = Assert.Throws<PackageException>(() => Import(r2, other, null, sha));
+            Assert.Equal(ProblemKind.Integrity, ex.Kind);
+            Assert.Empty(r2.State.Ports);
+        }
+
+        [Fact]
+        public void An_incremental_update_goes_over_a_copy_and_the_previous_version_is_kept()
+        {
+            var f = new Fixture();
+            f.Write("UserData/data/7952987A/saves/slot1.sav", "progressi");
+            var r = Registry(f);
+            var full = f.Zip("GIMZZY-4.0.0-FULL.zip", new (string, object)[]
+            {
+                ("G/bin/larp.exe", Gimzzy("4.0.0")), ("G/bin/version.ini", "version = 4.0.0\nbuild = full\n"),
+                ("G/bin/SDL3.dll", "sdl 400"), ("G/bin/old.dll", "da togliere"), ("G/options.ini", "frame_rate = 60\n"),
+            });
+            var (g, _) = Import(r, full);
+            Assert.Equal("gimzzy", g.ProfileId); Assert.Equal("GIMZZY", g.Family);
+            var engineBefore = File.ReadAllBytes(Path.Combine(r.BinOf(g), "larp.exe"));
+
+            var upd = f.Zip("GIMZZY-4.0.4-UPDATE.zip", new (string, object)[]
+            {
+                ("port.json", @"{ ""id"": ""gimzzy"", ""type"": ""update"", ""base"": ""4.0.0"", ""version"": ""4.0.4"", ""delete"": [""old.dll""], ""changelog"": ""Correzioni."" }"),
+                ("bin/SDL3.dll", "sdl 404"), ("bin/new.dll", "nuovo"),
+            });
+            var (g2, res) = Import(r, upd);
+            Assert.Same(g, g2);
+            Assert.Equal("4.0.4", g.Version); Assert.Equal("update", g.Kind);
+            var bin = r.BinOf(g);
+            Assert.Equal(engineBefore, File.ReadAllBytes(Path.Combine(bin, "larp.exe")));
+            Assert.Equal("sdl 404", File.ReadAllText(Path.Combine(bin, "SDL3.dll")));
+            Assert.True(File.Exists(Path.Combine(bin, "new.dll")));
+            Assert.False(File.Exists(Path.Combine(bin, "old.dll")));
+            Assert.Contains("version = 4.0.4", File.ReadAllText(Path.Combine(bin, "version.ini")));
+            Assert.Equal("progressi", f.Read("UserData/data/7952987A/saves/slot1.sav"));
+
+            var versions = r.Versions(g);
+            Assert.Equal(new[] { "4.0.4", "4.0.0" }, versions.Select(v => v.Version));
+            Assert.True(versions[0].Current);
+
+            // back to 4.0.0, then forward again: neither is lost
+            r.RestoreVersion(g, versions[1].Dir);
+            Assert.Equal("4.0.0", g.Version);
+            Assert.True(File.Exists(Path.Combine(bin, "old.dll")));
+            var again = r.Versions(g);
+            Assert.Contains(again, v => !v.Current && v.Version == "4.0.4");
+            r.RestoreVersion(g, again.First(v => v.Version == "4.0.4").Dir);
+            Assert.Equal("4.0.4", g.Version);
+            Assert.Equal("sdl 404", File.ReadAllText(Path.Combine(bin, "SDL3.dll")));
+        }
+
+        [Fact]
+        public void An_update_for_another_version_or_without_a_version_changes_nothing()
+        {
+            var f = new Fixture();
+            var r = Registry(f);
+            Import(r, f.Zip("g.zip", new (string, object)[] { ("G/bin/larp.exe", Gimzzy("4.0.0")), ("G/bin/version.ini", "version = 4.0.0\n"), ("G/bin/SDL3.dll", "sdl") }));
+            var g = r.Find("gimzzy");
+            var wrongBase = f.Zip("u1.zip", new (string, object)[] { ("port.json", @"{ ""id"": ""gimzzy"", ""type"": ""update"", ""base"": ""3.9.0"", ""version"": ""4.0.1"" }"), ("bin/SDL3.dll", "x") });
+            Assert.Throws<PackageException>(() => Import(r, wrongBase));
+            var noVersion = f.Zip("u2.zip", new (string, object)[] { ("bin/SDL3.dll", "y") });
+            var ex = Assert.Throws<PackageException>(() => Import(r, noVersion));
+            Assert.Contains("versione", ex.Message);
+            Assert.Equal("4.0.0", g.Version);
+            Assert.Equal("sdl", File.ReadAllText(Path.Combine(r.BinOf(g), "SDL3.dll")));
+            Assert.Single(r.Versions(g));
+            // an update for a port that is not installed
+            var f2 = new Fixture(); var r2 = Registry(f2);
+            Assert.Throws<PackageException>(() => Import(r2, f2.Zip("u3.zip", new (string, object)[] { ("port.json", @"{ ""id"": ""gimzzy"", ""type"": ""update"", ""version"": ""4.0.1"" }"), ("bin/a.dll", "a") })));
+        }
+
+        [Fact]
+        public void A_manifest_that_reaches_outside_the_engine_is_refused()
+        {
+            Assert.Throws<PackageException>(() => PortCatalog.ParseManifest(@"{ ""type"": ""update"", ""delete"": [""../../UserData""] }", "port.json"));
+            Assert.Throws<PackageException>(() => PortCatalog.ParseManifest(@"{ ""type"": ""update"", ""delete"": [""C:/Windows""] }", "port.json"));
+            Assert.Throws<PackageException>(() => PortCatalog.ParseManifest(@"{ ""type"": ""patch"" }", "port.json"));
+            Assert.Throws<PackageException>(() => PortCatalog.ParseManifest(@"{ ""engine"": ""..\\x.exe"" }", "port.json"));
+            Assert.Throws<PackageException>(() => PortCatalog.ParseManifest(@"{ ""env"": [""lower=1""] }", "port.json"));
+            Assert.Throws<PackageException>(() => PortCatalog.ParseManifest("non è json", "port.json"));
+        }
+
+        [Fact]
+        public void The_program_header_gives_its_architecture_and_the_dlls_it_needs()
+        {
+            var f = new Fixture();
+            f.Write("x64.exe", Pe(0x8664, "vcruntime140.dll", "SDL3.dll", "api-ms-win-crt-runtime-l1-1-0.dll", "KERNEL32.dll"));
+            var pe = PeInfo.Read(f.P("x64.exe"));
+            Assert.Equal("x64", pe.Arch);
+            Assert.Equal(new[] { "vcruntime140.dll", "SDL3.dll", "api-ms-win-crt-runtime-l1-1-0.dll", "KERNEL32.dll" }, pe.Imports);
+            f.Write("x86.exe", Pe(0x14C));
+            Assert.Equal("x86", PeInfo.Read(f.P("x86.exe")).Arch);
+            f.Write("not.exe", "testo");
+            Assert.Null(PeInfo.Read(f.P("not.exe")));
+
+            // missing beside the engine and in the system folder: reported; an x86 engine is a conflict
+            var sys = Path.Combine(f.Dir, "System32"); Directory.CreateDirectory(sys); File.WriteAllText(Path.Combine(sys, "KERNEL32.dll"), "k");
+            var r = Registry(f);
+            var zip = f.Zip("p.zip", new (string, object)[] { ("P/bin/larp.exe", Engine("LARP_DATA_DIR", Pe(0x8664, "vcruntime140.dll", "SDL3.dll", "KERNEL32.dll"))), ("P/bin/SDL3.dll", "s"), ("P/bin/version.ini", "version = 1.0.0\n") });
+            PackagePlan plan; using (var z = PackageInstaller.OpenZip(zip)) plan = PackageInstaller.Prepare(zip, z, Sha256Text.OfFile(zip));
+            var tmp = Path.Combine(f.Dir, "engine.bin"); File.WriteAllBytes(tmp, Engine("LARP_DATA_DIR", Pe(0x8664, "vcruntime140.dll", "SDL3.dll", "KERNEL32.dll")));
+            var a = r.Catalog.Analyze(plan, null, null, tmp, new[] { sys });
+            Assert.Equal("x64", a.Arch);
+            Assert.Equal(new[] { "vcruntime140.dll" }, a.MissingDependencies);
+            File.WriteAllBytes(tmp, Pe(0x14C));
+            Assert.Contains(r.Catalog.Analyze(plan, null, null, tmp, new[] { sys }).Conflicts, c => c.Contains("x86"));
+        }
+
+        [Fact]
+        public void Old_versions_are_pruned_but_a_copy_made_by_hand_stays()
+        {
+            var f = new Fixture();
+            var r = Registry(f);
+            PortRegistry.KeepVersions = 2;
+            try
+            {
+                foreach (var v in new[] { "1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0" })
+                    Import(r, f.Zip("larp-" + v + ".zip", new (string, object)[] { ("L/bin/larp.exe", LarpLike(v)), ("L/bin/version.ini", "version = " + v + "\nname = LARP\n") }));
+                var p = r.Find("larp");
+                Assert.Equal("1.4.0", p.Version);
+                Assert.Equal(new[] { "1.4.0", "1.3.0", "1.2.0" }, r.Versions(p).Select(x => x.Version));
+                // a copy the user made stays whatever the limit
+                var manual = Path.Combine(r.LayoutOf(p).Backups, "1.0.0_manuale");
+                Directory.CreateDirectory(Path.Combine(manual, "bin"));
+                File.WriteAllBytes(Path.Combine(manual, "bin", "larp.exe"), LarpLike("1.0.0"));
+                File.WriteAllText(Path.Combine(manual, "backup.ini"), "version = 1.0.0\nreason = manuale\n");
+                r.Prune(p, 1);
+                Assert.Equal(new[] { "1.4.0", "1.3.0", "1.0.0" }, r.Versions(p).Select(x => x.Version));
+                Assert.True(r.DiskBytes(p) > 0);
+            }
+            finally { PortRegistry.KeepVersions = 4; }
+        }
+    }
+}

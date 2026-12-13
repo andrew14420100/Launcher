@@ -64,6 +64,16 @@ namespace GimzzyLauncher.Porting
         [DataMember] public string Sha256;      // of that ZIP, computed at install
         [DataMember] public string Installed;   // ISO date
         [DataMember] public EngineProfile Profile;
+        [DataMember] public string ProfileId;       // the catalog profile its structure matched, if any
+        [DataMember] public string Family;
+        [DataMember] public string FamilySource;
+        [DataMember] public string Provenance;      // ufficiale | pubblicato | sconosciuta, for the ZIP it came from
+        [DataMember] public string ProvenanceNote;
+        [DataMember] public string Arch;
+        [DataMember] public string Kind;            // full | update: how the version in place arrived
+        [DataMember] public List<string> Env;       // NAME=value the profile or the package's manifest asks for
+        [DataMember] public string Release;         // owner/repo on GitHub it was imported from, to look for updates
+        [DataMember] public string Homepage;
         public bool Builtin => Root == ".";
         public string Display => Name + (string.IsNullOrEmpty(Version) ? "" : " " + Version);
         // Settings written for one engine are not left to another: a different port or version is a different signature.
@@ -92,6 +102,9 @@ namespace GimzzyLauncher.Porting
         public PortEntry Existing;
         public bool Recognized;     // the engine follows a contract the launcher knows; otherwise the guided setup asks how to start it
         public string Contract;
+        public bool Update;         // an incremental package, applied over the installed version of Existing
+        public string Args;         // a custom contract's arguments, when a profile or the manifest gives them
+        public PortAnalysis Analysis;
     }
 
     public static class PortIdentity
@@ -241,7 +254,7 @@ namespace GimzzyLauncher.Porting
         }
     }
 
-    public sealed class PortRegistry
+    public sealed partial class PortRegistry
     {
         public readonly string Root;           // the launcher's folder
         public PortsState State { get; private set; } = new PortsState();
@@ -268,6 +281,7 @@ namespace GimzzyLauncher.Porting
         PortRegistry LoadLocked()
         {
             State = new PortsState();
+            LoadCatalog();
             bool fresh = !File.Exists(File_);
             try
             {
@@ -362,6 +376,7 @@ namespace GimzzyLauncher.Porting
             if (exe == null) return false;
             bool changed = false;
             if (!EngineScanner.Current(p.Profile, exe)) { p.Profile = ScanSafe(exe); changed = true; }
+            if (changed || p.ProfileId == null && p.Family == null) changed |= MatchProfile(p, exe);
             var v = PackageInstaller.InstalledVersion(LayoutOf(p));
             if (v != p.Version) { p.Version = v; p.Verified = false; p.VerifiedNote = null; changed = true; }
             return changed;
@@ -378,9 +393,12 @@ namespace GimzzyLauncher.Porting
         }
 
         // ---------- what an archive is ----------
-        public PortProposal Propose(PackagePlan plan, string asPortId = null)
+        public PortProposal Propose(PackagePlan plan, string asPortId = null, PortAnalysis analysis = null)
         {
             var (name, from) = PortIdentity.Of(plan);
+            var m = analysis?.Manifest;
+            if (!string.IsNullOrWhiteSpace(m?.Name)) { name = m.Name.Trim(); from = m.Path; }
+            if (asPortId == null && m != null && (m.Id != null || plan.IsUpdate)) asPortId = Find(m.Id ?? PortIdentity.IdOf(name))?.Id;
             var id = PortIdentity.IdOf(name) ?? "port";
             var prop = new PortProposal { Id = id, Name = name, NameSource = from };
             prop.Existing = asPortId != null ? Find(asPortId) : Find(id);
@@ -391,16 +409,29 @@ namespace GimzzyLauncher.Porting
                 prop.Match = c > 0 ? PortMatch.Update : c == 0 ? PortMatch.Reinstall : PortMatch.Older;
             }
             else prop.Match = PortMatch.New;
-            prop.Recognized = plan.EngineName.Equals("larp.exe", StringComparison.OrdinalIgnoreCase) || plan.HasAttribution;
-            prop.Contract = prop.Recognized ? Contract.Larp : (prop.Existing?.Contract ?? Contract.Custom);
+            prop.Analysis = analysis;
+            prop.Update = plan.IsUpdate;
+            var declared = m?.Contract ?? analysis?.Profile?.Contract;
+            if (plan.IsUpdate && prop.Existing != null) { prop.Recognized = true; prop.Contract = prop.Existing.Contract; }
+            else if (declared != null) { prop.Recognized = true; prop.Contract = declared; }
+            else
+            {
+                prop.Recognized = plan.EngineName.Equals("larp.exe", StringComparison.OrdinalIgnoreCase) || plan.HasAttribution;
+                prop.Contract = prop.Recognized ? Contract.Larp : (prop.Existing?.Contract ?? Contract.Custom);
+            }
+            if (declared == Contract.Custom && !string.IsNullOrWhiteSpace(m?.Args ?? analysis?.Profile?.Args)) prop.Args = m?.Args ?? analysis.Profile.Args;
             return prop;
         }
 
         // Installs (or updates) a port from a ZIP whose SHA-256 the launcher computed when it was chosen. The installer works in a
         // staging folder, keeps a backup of what it replaces and puts it back if anything fails; a new port's folder is removed.
         public (PortEntry port, InstallResult result) Install(string zip, string sha256, PortProposal prop, string preferredEngine, string customArgs,
-            Func<bool> running, Action<InstallProgress> progress, CancellationToken ct = default(CancellationToken))
+            Func<bool> running, Action<InstallProgress> progress, CancellationToken ct = default(CancellationToken), string release = null)
         {
+            var a = prop.Analysis;
+            bool update = prop.Update;
+            if (update && prop.Existing == null) throw new PackageException(ProblemKind.Structure, "Questo è un aggiornamento incrementale: va applicato a un port già installato. Installa prima il pacchetto completo (FULL).");
+            if (a != null && a.Conflicts.Count > 0) throw new PackageException(ProblemKind.Structure, "Pacchetto non installabile: " + string.Join("; ", a.Conflicts) + ".");
             bool isNew = prop.Existing == null;
             var id = isNew ? UniqueId(prop.Id) : prop.Existing.Id;
             var rel = isNew ? "ports" + Path.DirectorySeparatorChar + id : prop.Existing.Root;
@@ -411,7 +442,18 @@ namespace GimzzyLauncher.Porting
             InstallResult result; PackagePlan plan = null;
             try
             {
-                result = PackageInstaller.Install(zip, sha256, new InstallLayout(root), running, progress, p => { plan = p; return null; }, Log, ct, preferredEngine);
+                result = PackageInstaller.Install(zip, sha256, new InstallLayout(root), running, progress, p =>
+                {
+                    plan = p;
+                    if (a?.Manifest != null)
+                    {
+                        p.Delete.AddRange(a.Manifest.Delete);
+                        if ((p.Version == null || p.VersionSource == "nome del file" || (p.VersionSource ?? "").StartsWith("cartella")) && a.Manifest.Version != null && Regex.IsMatch(a.Manifest.Version, @"^v?\d+(\.\d+){1,3}")) { p.Version = a.Manifest.Version.TrimStart('v', 'V'); p.VersionSource = a.Manifest.Path; }
+                    }
+                    if (p.IsUpdate && p.Version == null) return "L'aggiornamento non dichiara la versione a cui porta il port (version.ini o port.json): non viene applicato, per non confondere la versione installata.";
+                    if (p.IsUpdate && p.Delete.Any(d => d.Equals(p.EngineName, StringComparison.OrdinalIgnoreCase))) return "L'aggiornamento chiede di eliminare il programma del motore: rifiutato.";
+                    return null;
+                }, Log, ct, preferredEngine, update ? prop.Existing.Engine : null);
             }
             catch
             {
@@ -424,16 +466,31 @@ namespace GimzzyLauncher.Porting
             entry.Name = isNew ? prop.Name : entry.Name;
             entry.Engine = plan.EngineName;
             entry.Contract = prop.Contract;
-            if (entry.Contract == Contract.Custom && customArgs != null) entry.Args = customArgs;
+            if (entry.Contract == Contract.Custom && (customArgs ?? prop.Args) != null) entry.Args = customArgs ?? prop.Args;
             entry.Source = Path.GetFileName(zip); entry.Sha256 = sha256;
+            entry.Kind = plan.IsUpdate ? "update" : "full";
+            if (a != null)
+            {
+                entry.Provenance = a.Provenance == Provenance.Official ? "ufficiale" : a.Provenance == Provenance.Published ? "pubblicato" : "sconosciuta";
+                entry.ProvenanceNote = a.ProvenanceNote;
+                if (a.Arch != null) entry.Arch = a.Arch;
+                var env = new List<string>(a.Profile?.Env ?? new List<string>()); env.AddRange(a.Manifest?.Env ?? new List<string>());
+                if (!plan.IsUpdate || env.Count > 0) entry.Env = env;
+                if (a.Manifest?.Homepage != null) entry.Homepage = a.Manifest.Homepage;
+                if (a.Family != null) { entry.Family = a.Family; entry.FamilySource = a.FamilySource; }
+            }
+            if (release != null) entry.Release = release;
             entry.Installed = DateTime.Now.ToString("s", CultureInfo.InvariantCulture);
             entry.Profile = null; entry.Verified = false; entry.VerifiedNote = null;
             RefreshLocked(entry);
             if (isNew) State.Ports = State.Ports.Concat(new[] { entry }).ToList();
-            SaveDefaults(entry, zip, plan);
+            if (!plan.IsUpdate) SaveDefaults(entry, zip, plan);
+            SaveChangelogLocked(entry, entry.Version, plan.Notes, a?.Manifest?.Changelog);
             SaveLocked();
-            return (entry, result);
             }
+            var installed = Find(id);
+            if (installed != null) Prune(installed, KeepVersions);
+            return (installed, result);
         }
 
         // The engine's own options.ini from the archive, kept so "back to defaults" means this version's defaults.

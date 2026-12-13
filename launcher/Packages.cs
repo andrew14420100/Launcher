@@ -339,6 +339,8 @@ namespace GimzzyLauncher.Packaging
         public bool HasAttribution;
         public string EngineName = "larp.exe";   // the engine's program, relative to bin\ (larp.exe for the GIMZZY family)
         public string DeclaredName;              // name/product/port in version.ini, when the package says what it is
+        public bool IsUpdate;                    // incremental: applied over a copy of the installed version
+        public List<string> Delete = new List<string>();   // files an incremental package removes, relative to bin\
         public string Container => string.IsNullOrEmpty(RootPrefix) ? null : RootPrefix.TrimEnd('/');
     }
 
@@ -414,7 +416,12 @@ KNOWN ISSUES
             return list;
         }
 
-        public static PackagePlan Inspect(string zipPath, ZipScan scan, string preferredEngine = null)
+        // Program names the port profiles look for (larp.exe and any a profile adds): preferred to an unknown executable.
+        public static readonly List<string> KnownEngines = new List<string> { "larp.exe" };
+
+        // updateOf: the engine of the installed port an incremental package is meant for. Such a package may carry only the
+        // files that changed, without the engine's program; its files go over a copy of the installed version.
+        public static PackagePlan Inspect(string zipPath, ZipScan scan, string preferredEngine = null, string updateOf = null)
         {
             var plan = new PackagePlan { Zip = zipPath };
             foreach (var f in scan.Files)
@@ -426,7 +433,9 @@ KNOWN ISSUES
 
             // The engine: larp.exe, or for other ports the one program that is not an installer, a runtime or a tool. In a folder
             // named bin it marks a full package; anywhere else, the contents of bin\. More than one candidate: the user chooses.
-            var engines = scan.Files.Where(f => !IsJunk(f.Path) && f.Name.Equals("larp.exe", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (updateOf != null && string.IsNullOrEmpty(preferredEngine) && !scan.Files.Any(f => !IsJunk(f.Path) && f.Name.Equals(updateOf, StringComparison.OrdinalIgnoreCase)))
+                return InspectUpdate(plan, scan, updateOf);
+            var engines = scan.Files.Where(f => !IsJunk(f.Path) && KnownEngines.Contains(f.Name, StringComparer.OrdinalIgnoreCase)).ToList();
             if (!string.IsNullOrEmpty(preferredEngine))
             {
                 engines = scan.Files.Where(f => !IsJunk(f.Path) && f.Path.Equals(preferredEngine, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -457,6 +466,50 @@ KNOWN ISSUES
             else { plan.BinOnly = true; plan.RootPrefix = null; }
             if (engines.Count > 1) plan.Warnings.Add("L'archivio contiene altre copie di " + engine.Name + ", che non vengono installate: " + string.Join(", ", engines.Where(e => e != engine).Select(e => e.Path)) + ".");
 
+            Classify(plan, scan);
+            CheckEngine(plan, engine);
+            using (var stream = engine.Entry.Open()) ReadVersion(plan, scan, EmbeddedVersion(stream));
+            ReadNotes(plan, scan);
+            if (plan.Notes.Count > 0 && plan.Version != null && plan.Notes[0].StartsWith("GIMZZY", StringComparison.OrdinalIgnoreCase))
+            {
+                var noteVersion = VersionIn.Match(plan.Notes[0]);
+                if (noteVersion.Success && Semver.Compare(noteVersion.Value, plan.Version) != 0)
+                    plan.Warnings.Add("Le note incluse nel pacchetto sono intestate alla versione " + noteVersion.Value + ".");
+            }
+            return plan;
+        }
+
+        // An incremental package: its bin folder (or, without one, everything in it) goes over the installed engine.
+        static PackagePlan InspectUpdate(PackagePlan plan, ZipScan scan, string engineName)
+        {
+            plan.IsUpdate = true;
+            plan.EngineName = engineName;
+            var files = scan.Files.Where(f => !IsJunk(f.Path)).ToList();
+            if (files.Count == 0) throw new PackageException(ProblemKind.Structure, "L'archivio è vuoto.");
+            var binDirs = scan.Dirs.Where(d => Last(d).Equals("bin", StringComparison.OrdinalIgnoreCase)).OrderBy(Depth).ToList();
+            if (binDirs.Count > 0)
+            {
+                var bin = binDirs[0];
+                plan.BinPrefix = bin + "/";
+                plan.RootPrefix = bin.Contains("/") ? bin.Substring(0, bin.LastIndexOf('/') + 1) : "";
+            }
+            else
+            {
+                // one folder around everything is a container, not part of the engine's layout
+                var tops = files.Select(f => f.Path.Split('/')[0]).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                plan.BinPrefix = tops.Count == 1 && files.All(f => f.Path.Contains("/")) ? tops[0] + "/" : "";
+                plan.BinOnly = true; plan.RootPrefix = null;
+            }
+            Classify(plan, scan);
+            plan.BinFiles.RemoveAll(f => f.rel.Equals("port.json", StringComparison.OrdinalIgnoreCase));
+            if (plan.BinFiles.Count == 0 && plan.RootFiles.Count == 0) throw new PackageException(ProblemKind.Structure, "L'aggiornamento non contiene file del motore.");
+            ReadVersion(plan, scan, null);
+            ReadNotes(plan, scan);
+            return plan;
+        }
+
+        static void Classify(PackagePlan plan, ZipScan scan)
+        {
             foreach (var f in scan.Files)
             {
                 if (IsJunk(f.Path)) { plan.Ignored.Add((f.Path, "file di sistema di un altro computer")); continue; }
@@ -485,17 +538,6 @@ KNOWN ISSUES
                 }
                 else plan.Ignored.Add((d, "cartella vuota fuori dalla cartella del pacchetto"));
             }
-
-            CheckEngine(plan, engine);
-            using (var stream = engine.Entry.Open()) ReadVersion(plan, scan, EmbeddedVersion(stream));
-            ReadNotes(plan, scan);
-            if (plan.Notes.Count > 0 && plan.Version != null && plan.Notes[0].StartsWith("GIMZZY", StringComparison.OrdinalIgnoreCase))
-            {
-                var noteVersion = VersionIn.Match(plan.Notes[0]);
-                if (noteVersion.Success && Semver.Compare(noteVersion.Value, plan.Version) != 0)
-                    plan.Warnings.Add("Le note incluse nel pacchetto sono intestate alla versione " + noteVersion.Value + ".");
-            }
-            return plan;
         }
 
         static bool LayoutProtected(string first) { return InstallLayout.Protected.Contains(first, StringComparer.OrdinalIgnoreCase); }
@@ -557,6 +599,10 @@ KNOWN ISSUES
             public string Result => versions.Where(set => set.Count == 1).Select(set => set.Single()).FirstOrDefault();
         }
 
+        // "4.0.4-UPDATE", "1.2.0-win64-full": the kind of package and the platform written after a version in a name are not part of it
+        static readonly Regex NameSuffix = new Regex(@"(?:[-+](?:full|update|upd|light|lite|win(?:dows)?(?:64|32)?|x64|x86|amd64|portable|release|setup|pkg|package))+$", RegexOptions.IgnoreCase);
+        static string NameVersion(string v) { var t = NameSuffix.Replace(v, ""); return t.Length > 0 ? t : v; }
+
         static void ReadVersion(PackagePlan plan, ZipScan scan, string engineVersion)
         {
             var found = new List<(string v, string from)>();
@@ -582,10 +628,10 @@ KNOWN ISSUES
             if (engineVersion != null) found.Add((engineVersion, "metadati di bin\\" + plan.EngineName));
             if (!string.IsNullOrEmpty(plan.Container))
             {
-                var m = VersionIn.Match(Last(plan.Container)); if (m.Success) found.Add((m.Value, "cartella \"" + Last(plan.Container) + "\""));
+                var m = VersionIn.Match(Last(plan.Container)); if (m.Success) found.Add((NameVersion(m.Value), "cartella \"" + Last(plan.Container) + "\""));
             }
             var zipName = Path.GetFileNameWithoutExtension(plan.Zip ?? "");
-            var zm = VersionIn.Match(zipName); if (zm.Success) found.Add((zm.Value, "nome del file"));
+            var zm = VersionIn.Match(zipName); if (zm.Success) found.Add((NameVersion(zm.Value), "nome del file"));
             if (found.Count == 0) { plan.Warnings.Add("Il pacchetto non dichiara la sua versione: viene installato come \"sconosciuta\"."); return; }
             plan.Version = found[0].v; plan.VersionSource = found[0].from;
             var other = found.Skip(1).Where(f => Semver.Compare(f.v, plan.Version) != 0).ToList();
@@ -682,9 +728,9 @@ KNOWN ISSUES
     // files are written with a copy of what they replace, and any failure puts everything back as it was.
     public static class PackageInstaller
     {
-        public static PackagePlan Prepare(string zip, ZipArchive z, string verifiedSha256 = null, string preferredEngine = null)
+        public static PackagePlan Prepare(string zip, ZipArchive z, string verifiedSha256 = null, string preferredEngine = null, string updateOf = null)
         {
-            var plan = PackageInspector.Inspect(zip, SafeZip.Scan(z), preferredEngine);
+            var plan = PackageInspector.Inspect(zip, SafeZip.Scan(z), preferredEngine, updateOf);
             plan.Sha256 = verifiedSha256;
             if (Sha256Text.Same(verifiedSha256, ReleaseNotes.V4ArchiveSha256))
             {
@@ -697,7 +743,7 @@ KNOWN ISSUES
 
         public static InstallResult Install(string zip, string expectedSha256, InstallLayout L, Func<bool> engineRunning,
             Action<InstallProgress> progress = null, Func<PackagePlan, string> veto = null, Action<string> log = null, CancellationToken ct = default(CancellationToken),
-            string preferredEngine = null)
+            string preferredEngine = null, string updateOf = null)
         {
             log = log ?? (s => { });
             progress = progress ?? (p => { });
@@ -714,7 +760,7 @@ KNOWN ISSUES
 
                 using (var z = OpenZip(zip))
                 {
-                    var plan = Prepare(zip, z, actual, preferredEngine);
+                    var plan = Prepare(zip, z, actual, preferredEngine, updateOf);
                     var no = veto?.Invoke(plan);
                     if (no != null) throw new PackageException(ProblemKind.Structure, no);
                     if (engineRunning != null && engineRunning()) throw new PackageException(ProblemKind.Busy, "Il gioco è in esecuzione: chiudilo, poi installa il pacchetto.");
@@ -746,7 +792,10 @@ KNOWN ISSUES
             var result = new InstallResult { Version = plan.Version ?? "sconosciuta", PreviousVersion = InstalledVersion(L) };
             Directory.CreateDirectory(L.Updates); Directory.CreateDirectory(L.Backups);
             CheckWritable(L.Root);
-            long need = plan.BinBytes + plan.RootBytes + (256L << 20);
+            long baseBytes = plan.IsUpdate ? DirBytes(L.Bin) : 0;
+            if (plan.IsUpdate && !File.Exists(Path.Combine(L.Bin, plan.EngineName)))
+                throw new PackageException(ProblemKind.Structure, "L'aggiornamento incrementale va applicato a un port installato: in questa cartella non c'è bin\\" + plan.EngineName + ".");
+            long need = baseBytes + plan.BinBytes + plan.RootBytes + (256L << 20);
             long free = FreeBytes(L.Root);
             if (free >= 0 && free < need) throw new PackageException(ProblemKind.Space, "Servono " + Size(need) + " liberi sul disco del launcher, ce ne sono " + Size(free) + ". Libera spazio e riprova: non è stato modificato nulla.");
 
@@ -759,7 +808,36 @@ KNOWN ISSUES
                 // 2. Everything extracted and checked away from the install.
                 long total = plan.BinBytes + plan.RootBytes, done = 0;
                 Action<long> wrote = n => { done += n; progress(new InstallProgress("Estrazione", done, total)); };
-                foreach (var f in plan.BinFiles) SafeZip.Extract(f.item, Path.Combine(staging, "bin"), f.rel, wrote, ct);
+                if (plan.IsUpdate)
+                {
+                    // an incremental package goes over a copy of the installed version, never over the version itself
+                    progress(new InstallProgress("Copia della versione installata"));
+                    CopyDir(L.Bin, Path.Combine(staging, "bin"));
+                    ct.ThrowIfCancellationRequested();
+                }
+                foreach (var f in plan.BinFiles)
+                {
+                    // over the copy of an installed version: the file the update replaces leaves first (extraction never overwrites)
+                    if (plan.IsUpdate) { var old = Path.Combine(staging, "bin", f.rel.Replace('/', Path.DirectorySeparatorChar)); if (File.Exists(old)) File.Delete(old); }
+                    SafeZip.Extract(f.item, Path.Combine(staging, "bin"), f.rel, wrote, ct);
+                }
+                foreach (var d in plan.Delete)
+                {
+                    var rel = SafeZip.Normalize(d);
+                    if (string.IsNullOrEmpty(rel) || rel.Equals(plan.EngineName, StringComparison.OrdinalIgnoreCase)) throw new PackageException(ProblemKind.Security, "Il pacchetto chiede di eliminare " + d + ": rifiutato.");
+                    var target = Path.Combine(staging, "bin", rel.Replace('/', Path.DirectorySeparatorChar));
+                    if (!SafeZip.IsUnder(target, Path.Combine(staging, "bin"))) throw new PackageException(ProblemKind.Security, "Percorso da eliminare fuori dal motore: " + d);
+                    if (File.Exists(target)) File.Delete(target); else if (Directory.Exists(target)) Directory.Delete(target, true);
+                }
+                if (plan.IsUpdate)
+                {
+                    // the copied manifest describes the old version: the new one is written from what is now staged
+                    var mf = Path.Combine(staging, "bin", "manifest.sha256");
+                    if (File.Exists(mf) && !plan.BinFiles.Any(f => f.rel.Equals("manifest.sha256", StringComparison.OrdinalIgnoreCase))) File.Delete(mf);
+                    var vi = Path.Combine(staging, "bin", "version.ini");
+                    if (plan.Version != null && File.Exists(vi) && !plan.BinFiles.Any(f => f.rel.Equals("version.ini", StringComparison.OrdinalIgnoreCase)))
+                        File.WriteAllText(vi, Regex.Replace(File.ReadAllText(vi), @"(?m)^(\s*version\s*=\s*)[^\r\n;#]*", "${1}" + plan.Version), new UTF8Encoding(false));
+                }
                 foreach (var f in plan.RootFiles) SafeZip.Extract(f.item, Path.Combine(staging, "root"), f.rel, wrote, ct);
                 foreach (var d in plan.EmptyDirs) Directory.CreateDirectory(Path.Combine(staging, d.StartsWith("bin/") ? "bin" : "root", (d.StartsWith("bin/") ? d.Substring(4) : d).Replace('/', Path.DirectorySeparatorChar)));
                 var stagedBin = Path.Combine(staging, "bin");
@@ -969,6 +1047,8 @@ KNOWN ISSUES
             log("rollback verified: " + before.Count + " files");
             return "La versione precedente è stata ripristinata e verificata: tutti i " + before.Count + " file del port coincidono, uno per uno, con quelli di prima.";
         }
+
+        static long DirBytes(string dir) { try { return Directory.Exists(dir) ? new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length) : 0; } catch { return 0; } }
 
         public static void CopyDir(string from, string to, bool overwrite = true)
         {

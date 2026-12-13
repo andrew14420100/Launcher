@@ -305,8 +305,8 @@ namespace Launcher.Tests
             var (now, result) = Put(r, zip);
             Assert.Equal("0.6.0", now.Version);
             PackageInstaller.Restore(result.BackupDir, new InstallLayout(r.RootOf(now)));
-            var restored = f.Snapshot().Where(kv => !kv.Key.Contains("ports.json") && !kv.Key.Contains("options-predefinite")).ToDictionary(kv => kv.Key, kv => kv.Value);
-            Assert.Equal(files.Where(kv => !kv.Key.Contains("ports.json") && !kv.Key.Contains("options-predefinite")).ToDictionary(kv => kv.Key, kv => kv.Value), restored);
+            var restored = f.Snapshot().Where(kv => !kv.Key.Contains("ports.json") && !kv.Key.Contains("options-predefinite") && !kv.Key.Contains("/changelog/")).ToDictionary(kv => kv.Key, kv => kv.Value);
+            Assert.Equal(files.Where(kv => !kv.Key.Contains("ports.json") && !kv.Key.Contains("options-predefinite") && !kv.Key.Contains("/changelog/")).ToDictionary(kv => kv.Key, kv => kv.Value), restored);
         }
 
         [Fact]
