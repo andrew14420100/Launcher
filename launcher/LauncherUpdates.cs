@@ -124,7 +124,9 @@ namespace GimzzyLauncher
             }, ex =>
             {
                 luBusy = false;
-                Cfg["launcher_update_last"] = DateTime.UtcNow.Ticks.ToString();
+                // without a connection the half-hourly timer tries again; any other answer counts as a check
+                bool offline = ex is UpdateException nu && (nu.Kind == UpdateProblem.Network && !nu.Message.StartsWith("Nessuna versione") || nu.Kind == UpdateProblem.Busy);
+                if (!offline) Cfg["launcher_update_last"] = DateTime.UtcNow.Ticks.ToString();
                 Log.W("launcher update check: " + ex.Message);
                 if (ex is UpdateException ue && ue.Kind == UpdateProblem.Network && ex.Message.StartsWith("Nessuna versione")) { SetLu(Lu.NotPublished, ex.Message); return; }
                 SetLu(Lu.Error, "Verifica non riuscita: " + ex.Message);
@@ -168,6 +170,9 @@ namespace GimzzyLauncher
             if (Run.Running || Runner.EngineAlreadyRunning()) why = "In attesa della chiusura del gioco";
             else if (fixBusy) why = "In attesa della fine dell'operazione sui fix";
             else if (pkgBusy) why = "In attesa della fine dell'installazione del motore";
+            // a restart would cut them: the download would resume later, but a queue of port updates would be lost
+            else if (portDl != null) why = "In attesa della fine del download di " + portDl.Asset;
+            else if (portUpdRunning) why = "In attesa della fine degli aggiornamenti dei port";
             return why != null;
         }
 

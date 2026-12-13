@@ -18,7 +18,8 @@ namespace Launcher.Tests
         [InlineData("1.2", "1.2")]
         [InlineData("Release-1.2.3", "1.2.3")]
         [InlineData("vodka_v2.0.1-beta.2", "2.0.1-beta.2")]
-        [InlineData("LarpCity 3.1 RC1", "3.1-rc1")]
+        [InlineData("LarpCity 3.1 RC1", "3.1-rc.1")]
+        [InlineData("v3.1-rc_12", "3.1-rc.12")]
         [InlineData("2026.12.01", "2026.12.01")]
         [InlineData("build-45", "45")]
         [InlineData("x64-v4.0.0", "4.0.0")]
@@ -26,6 +27,28 @@ namespace Launcher.Tests
         public void Release_versions_are_read_from_any_naming(string tag, string expected)
         {
             Assert.Equal(expected, ReleaseVersions.In(tag));
+        }
+
+        [Theory]
+        [InlineData("2.1.0-beta.10", "2.1.0-beta.2")]
+        [InlineData("3.1-rc.10", "3.1-rc.9")]
+        [InlineData("2.1.0-rc.1", "2.1.0-beta.5")]
+        [InlineData("2.1.0-beta.1", "2.1.0-beta")]
+        [InlineData("2026.12.01", "2026.11.30")]
+        [InlineData("20261201", "20261130")]
+        public void Versions_compare_as_people_read_them(string newer, string older)
+        {
+            Assert.True(Semver.Compare(newer, older) > 0, newer + " > " + older);
+            Assert.True(Semver.Compare(older, newer) < 0, older + " < " + newer);
+        }
+
+        [Fact]
+        public void The_newest_of_many_betas_is_offered()
+        {
+            var rels = Enumerable.Range(1, 12).Select(i => R("v2.1.0-beta." + i, "V-full.zip")).ToList();
+            var c = PortUpdates.Check(new PortEntry { Id = "v", Version = "2.1.0-beta.9" }, "a/b", rels, null);
+            Assert.Equal("v2.1.0-beta.12", c.Release.Tag);
+            Assert.Equal(3, c.Between.Count);
         }
 
         [Fact]

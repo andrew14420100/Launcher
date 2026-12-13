@@ -50,21 +50,28 @@ namespace GimzzyLauncher
             {
                 var res = new Dictionary<string, PortUpdateCheck>();
                 var read = new Dictionary<string, List<GhRelease>>(StringComparer.OrdinalIgnoreCase);
+                string limited = null;   // GitHub's limit reached: the other repositories are not asked, it would only extend it
                 foreach (var p in ports)
                 {
                     var key = p.Release + (p.Channel == "prerelease" ? "+pre" : "");
+                    if (limited != null) { res[p.Id] = new PortUpdateCheck { Port = p, Repo = p.Release, Error = limited }; continue; }
                     try
                     {
                         if (!read.TryGetValue(key, out var rels)) read[key] = rels = PortSources.Releases(p.Release, p.Channel == "prerelease", CancellationToken.None).GetAwaiter().GetResult();
                         res[p.Id] = PortUpdates.Check(p, p.Release, rels, gpus[p.Id]);
                     }
-                    catch (Exception e) { res[p.Id] = new PortUpdateCheck { Port = p, Repo = p.Release, Error = e.Message }; }
+                    catch (Exception e)
+                    {
+                        res[p.Id] = new PortUpdateCheck { Port = p, Repo = p.Release, Error = e.Message };
+                        if (e is GimzzyLauncher.SelfUpdate.UpdateException ue && ue.Kind == GimzzyLauncher.SelfUpdate.UpdateProblem.Busy) limited = e.Message;
+                    }
                 }
                 return res;
             }, res =>
             {
                 portUpdBusy = false; portUpd = res; portUpdAt = DateTime.Now;
-                Cfg["ports_update_last"] = DateTime.UtcNow.Ticks.ToString();
+                // offline or refused everywhere: the next start tries again instead of waiting six hours
+                if (res.Values.Any(c => c.Error == null)) Cfg["ports_update_last"] = DateTime.UtcNow.Ticks.ToString();
                 var avail = res.Values.Where(c => c.Available).ToList();
                 Log.W("port updates: " + string.Join(", ", res.Values.Select(c => c.Port.Id + (c.Available ? " -> " + c.Release.Tag + " " + c.Asset.Asset.Name : c.Error != null ? " error " + c.Error : " up to date"))));
                 if (auto && avail.Count > 0)
@@ -160,6 +167,28 @@ namespace GimzzyLauncher
                 if (!auto) PackageError(ex);
                 NextPortUpdate(auto);
             });
+        }
+
+        // An install or restore cut short by a crash or a power cut leaves its journal: at start it is undone, before any
+        // update can begin. Only a file check when there is nothing to do.
+        void RecoverInterruptedInstalls()
+        {
+            var layouts = P.Ports.State.Ports.Select(p => P.Ports.LayoutOf(p)).Concat(new[] { Updater.Layout })
+                .GroupBy(l => l.Root, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
+                .Where(l => System.IO.File.Exists(PackageInstaller.JournalOf(l))).ToList();
+            if (layouts.Count == 0) return;
+            pkgBusy = true;
+            Bg(() => layouts.Select(l =>
+            {
+                try { using (InstallLock.Take(l.Root, 10000)) return PackageInstaller.Recover(l, Log.W); }
+                catch (Exception e) { return "Un'installazione interrotta in " + l.Root + " non è stata ancora annullata (" + e.Message + "): il launcher riprova al prossimo avvio."; }
+            }).Where(m => m != null).ToList(), msgs =>
+            {
+                pkgBusy = false; PkgDone();
+                foreach (var m in msgs) Note(m.StartsWith("Un'installazione era") ? "ok" : "warn", "Installazione interrotta", m, "ports");
+                foreach (var p in P.Ports.State.Ports) VerifySoon(p);
+                Show(current);
+            }, e => { pkgBusy = false; PkgDone(); Log.W("recovery: " + e.Message); });
         }
 
         void AssociateRepository(PortEntry p)

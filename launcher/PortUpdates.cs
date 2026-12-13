@@ -40,7 +40,9 @@ namespace GimzzyLauncher.Porting
             if (string.IsNullOrWhiteSpace(text)) return null;
             var m = V.Match(text);
             if (!m.Success) return null;
-            return m.Groups["n"].Value + (m.Groups["p"].Success ? "-" + Regex.Replace(m.Groups["p"].Value.ToLowerInvariant(), "[_ ]", ".") : "");
+            if (!m.Groups["p"].Success) return m.Groups["n"].Value;
+            // rc1, RC-1, rc_1 all as rc.1, so rc.10 sorts after rc.9
+            return m.Groups["n"].Value + "-" + Regex.Replace(m.Groups["p"].Value.ToLowerInvariant(), @"^([a-z]+)[._\- ]?(\d+)$", "$1.$2");
         }
 
         public static string Of(GhRelease r) => In(r?.Tag) ?? In(r?.Name);

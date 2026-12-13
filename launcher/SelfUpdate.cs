@@ -203,6 +203,7 @@ namespace GimzzyLauncher.SelfUpdate
                 using (var res = await Send(url, 0, ct).ConfigureAwait(false))
                 {
                     if (res.StatusCode == HttpStatusCode.NotFound) throw new UpdateException(UpdateProblem.Network, NotFoundMessage);
+                    Limited(res);
                     if (!res.IsSuccessStatusCode) throw new IOException("Risposta " + (int)res.StatusCode + " dal server degli aggiornamenti.");
                     using (var s = await res.Content.ReadAsStreamAsync().ConfigureAwait(false))
                     using (var ms = new MemoryStream())
@@ -227,8 +228,12 @@ namespace GimzzyLauncher.SelfUpdate
                 if (have == size) return 0;
                 using (var res = await Send(url, have, ct).ConfigureAwait(false))
                 {
+                    Limited(res);
+                    // the part on disk does not fit the file on the server any more: start again from zero on the next attempt
+                    if ((int)res.StatusCode == 416) { File.Delete(part); throw new IOException("La parte già scaricata non corrisponde più al file pubblicato."); }
+                    // an error is retried as it is, never taken for the file (nor for a restart from zero)
+                    if (!res.IsSuccessStatusCode) throw new IOException("Risposta " + (int)res.StatusCode + " dal server degli aggiornamenti.");
                     if (have > 0 && res.StatusCode != HttpStatusCode.PartialContent) have = 0;   // no resume offered: from the start
-                    else if (!res.IsSuccessStatusCode) throw new IOException("Risposta " + (int)res.StatusCode + " dal server degli aggiornamenti.");
                     long total = have + (res.Content.Headers.ContentLength ?? (size - have));
                     if (total != size) throw new UpdateException(UpdateProblem.Integrity, "La dimensione del download non è quella dichiarata dall'aggiornamento firmato.");
                     using (var s = await res.Content.ReadAsStreamAsync().ConfigureAwait(false))
@@ -267,6 +272,21 @@ namespace GimzzyLauncher.SelfUpdate
                 }
                 return 0;
             }, ct).ConfigureAwait(false);
+        }
+
+        // GitHub's limit on requests without an account (60 an hour per address): retrying only spends the next ones, so
+        // the user is told when it lifts instead
+        public static void Limited(HttpResponseMessage res)
+        {
+            int code = (int)res.StatusCode;
+            if (code != 403 && code != 429) return;
+            string Header(string n) => res.Headers.TryGetValues(n, out var v) ? v.FirstOrDefault() : null;
+            DateTime? until = null;
+            if (long.TryParse(Header("X-RateLimit-Reset"), out var epoch) && epoch > 0) until = DateTimeOffset.FromUnixTimeSeconds(epoch).LocalDateTime;
+            else if (res.Headers.RetryAfter?.Delta is TimeSpan d) until = DateTime.Now + d;
+            if (code == 403 && Header("X-RateLimit-Remaining") != "0" && res.Headers.RetryAfter == null) return;
+            throw new UpdateException(UpdateProblem.Busy, "GitHub ha raggiunto il limite di richieste per questa connessione" +
+                (until != null ? ": riprova dopo le " + until.Value.ToString("HH:mm") + "." : ": riprova tra un'ora.") + " Non è stato scaricato nulla.");
         }
 
         async Task WhilePaused(CancellationToken ct) { while (Paused()) await Task.Delay(1000, ct).ConfigureAwait(false); }

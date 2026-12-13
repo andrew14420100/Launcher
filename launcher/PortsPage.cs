@@ -192,9 +192,14 @@ namespace GimzzyLauncher
             var sp = new StackPanel();
             foreach (var r in rels.Take(10))
             {
-                var rr = r; var asset = PortSources.Pick(r, installed != null);
-                var tag = installed != null && Semver.Compare(r.Version, installed.Version) == 0 ? " · installata" : "";
-                sp.Children.Add(Row(r.Title + tag, asset.Name + " · " + Util.Size(asset.Size) + (r.Published != null && DateTime.TryParse(r.Published, out var d) ? " · " + d.ToString("d MMM yyyy") : ""),
+                // the same choice as the updates: no symbols or sources, the card this PC uses, an update only on its own base
+                var rr = r; var have = installed != null ? PortUpdates.InstalledRelease(installed) : null;
+                var pick = ReleaseAssets.Pick(r, have, installed != null ? GpuOf(installed) : GpuOf(new PortEntry()), out var why);
+                var tag = have != null && Semver.Compare(r.Version, have) == 0 ? " · installata" : "";
+                var date = r.Published != null && DateTime.TryParse(r.Published, out var d) ? " · " + d.ToString("d MMM yyyy") : "";
+                if (pick == null) { sp.Children.Add(Row(r.Title + tag, why + date, new Border())); continue; }
+                var asset = pick.Asset;
+                sp.Children.Add(Row(r.Title + tag, asset.Name + " · " + pick.Kind + (pick.Gpu != null ? " · " + ReleaseAssets.Maker(pick.Gpu) : "") + " · " + Util.Size(asset.Size) + date,
                     Btn("Scarica", () => DownloadRelease(repo, rr, asset, installed?.Id))));
             }
             ShowDialog("Versioni pubblicate", repo, new ScrollViewer { MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = sp }, 720, ("Chiudi", "GhostButton", null));

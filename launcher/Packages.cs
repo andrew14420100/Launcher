@@ -191,7 +191,7 @@ namespace GimzzyLauncher.Packaging
         public const int MaxEntries = 250000;
         public const long MaxTotalBytes = 64L << 30;      // nothing the engine ships comes close
         public const int MaxPathLength = 200;             // relative; leaves room for the install folder under MAX_PATH
-        static readonly Regex Reserved = new Regex(@"^(con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)(\..*)?$", RegexOptions.IgnoreCase);
+        static readonly Regex Reserved = new Regex(@"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(\..*)?$", RegexOptions.IgnoreCase);
         static readonly char[] Bad = { '<', '>', ':', '"', '|', '?', '*' };
 
         // Every entry checked before anything is extracted; the first unsafe one rejects the whole archive.
@@ -755,24 +755,37 @@ KNOWN ISSUES
     {
         public static int Compare(string a, string b)
         {
-            Func<string, (int[] n, string pre)> parse = s =>
+            Func<string, (long[] n, string pre)> parse = s =>
             {
                 s = (s ?? "0").Trim().TrimStart('v', 'V');
                 int plus = s.IndexOf('+'); if (plus >= 0) s = s.Substring(0, plus);
                 int dash = s.IndexOf('-'); string pre = dash >= 0 ? s.Substring(dash + 1) : null; if (dash >= 0) s = s.Substring(0, dash);
-                var n = s.Split('.').Select(x => { int v; int.TryParse(x, NumberStyles.None, CultureInfo.InvariantCulture, out v); return v; }).ToArray();
+                var n = s.Split('.').Select(x => { long v; long.TryParse(x, NumberStyles.None, CultureInfo.InvariantCulture, out v); return v; }).ToArray();
                 return (n, pre);
             };
             var pa = parse(a); var pb = parse(b);
             for (int i = 0; i < Math.Max(pa.n.Length, pb.n.Length); i++)
             {
-                int x = i < pa.n.Length ? pa.n[i] : 0, y = i < pb.n.Length ? pb.n[i] : 0;
+                long x = i < pa.n.Length ? pa.n[i] : 0, y = i < pb.n.Length ? pb.n[i] : 0;
                 if (x != y) return x.CompareTo(y);
             }
             if (pa.pre == pb.pre) return 0;
             if (pa.pre == null) return 1;
             if (pb.pre == null) return -1;
-            return string.CompareOrdinal(pa.pre, pb.pre) < 0 ? -1 : 1;
+            return Pre(pa.pre, pb.pre);
+        }
+
+        // pre-release labels part by part, numbers as numbers: beta.2 comes before beta.10, and a shorter label first
+        static int Pre(string a, string b)
+        {
+            var x = a.Split('.'); var y = b.Split('.');
+            for (int i = 0; i < Math.Min(x.Length, y.Length); i++)
+            {
+                bool nx = long.TryParse(x[i], NumberStyles.None, CultureInfo.InvariantCulture, out var vx), ny = long.TryParse(y[i], NumberStyles.None, CultureInfo.InvariantCulture, out var vy);
+                int c = nx && ny ? vx.CompareTo(vy) : nx ? -1 : ny ? 1 : string.CompareOrdinal(x[i].ToLowerInvariant(), y[i].ToLowerInvariant());
+                if (c != 0) return c < 0 ? -1 : 1;
+            }
+            return x.Length.CompareTo(y.Length);
         }
     }
 
@@ -816,6 +829,7 @@ KNOWN ISSUES
             progress = progress ?? (p => { });
             using (var guard = InstallLock.Take(L.Root))
             {
+                Recover(L, log);
                 if (!File.Exists(zip)) throw new PackageException(ProblemKind.Structure, "Il file " + Path.GetFileName(zip) + " non esiste più.");
                 // 1. Integrity of the archive exactly as downloaded, before reading anything from it.
                 var expected = Sha256Text.Normalize(expectedSha256);
@@ -1057,6 +1071,7 @@ KNOWN ISSUES
             if (!SafeZip.IsUnder(backupDir, L.Backups) || EngineIn(Path.Combine(backupDir, "bin")) == null) throw new PackageException(ProblemKind.Structure, "Backup non valido.");
             using (InstallLock.Take(L.Root))
             {
+                Recover(L, log);
                 var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
                 var safety = Path.Combine(L.Backups, Safe(InstalledVersion(L)) + "_" + stamp + "_prima-del-ripristino");
                 Directory.CreateDirectory(safety);
@@ -1089,6 +1104,70 @@ KNOWN ISSUES
                     throw new PackageException(held != null ? ProblemKind.Locked : ProblemKind.Install, "Ripristino non riuscito" + (held != null ? ": " + held.Describe(L.Root) : "") + ". " + rb + (held != null ? "" : "\n\nCausa: " + e.Message), e);
                 }
             }
+        }
+
+        public static string JournalOf(InstallLayout L) => Path.Combine(L.Updates, "transazione-in-corso.txt");
+
+        // An install or restore cut short by a crash, a forced close or a power cut: every step its journal records is undone,
+        // last first, so the port is the one that was there before. Call with the install lock held. Returns what was done,
+        // null when there was nothing to undo.
+        public static string Recover(InstallLayout L, Action<string> log = null)
+        {
+            log = log ?? (x => { });
+            var journal = JournalOf(L);
+            if (!File.Exists(journal)) return null;
+            var lines = File.ReadAllLines(journal).Select(l => l.Split('\t')).Where(f => f.Length > 0 && f[0].Length > 0).ToList();
+            var rel = lines.FirstOrDefault(f => f[0] == "backup" && f.Length > 1)?[1];
+            var backup = rel != null && !Path.IsPathRooted(rel) ? Path.GetFullPath(Path.Combine(L.Root, rel)) : null;
+            if (backup == null || !SafeZip.IsUnder(backup, L.UserData)) { log("journal without a valid backup, removed: " + journal); File.Delete(journal); return null; }
+            log("interrupted install found, undoing " + (lines.Count - 1) + " steps from " + backup);
+            var failed = new List<string>();
+            for (int i = lines.Count - 1; i >= 0; i--)
+            {
+                var f = lines[i];
+                try
+                {
+                    switch (f[0])
+                    {
+                        case "bin":
+                            var oldBin = Path.Combine(backup, "bin");
+                            if (f.Length > 1 && f[1] == "1")
+                            {
+                                if (!Directory.Exists(oldBin)) break;   // the old engine never left, or was already put back
+                                if (Directory.Exists(L.Bin)) SetAsideDir(L.Bin, backup);
+                                FileLocks.Retry(() => Directory.Move(oldBin, L.Bin), oldBin);
+                            }
+                            else if (Directory.Exists(L.Bin)) SetAsideDir(L.Bin, backup);
+                            break;
+                        case "put":
+                            var dst = Path.GetFullPath(Path.Combine(L.Root, f[1].Replace('/', Path.DirectorySeparatorChar)));
+                            if (!SafeZip.IsUnder(dst, L.Root)) throw new PackageException(ProblemKind.Security, "percorso fuori dal port: " + f[1]);
+                            var keep = Path.Combine(backup, "root", f[1].Replace('/', Path.DirectorySeparatorChar));
+                            if (f.Length > 2 && f[2] == "1") { if (File.Exists(keep)) FileLocks.Retry(() => File.Copy(keep, dst, true), dst); }
+                            else if (File.Exists(dst)) FileLocks.Retry(() => File.Delete(dst), dst);
+                            if (File.Exists(dst + ".nuovo")) File.Delete(dst + ".nuovo");
+                            break;
+                        case "dir":
+                            var d = Path.GetFullPath(Path.Combine(L.Root, f[1].Replace('/', Path.DirectorySeparatorChar)));
+                            if (SafeZip.IsUnder(d, L.Root) && Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
+                            break;
+                    }
+                }
+                catch (Exception e) { failed.Add(string.Join(" ", f) + ": " + e.Message); log("recovery step " + string.Join(" ", f) + ": " + e.Message); }
+            }
+            if (failed.Count > 0) return "Un'installazione interrotta non è stata annullata del tutto (" + failed[0] + "): il launcher riprova al prossimo avvio. La copia di prima è in " + backup + ".";
+            File.Delete(journal);
+            try { Directory.Delete(backup, true); } catch (Exception e) { log("backup of the interrupted install not removed: " + e.Message); }
+            log("interrupted install undone");
+            return "Un'installazione era stata interrotta (chiusura improvvisa o mancanza di corrente): la versione di prima è stata rimessa al suo posto.";
+        }
+
+        static void SetAsideDir(string dir, string backup)
+        {
+            var aside = Path.Combine(backup, "bin-non-installato");
+            if (Directory.Exists(aside)) Directory.Delete(aside, true);
+            FileLocks.Retry(() => Directory.Move(dir, aside), dir);
+            try { Directory.Delete(aside, true); } catch { }
         }
 
         // Puts the previous version back, then checks every file of the port against the print taken before: the backup is
@@ -1143,12 +1222,31 @@ KNOWN ISSUES
             readonly InstallLayout L; readonly string backup; readonly Action<string> log;
             readonly List<Action> undo = new List<Action>();
             readonly List<string> created = new List<string>();
-            public Transaction(InstallLayout l, string backupDir, Action<string> lg) { L = l; backup = backupDir; log = lg; }
+            readonly string journal;
+            public Transaction(InstallLayout l, string backupDir, Action<string> lg)
+            {
+                L = l; backup = backupDir; log = lg;
+                journal = JournalOf(L);
+                Directory.CreateDirectory(Path.GetDirectoryName(journal));
+                File.WriteAllText(journal, "");
+                // relative to the port, so the journal still holds if the folder is moved or copied as it is
+                Note("backup", Path.GetFullPath(backup).Substring(L.Root.Length).TrimStart(Path.DirectorySeparatorChar));
+            }
+
+            // Written through to the disk before the step it describes, so the step can be undone after a power cut.
+            void Note(params string[] fields)
+            {
+                var line = Encoding.UTF8.GetBytes(string.Join("\t", fields) + "\n");
+                using (var f = new FileStream(journal, FileMode.Append, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough)) f.Write(line, 0, line.Length);
+            }
+
+            void Done() { try { File.Delete(journal); } catch (Exception e) { log("journal not removed: " + e.Message); } }
 
             public void SwapBin(string newBin, bool keepAddOns = true)
             {
                 var oldBin = Path.Combine(backup, "bin");
                 bool had = Directory.Exists(L.Bin);
+                Note("bin", had ? "1" : "0");
                 if (had)
                 {
                     FileLocks.Retry(() => Directory.Move(L.Bin, oldBin), L.Bin);
@@ -1168,6 +1266,7 @@ KNOWN ISSUES
             {
                 var full = Full(rel);
                 if (Directory.Exists(full)) return;
+                Note("dir", rel);
                 Directory.CreateDirectory(full);
                 undo.Add(() => { try { if (Directory.Exists(full) && !Directory.EnumerateFileSystemEntries(full).Any()) Directory.Delete(full); } catch { } });
             }
@@ -1181,9 +1280,10 @@ KNOWN ISSUES
                     var keep = Path.Combine(backup, "root", rel.Replace('/', Path.DirectorySeparatorChar));
                     Directory.CreateDirectory(Path.GetDirectoryName(keep));
                     FileLocks.Retry(() => File.Copy(dst, keep, true), dst);
+                    Note("put", rel, "1");
                     undo.Add(() => FileLocks.Retry(() => File.Copy(keep, dst, true), dst));
                 }
-                else { created.Add(rel); undo.Add(() => FileLocks.Retry(() => { if (File.Exists(dst)) File.Delete(dst); }, dst)); }
+                else { Note("put", rel, "0"); created.Add(rel); undo.Add(() => FileLocks.Retry(() => { if (File.Exists(dst)) File.Delete(dst); }, dst)); }
                 var tmp = dst + ".nuovo";
                 try
                 {
@@ -1200,6 +1300,7 @@ KNOWN ISSUES
                 var keep = Path.Combine(backup, "root", rel.Replace('/', Path.DirectorySeparatorChar));
                 Directory.CreateDirectory(Path.GetDirectoryName(keep));
                 FileLocks.Retry(() => File.Copy(dst, keep, true), dst);
+                Note("put", rel, "1");
                 FileLocks.Retry(() => File.Delete(dst), dst);
                 undo.Add(() => FileLocks.Retry(() => File.Copy(keep, dst, true), dst));
             }
@@ -1245,6 +1346,7 @@ KNOWN ISSUES
                     "date = " + DateTime.Now.ToString("s", CultureInfo.InvariantCulture),
                     "reason = " + (plan != null ? "prima dell'installazione di " + version + " (" + Path.GetFileName(plan.Zip) + ")" : "prima del ripristino"),
                 });
+                Done();
             }
             static string ReadVersion(string ini)
             {
@@ -1259,7 +1361,9 @@ KNOWN ISSUES
                 {
                     try { undo[i](); } catch (Exception e) { first = first ?? e; log("undo: " + e.Message); }
                 }
+                // a rollback that could not finish keeps its journal: the next start tries again
                 if (first != null) throw first;
+                Done();
             }
 
             // A half-installed bin\ is moved out of the way (never deleted while something may still hold one of its files),
