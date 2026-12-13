@@ -19,6 +19,7 @@
     <Compile Include="..\..\launcher\PortRuntime.cs" Link="src\PortRuntime.cs" />
     <Compile Include="..\..\launcher\PortIsolation.cs" Link="src\PortIsolation.cs" />
     <Compile Include="..\..\launcher\PortWizard.cs" Link="src\PortWizard.cs" />
+    <Compile Include="..\..\launcher\PortDiagnostics.cs" Link="src\PortDiagnostics.cs" />
     <Compile Include="..\..\launcher\FileLocks.cs" Link="src\FileLocks.cs" />
     <Compile Include="..\..\launcher\BenchResult.cs" Link="src\BenchResult.cs" />
     <Compile Include="..\..\launcher\Profiles.cs" Link="src\Profiles.cs" />
