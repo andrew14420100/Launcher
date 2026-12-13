@@ -104,7 +104,7 @@ namespace GimzzyLauncher
             sideCol = (ColumnDefinition)W.FindName("SideCol");
             Motion.Mode = Trial("still") ? "none" : Cfg["motion", Cfg.Flag("animations", true) ? "full" : "none"];
             BuildWorld(); StartPart("world");
-            BuildChrome(); ApplyBranding(); BuildRail(); SetupGlass(); SetupNotes(); StartPart("chrome");
+            BuildChrome(); ApplyBranding(); BuildRail(); SetupGlass(); SetupNotes(); WatchRenderTier(); StartPart("chrome");
             if (Custom.LastDrop.applied != null && Custom.LastDrop.applied.Count > 0) Note("ok", "Immagini aggiornate dalla cartella Immagini", string.Join(", ", Custom.LastDrop.applied), "custom");
             if (Custom.LastDrop.problems != null) foreach (var pr in Custom.LastDrop.problems) Note("warn", "Un file della cartella Immagini non è stato usato", pr, "custom");
             W.Loaded += (s, e) => { DrawRibbons(); if (splash) Splash(); };

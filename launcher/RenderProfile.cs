@@ -75,4 +75,24 @@ namespace GimzzyLauncher
             return best > 1 ? best : 60;
         }
     }
+
+    public partial class Shell
+    {
+        // Hardware and software drawing can swap while the launcher is open (a remote desktop session, a driver being
+        // updated, a graphics card going to sleep): WPF says so with TierChanged. With Automatica the glass follows; a
+        // material chosen by hand stays as it is.
+        void WatchRenderTier()
+        {
+            EventHandler changed = null;
+            changed = (s, e) => W.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                var before = Material; autoMaterial = null; eco = null;
+                var after = Material;
+                Log.W("render tier now " + (RenderCapability.Tier >> 16) + ": effects " + before + " -> " + after + " (" + AutoWhy() + ")");
+                if (after != before && !reloading && W.IsLoaded) Reload();
+            }));
+            RenderCapability.TierChanged += changed;
+            W.Closed += (s, e) => RenderCapability.TierChanged -= changed;
+        }
+    }
 }

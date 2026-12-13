@@ -16,7 +16,8 @@ Correzioni emerse dal collaudo dopo la 2.0.0. Dettagli e limiti delle verifiche 
 - *Versioni* sceglie il pacchetto UPDATE o FULL e la variante della scheda video con le stesse regole
   dell'aggiornamento automatico, e spiega perché quando nessun pacchetto è adatto.
 - Quando GitHub limita le richieste, il controllo si ferma, indica l'ora in cui riprovare e non segna
-  il controllo come eseguito.
+  il controllo come eseguito. Il limite vale anche per i controlli successivi, manuali o automatici,
+  finché GitHub non lo toglie: nessuna richiesta viene sprecata nel frattempo.
 
 ### Download e installazione
 - Un download interrotto riprende correttamente; se il server rifiuta la ripresa, ricomincia da capo
@@ -36,6 +37,23 @@ Correzioni emerse dal collaudo dopo la 2.0.0. Dettagli e limiti delle verifiche 
 - Impostazioni, elenco dei port e cronologia si scrivono in modo atomico, anche quando un antivirus
   tiene il file aperto per un istante.
 
+### Prestazioni grafiche
+- Nuovo *Profilo grafico* nelle impostazioni del launcher: **Automatica** (sceglie in base alla scheda
+  video, al driver e all'alimentazione), **Qualità massima** (vetro liquido, animazioni alla frequenza
+  del monitor, da 60 a 240 Hz, invece dei 60 fotogrammi fissi di WPF) e **Risparmio risorse** (vetro
+  leggero, 60 fotogrammi, letture di Prestazioni ogni 2 secondi, sfondo fermo sotto il mouse). Il design
+  è lo stesso in tutti e tre.
+- *Prestazioni e hardware* legge l'uso della scheda video con una sola interrogazione al secondo, come
+  Gestione attività, invece di un contatore per ogni processo e motore della GPU: a riposo il
+  processore non viene più occupato dalla pagina stessa.
+- Le barre di Prestazioni si muovono senza ricalcolare l'impaginazione della pagina, e anelli e barre
+  non ridisegnano nulla quando la lettura non cambia.
+- Dopo la chiusura del gioco l'indicatore «Effetti sospesi mentre giochi» non continua più ad animarsi
+  di nascosto; con il launcher ridotto a icona si fermano le animazioni continue e le letture dal vivo,
+  che riprendono quando la finestra torna sullo schermo.
+- Se Windows passa dal disegno con la scheda video a quello software (desktop remoto, aggiornamento del
+  driver) o viceversa, con la qualità degli effetti su Automatica il vetro si adegua da solo.
+
 ### Interfaccia e controller
 - Ingrandire o ripristinare la finestra (pulsante, doppio clic sulla barra del titolo, Win+Freccia) non
   mostra più un messaggio di errore, e la finestra ingrandita non perde più i bordi sullo schermo. Il
@@ -43,6 +61,8 @@ Correzioni emerse dal collaudo dopo la 2.0.0. Dettagli e limiti delle verifiche 
 - Cambiare port non blocca più la finestra durante la copia dei salvataggi.
 - Aggiornare la pagina aperta mantiene la posizione di scorrimento e il testo scritto, anche se nel
   frattempo si è cliccato altrove.
+- Il nome di un nuovo profilo dei salvataggi si scrive nel dialogo comune del launcher, con Invio per
+  confermare ed Esc per annullare.
 - Stato nella barra laterale leggibile anche quando il testo è lungo.
 - Schede video: Intel Arc riconosciute come dedicate, Radeon integrate (Vega, serie M) come integrate;
   con più schede viene scelta quella dedicata.
