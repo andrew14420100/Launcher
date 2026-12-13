@@ -4,10 +4,10 @@ Versioni del **launcher** (GIMZZY Launcher, GIMZZY Updater, APPLICA-FIX). Le ver
 motore contenuto in `bin` sono indipendenti e compaiono nella pagina Aggiornamenti.
 Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazione [SemVer](https://semver.org/lang/it/).
 
-## [2.0.0] - non pubblicata
+## [2.0.0] - 2026-12-13
 
-In preparazione nella PR #7. Questa sezione riporta la gestione dei port; l'interfaccia 2.0 e le
-prestazioni sono descritte nella PR.
+Nuova interfaccia, gestione di più port con aggiornamenti dalle loro release GitHub, controller PlayStation
+nel launcher. Collaudo in `docs/COLLAUDO-2.0.0.md`.
 
 ### Port
 - Nuova pagina **Gestione port**: port in uso, port installati con Attiva, Versioni, Aggiorna da ZIP,
