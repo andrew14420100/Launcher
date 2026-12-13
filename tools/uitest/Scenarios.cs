@@ -359,11 +359,20 @@ namespace UiTest
                 ("liquido,perfpause", "letture di Prestazioni ferme") };
             var pages = new[] { "home", "perf", "updates" };
             var table = new List<string>();
+            var shots = new Dictionary<string, string>();
             foreach (var (fx, label) in variants)
             {
                 Stop();
                 Start(fx);
                 Thread.Sleep(20000);   // past the checks the launcher starts on its own after opening (updates of ports and launcher)
+                // Home as Windows composes it on screen, with and without the scene's cache: the cache must not soften it
+                if (fx == "liquido" || fx == "liquido,nocache")
+                {
+                    U.Front(); Thread.Sleep(1500);
+                    var file = Path.Combine(Out, fx == "liquido" ? "sfondo-con-cache.png" : "sfondo-senza-cache.png");
+                    U.Screenshot(file);
+                    shots[fx] = file;
+                }
                 var line = label.PadRight(28);
                 foreach (var k in pages)
                 {
@@ -380,6 +389,17 @@ namespace UiTest
             Stop();
             Start();
             Say(table.Count + " varianti misurate, vedi note");
+            L.Read();
+            var cacheLine = L.Seen.LastOrDefault(l => l.Contains("world cache:"));
+            if (cacheLine != null) Say(cacheLine.Substring(cacheLine.IndexOf("world cache:")));
+            if (shots.Count == 2)
+            {
+                var (diff, sharpWith, sharpWithout) = Pixels.Compare(shots["liquido"], shots["liquido,nocache"]);
+                double ratio = sharpWithout > 0 ? sharpWith / sharpWithout : 1;
+                Say("Home sullo schermo, con e senza cache: differenza media di luminosità " + diff.ToString("0.00") + " su 255, nitidezza con cache " + (ratio * 100).ToString("0.0") + "% di quella senza");
+                Check(ratio >= .95, "lo sfondo in cache è meno nitido: " + (ratio * 100).ToString("0.0") + "% della nitidezza senza cache");
+                Check(diff < 4, "lo sfondo in cache è diverso da quello senza cache: differenza media " + diff.ToString("0.00") + " livelli");
+            }
         }
 
         static void IdlePages()

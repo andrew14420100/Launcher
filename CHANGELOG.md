@@ -55,6 +55,8 @@ Correzioni emerse dal collaudo dopo la 2.0.0. Dettagli e limiti delle verifiche 
 - Lo sfondo (immagine, tinta, grana e luci) viene composto una volta e riusato finché non cambia:
   quando cambia un valore in una pagina, la scheda video ridisegna solo quella parte invece di ripassare
   i tre shader dello sfondo su tutta la finestra. Aspetto identico; circa 48 MB di memoria video a 4K.
+  La copia composta ha la risoluzione del monitor su cui si trova la finestra (WPF userebbe quella
+  dello schermo principale, sfocando lo sfondo su un secondo monitor con scala più alta).
 - Le barre di Prestazioni si muovono senza ricalcolare l'impaginazione della pagina, e anelli e barre
   non ridisegnano nulla quando la lettura non cambia.
 - Le animazioni continue (barra della schermata iniziale, indicatori di caricamento, pulsazione di

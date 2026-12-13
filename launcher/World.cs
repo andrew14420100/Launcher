@@ -123,6 +123,7 @@ namespace GimzzyLauncher
             backdrop.SizeChanged += (s, e) => LayoutWorld();
             W.MouseMove += (s, e) => Parallax(e.GetPosition(W));
             W.MouseLeave += (s, e) => { pointer = new Point(-999, -999); };
+            W.DpiChanged += (s, e) => LayoutWorld();
             artPalette = null;
             ApplyWorld(current ?? "home", false);
         }
@@ -241,9 +242,19 @@ namespace GimzzyLauncher
             // the world composed once and reused until it changes: a reading that changes on a page then redraws that page,
             // not the picture's, the tint's and the grain's shaders over the whole window. Up to the size a texture can have
             // (the field reaches 10% past the window on each side).
+            // WPF sizes a cache by the primary display's DPI, read once: on a monitor with a higher scale the cache is
+            // rendered at the window's own pixels, or the scene would be magnified and soft.
             var dpi = VisualTreeHelper.GetDpi(scene);
+            double at = Math.Max(dpi.DpiScaleX, dpi.DpiScaleY) / PrimaryDpiScale;
             bool cache = w * 1.2 * dpi.DpiScaleX <= 8192 && h * 1.2 * dpi.DpiScaleY <= 8192 && !Trial("nocache");
-            if (cache != scene.CacheMode is BitmapCache) scene.CacheMode = cache ? new BitmapCache(1) : null;
+            var had = scene.CacheMode as BitmapCache;
+            if (!cache) scene.CacheMode = null;
+            else if (had == null || Math.Abs(had.RenderAtScale - at) > .001)
+            {
+                scene.CacheMode = new BitmapCache(at);
+                Log.W(string.Format(System.Globalization.CultureInfo.InvariantCulture, "world cache: {0:0}x{1:0} px, scale {2:0.##} (window dpi {3:0.##}, primary {4:0.##})",
+                    w * 1.2 * dpi.DpiScaleX, h * 1.2 * dpi.DpiScaleY, at, dpi.DpiScaleX, PrimaryDpiScale));
+            }
             // the blurred copies: a margin of 3 sigma around the window keeps the edges from fading to black
             foreach (var host in blurHosts.Children.OfType<Grid>())
             {
@@ -255,6 +266,22 @@ namespace GimzzyLauncher
                 ((VisualBrush)rect.Fill).Viewbox = new Rect(-pad * f, -pad * f, w + 2 * pad * f, h + 2 * pad * f);
             }
         }
+        static double? primaryDpi;
+        static double PrimaryDpiScale
+        {
+            get
+            {
+                if (primaryDpi == null)
+                {
+                    uint d = 0;
+                    try { d = GetDpiForSystem(); } catch (EntryPointNotFoundException) { }
+                    primaryDpi = d > 0 ? d / 96.0 : 1;
+                }
+                return primaryDpi.Value;
+            }
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetDpiForSystem();
+
         void LayoutArtImage(double w, double h)
         {
             if (artSource == null) return;
