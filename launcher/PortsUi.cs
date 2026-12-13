@@ -294,10 +294,11 @@ namespace GimzzyLauncher
             var back = current == "ports" ? "ports" : "updates";
             Show(back);
             var report = PkgReporter();
+            var releaseTag = release != null && releaseOf.TryGetValue(file, out var rt) ? rt : null;   // read here, on the window's thread
             Bg(() =>
             {
                 BackupSavesBefore((prop.Existing == null ? "prima dell'installazione di " : "prima dell'aggiornamento di ") + prop.Name);
-                try { return P.Ports.Install(file, sha, prop, engine, args, Runner.EngineAlreadyRunning, report, default(System.Threading.CancellationToken), release); }
+                try { return P.Ports.Install(file, sha, prop, engine, args, Runner.EngineAlreadyRunning, report, default(System.Threading.CancellationToken), release, releaseTag); }
                 catch (PackageException ex) when (ex.Kind == ProblemKind.Integrity)
                 {
                     throw new PackageException(ProblemKind.Integrity, "Lo ZIP è cambiato dopo l'anteprima o non è più leggibile. Selezionalo di nuovo: non è stato installato nulla.", ex);

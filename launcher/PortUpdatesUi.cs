@@ -178,6 +178,7 @@ namespace GimzzyLauncher
                 .Where(l => System.IO.File.Exists(PackageInstaller.JournalOf(l))).ToList();
             try { var s = Saves.Recover(true); if (s != null) Note(s.Contains("non è leggibile") ? "warn" : "ok", "Salvataggi", s, "saves"); }
             catch (Exception e) { Log.W("saves recovery: " + e.Message); }
+            FindInterruptedFirstInstalls();
             if (layouts.Count == 0) return;
             pkgBusy = true;
             Bg(() => layouts.Select(l =>

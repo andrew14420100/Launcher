@@ -338,15 +338,19 @@ namespace GimzzyLauncher.Porting
                 list.Insert(0, Describe(".", builtinExe, null)); changed = true;
             }
             if (Directory.Exists(PortsDir))
+            {
+                var pending = PendingRoots();
                 foreach (var d in Directory.EnumerateDirectories(PortsDir))
                 {
                     if (Path.GetFileName(d).StartsWith(".")) continue;   // a removal left half-way
                     var rel = "ports" + Path.DirectorySeparatorChar + Path.GetFileName(d);
                     if (list.Any(p => string.Equals(p.Root, rel, StringComparison.OrdinalIgnoreCase))) continue;
+                    if (pending.Contains(rel)) continue;                 // a first install cut short: offered again, never taken as a port
                     var exe = PackageInstaller.EngineIn(Path.Combine(d, "bin"));
                     if (exe == null) continue;
                     list.Add(Describe(rel, exe, Path.GetFileName(d))); changed = true;
                 }
+            }
             foreach (var p in list) changed |= RefreshLocked(p);
             if (State.Active == null || Find(State.Active) == null) { State.Active = State.Ports.FirstOrDefault()?.Id; changed = true; }
             if (changed) try { SaveLocked(); } catch (Exception e) { Log("ports.json not saved: " + e.Message); }
@@ -437,7 +441,7 @@ namespace GimzzyLauncher.Porting
         // Installs (or updates) a port from a ZIP whose SHA-256 the launcher computed when it was chosen. The installer works in a
         // staging folder, keeps a backup of what it replaces and puts it back if anything fails; a new port's folder is removed.
         public (PortEntry port, InstallResult result) Install(string zip, string sha256, PortProposal prop, string preferredEngine, string customArgs,
-            Func<bool> running, Action<InstallProgress> progress, CancellationToken ct = default(CancellationToken), string release = null)
+            Func<bool> running, Action<InstallProgress> progress, CancellationToken ct = default(CancellationToken), string release = null, string releaseTag = null)
         {
             var a = prop.Analysis;
             bool update = prop.Update;
@@ -449,6 +453,8 @@ namespace GimzzyLauncher.Porting
             var root = rel == "." ? Root : Path.Combine(Root, rel);
             if (isNew && Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
                 throw new PackageException(ProblemKind.Structure, "La cartella " + rel + " esiste già e non è un port registrato: spostala o rinominala, poi riprova.");
+            // a first install is noted before its folder exists: cut short, the next start knows what the folder is
+            if (isNew) MarkPending(new PendingInstall { Id = id, Rel = rel, Name = prop.Name, Zip = Path.GetFullPath(zip), Sha256 = sha256, Release = release, Tag = releaseTag, Engine = preferredEngine, Args = customArgs });
             Directory.CreateDirectory(root);
             InstallResult result; PackagePlan plan = null;
             try
@@ -468,7 +474,7 @@ namespace GimzzyLauncher.Porting
             }
             catch
             {
-                if (isNew) try { Directory.Delete(root, true); } catch (Exception e) { Log("new port folder not removed: " + e.Message); }
+                if (isNew) try { Directory.Delete(root, true); ClearPending(id); } catch (Exception e) { Log("new port folder not removed: " + e.Message); }
                 throw;
             }
             lock (sync)
@@ -506,6 +512,7 @@ namespace GimzzyLauncher.Porting
             SaveChangelogLocked(entry, entry.Version, plan.Notes, a?.Manifest?.Changelog);
             SaveLocked();
             }
+            if (isNew) ClearPending(id);
             var installed = Find(id);
             if (installed != null) Prune(installed, KeepVersions);
             return (installed, result);

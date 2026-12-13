@@ -26,7 +26,7 @@ namespace GimzzyLauncher
             var sel = reg.Find(portsSel) ?? reg.Active ?? reg.State.Ports.FirstOrDefault();
             portsSel = sel?.Id;
             var page = PageOf("Gestione port", "I port installati uno accanto all'altro, con le loro versioni. GIOCA avvia sempre il port in uso.",
-                PortsHero(reg.Active), PortListCard(), sel != null ? PortVersionsCard(sel) : null, sel != null ? PortRuntimeCard(sel) : null, sel != null ? PortDiagnosticsCard(sel) : null, PortImportCard(), PortProfilesCard(), PortReleasesCard(), PortSpaceCard(), PortIsolationCard());
+                PortsHero(reg.Active), InterruptedInstallsCard(), PortListCard(), sel != null ? PortVersionsCard(sel) : null, sel != null ? PortRuntimeCard(sel) : null, sel != null ? PortDiagnosticsCard(sel) : null, PortImportCard(), PortProfilesCard(), PortReleasesCard(), PortSpaceCard(), PortIsolationCard());
             return page;
         }
 
