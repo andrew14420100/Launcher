@@ -58,9 +58,12 @@ jobs:
           }
       - name: Misure delle prestazioni (ultima versione pubblicata e questa)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force prestazioni | Out-Null
-          $rel = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest"
+          # with the job's token: the runners share addresses, and the anonymous limit of the API is often used up
+          $rel = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
           $pub = $rel.tag_name.TrimStart('v')
           $zip = Join-Path $env:RUNNER_TEMP "GIMZZY-Launcher-$pub-FULL-win-x64.zip"
           Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$pub/GIMZZY-Launcher-$pub-FULL-win-x64.zip" -OutFile $zip

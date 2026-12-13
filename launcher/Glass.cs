@@ -50,7 +50,7 @@ namespace GimzzyLauncher
                 bool liquid = mat == Mat.Lg && lens.HasValue && style == "liquido" && Look.HasLens;
                 int sigma = mat == Mat.Slab ? 34 : mat == Mat.Acr ? 30 : liquid ? Snap(lens.Value.Blur) : 14;
                 backdropFill.Fill = sh.WorldBlur(sigma);
-                if (Look.HasLens)
+                if (Look.HasLens && !Shell.Trial("nolens"))
                 {
                     // blur(14) saturate(1.9) brightness(1.06) without refraction; the slab: blur(34) saturate(1.35) brightness(.9); menus saturate(1.6)
                     var spec = liquid ? lens.Value : new LensSpec(radius, 1, 0, 0, mat == Mat.Slab ? 1.35 : mat == Mat.Acr ? 1.6 : 1.9);
@@ -179,7 +179,7 @@ namespace GimzzyLauncher
         {
             double sigma = blur / 2, f = sigma >= 10 ? 4 : 1;
             var b = new Border { Background = new SolidColorBrush(Color.FromArgb(A(a), 0, 0, 0)), CornerRadius = new CornerRadius(Math.Max(0, (r + spread) / f)), IsHitTestVisible = false };
-            b.Effect = new BlurEffect { Radius = sigma * Shell.BlurK / f, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
+            if (!Shell.Trial("noblur")) b.Effect = new BlurEffect { Radius = sigma * Shell.BlurK / f, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
             var host = new Canvas { IsHitTestVisible = false, ClipToBounds = false };
             host.Children.Add(b);
             b.CacheMode = new BitmapCache(1);
@@ -240,6 +240,7 @@ namespace GimzzyLauncher
         {
             get
             {
+                if (Trial("opaco")) return "opaco";
                 var m = Cfg["material", "auto"];
                 if (m == "liquido" || m == "leggero" || m == "opaco") return m;
                 return autoMaterial ?? (autoMaterial = AutoMaterial(out _));

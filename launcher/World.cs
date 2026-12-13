@@ -95,18 +95,18 @@ namespace GimzzyLauncher
             artImage.RenderTransformOrigin = new Point(.5, .5);
             artScale = new ScaleTransform(1.04, 1.04); artShift = new TranslateTransform();
             artImage.RenderTransform = new TransformGroup { Children = { artScale, artShift } };
-            if (Look.Shader("Grade") != null) artImage.Effect = artGrade = new GradeEffect();
+            if (Look.Shader("Grade") != null && !Trial("noworldfx")) artImage.Effect = artGrade = new GradeEffect();
             artHost.Children.Add(artImage);
             lower.Children.Add(artHost);
 
             // .tint, soft-light over field and picture
-            if (Look.Shader("Blend") != null) lower.Effect = tintFx = new BlendEffect { C3 = c3, C1 = c1, C2 = c2 };
+            if (Look.Shader("Blend") != null && !Trial("noworldfx")) lower.Effect = tintFx = new BlendEffect { C3 = c3, C1 = c1, C2 = c2 };
             world.Children.Add(lower);
 
             ribbonsHost = BuildRibbons();
             world.Children.Add(ribbonsHost);
             // .grain, overlay over everything below the shade
-            if (Look.Shader("Blend") != null) world.Effect = grainFx = new BlendEffect { Size = new Point4D(1, 1, 0, .07) };
+            if (Look.Shader("Blend") != null && !Trial("noworldfx")) world.Effect = grainFx = new BlendEffect { Size = new Point4D(1, 1, 0, .07) };
             scene.Children.Add(world);
 
             // .shade: left, bottom and top darkening for legibility
@@ -115,6 +115,7 @@ namespace GimzzyLauncher
             shadeHost.Children.Add(new Rectangle { Fill = Css(0, (0, A(.78)), (.42, A(0))) });
             shadeHost.Children.Add(new Rectangle { Fill = Css(180, (0, A(.5)), (.12, A(0))) });
             scene.Children.Add(shadeHost);
+            if (Trial("cache")) scene.CacheMode = new BitmapCache(1);
 
             backdrop.Children.Add(blurHosts);
             backdrop.Children.Add(scene);
@@ -188,7 +189,7 @@ namespace GimzzyLauncher
                 b.Freeze(); return b;
             }
             const string p1 = "M-80,760 C260,560 520,900 860,640 S1380,300 1700,420", p2 = "M-60,880 C340,760 700,980 1040,780 S1500,620 1700,700", p3 = "M-40,300 C300,420 640,180 980,330 S1460,520 1680,260";
-            var glow = new Canvas { Width = 1600, Height = 1000, Opacity = .9, Effect = new BlurEffect { Radius = 14 * BlurK, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance } };
+            var glow = new Canvas { Width = 1600, Height = 1000, Opacity = .9, Effect = Trial("noblur") ? null : new BlurEffect { Radius = 14 * BlurK, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance } };
             glow.Children.Add(Ribbon(p1, G(0), 26)); glow.Children.Add(Ribbon(p2, G(1), 18));
             cv.Children.Add(glow);
             cv.Children.Add(Ribbon(p1, G(0), 3)); cv.Children.Add(Ribbon(p2, G(1), 2));
@@ -222,7 +223,7 @@ namespace GimzzyLauncher
         {
             double f = sigma >= 20 ? 4 : sigma >= 6 ? 2 : 1;
             var src = new VisualBrush(scene) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top };
-            var rect = new Rectangle { Fill = src, Effect = sigma == 0 ? null : new BlurEffect { Radius = sigma * BlurK / f, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance } };
+            var rect = new Rectangle { Fill = src, Effect = sigma == 0 || Trial("noblur") ? null : new BlurEffect { Radius = sigma * BlurK / f, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance } };
             var host = new Grid { ClipToBounds = true, Tag = f, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
             host.Children.Add(rect);
             blurHosts.Children.Add(host);

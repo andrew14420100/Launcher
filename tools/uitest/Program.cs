@@ -114,10 +114,12 @@ namespace UiTest
         }
 
         // ---------- the launcher process ----------
-        public static Process Start()
+        public static Process Start(string fxTrial = null)
         {
             L = new LogTail(LogFile); L.Skip();
-            var p = Process.Start(new ProcessStartInfo(Exe, "--uitest " + Hub.Origin) { WorkingDirectory = Root, UseShellExecute = false });
+            var psi = new ProcessStartInfo(Exe, "--uitest " + Hub.Origin) { WorkingDirectory = Root, UseShellExecute = false };
+            psi.EnvironmentVariables["GIMZZY_UITEST_FX"] = fxTrial ?? "";
+            var p = Process.Start(psi);
             U = new Ui(p);
             var clock = Stopwatch.StartNew();
             var ready = L.WaitFor(l => l.StartsWith("ui ready in "), 90, "«ui ready» (avvio dell'interfaccia)");

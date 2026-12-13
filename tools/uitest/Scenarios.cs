@@ -67,6 +67,7 @@ namespace UiTest
             Scenario("Disinstallazione con conferma", Uninstall);
             Scenario("Ogni pulsante di ogni pagina", EveryButton);
             Scenario("Chiusura forzata durante un'installazione e ripristino al riavvio", ForcedClose);
+            Scenario("Causa del consumo di CPU: un effetto alla volta", EffectCosts);
             Scenario("Fine sessione: memoria e risorse", () =>
             {
                 EnsureRunning();
@@ -329,6 +330,36 @@ namespace UiTest
             Check(Ui.Value(U.ById("repo-box")) == typed, "il testo digitato non c'è più dopo il controllo degli aggiornamenti");
             Say("testo conservato dopo due aggiornamenti della pagina");
             Ui.SetValue(U.ById("repo-box"), "");
+        }
+
+        // The launcher started again with one effect left out (or a cache added) at a time, the same pages measured at rest:
+        // what each one costs on this machine. A diagnosis, not a pass or fail: it fails only if the launcher does.
+        static void EffectCosts()
+        {
+            var variants = new[] { ("", "tutto attivo"), ("still", "senza animazioni"), ("noworldfx", "senza shader dello sfondo"), ("nolens", "senza shader del vetro"),
+                ("noblur", "senza sfocature"), ("opaco", "superfici opache"), ("cache", "sfondo in cache bitmap") };
+            var pages = new[] { "home", "perf", "updates" };
+            var table = new List<string>();
+            foreach (var (fx, label) in variants)
+            {
+                Stop();
+                Start(fx);
+                var line = label.PadRight(28);
+                foreach (var k in pages)
+                {
+                    if (k != "home") Go(k);   // a fresh start opens on Home
+                    Thread.Sleep(2500);
+                    var s = Measure("«" + k + "» " + label + ", inattivo 10 s", 10);
+                    line += (k + " " + s.CpuPct.ToString("0.0") + "%").PadRight(18);
+                }
+                table.Add(line);
+                Console.WriteLine("  " + line);
+            }
+            Notes.Add("CPU a riposo per variante (percentuale di tutti i processori, 10 s per pagina):");
+            foreach (var l in table) Notes.Add("  " + l);
+            Stop();
+            Start();
+            Say(table.Count + " varianti misurate, vedi note");
         }
 
         static void IdlePages()

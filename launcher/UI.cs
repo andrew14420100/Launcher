@@ -90,7 +90,7 @@ namespace GimzzyLauncher
             W.SourceInitialized += (s, e) => { try { Custom.ApplyWindowIcons(W); } catch (Exception ex) { Log.W("window icons: " + ex.Message); } };
 
             sideCol = (ColumnDefinition)W.FindName("SideCol");
-            Motion.Mode = Cfg["motion", Cfg.Flag("animations", true) ? "full" : "none"];
+            Motion.Mode = Trial("still") ? "none" : Cfg["motion", Cfg.Flag("animations", true) ? "full" : "none"];
             BuildWorld(); StartPart("world");
             BuildChrome(); ApplyBranding(); BuildRail(); SetupGlass(); SetupNotes(); StartPart("chrome");
             if (Custom.LastDrop.applied != null && Custom.LastDrop.applied.Count > 0) Note("ok", "Immagini aggiornate dalla cartella Immagini", string.Join(", ", Custom.LastDrop.applied), "custom");
@@ -130,7 +130,7 @@ namespace GimzzyLauncher
             EnableDrop();
             if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Indica la cartella del gioco", Game.Ok ? "ok" : "warn");
             Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "diag" || current == "graphics" || current == "input" || current == "perf") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
-            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("render and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + ")"); RecoverInterruptedInstalls(); LauncherUpdatesStartup(); PortUpdatesStartup(); AutoUpdateCheck(); FixStartup(); if (UiTest) WatchAnimations();
+            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("render and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + (UiTest && fxTrial.Length > 0 ? "; trial " + string.Join(",", fxTrial) : "") + ")"); RecoverInterruptedInstalls(); LauncherUpdatesStartup(); PortUpdatesStartup(); AutoUpdateCheck(); FixStartup(); if (UiTest) WatchAnimations();
                 // a power plan left switched by a session the launcher did not see end goes back now
                 if (!string.IsNullOrEmpty(Cfg["boost_power_restore", ""])) Bg(() => Runner.EngineAlreadyRunning(), running => { if (!running && !Run.Running) { var r = Booster.End(Cfg); if (r != null) Log.W("game booster at start: " + r); } });
             };
@@ -233,6 +233,10 @@ namespace GimzzyLauncher
 
         // --uitest: every page built is written to the log, so the tests can tell a refresh from a needless rebuild
         public static bool UiTest;
+        // --uitest with GIMZZY_UITEST_FX: effects left out (or caches added) one at a time, so the interface test can measure
+        // what each one costs; without --uitest the variable is ignored
+        static readonly string[] fxTrial = (Environment.GetEnvironmentVariable("GIMZZY_UITEST_FX") ?? "").Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        internal static bool Trial(string what) => UiTest && Array.IndexOf(fxTrial, what) >= 0;
         UIElement Build(string key)
         {
             if (UiTest && !indexing) Log.W("uitest build " + key);
