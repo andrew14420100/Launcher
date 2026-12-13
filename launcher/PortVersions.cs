@@ -257,15 +257,28 @@ namespace GimzzyLauncher.Porting
         }
 
         // The port's engine and its kept versions on disk.
+        // Data shared by hard links between the engine and its kept versions is counted once.
         public long DiskBytes(PortEntry p)
         {
-            long n = Bytes(BinOf(p));
-            foreach (var v in Versions(p).Where(v => !v.Current)) n += Bytes(v.Dir);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            long n = Bytes(BinOf(p), seen);
+            foreach (var v in Versions(p).Where(v => !v.Current)) n += Bytes(v.Dir, seen);
             return n;
         }
-        static long Bytes(string dir)
+        static long Bytes(string dir, HashSet<string> seen = null)
         {
-            try { return Directory.Exists(dir) ? new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length) : 0; }
+            try
+            {
+                if (!Directory.Exists(dir)) return 0;
+                long n = 0;
+                foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories))
+                {
+                    var id = seen != null ? HardLinks.Identity(f.FullName) : null;
+                    if (id != null && !seen.Add(id)) continue;
+                    n += f.Length;
+                }
+                return n;
+            }
             catch { return 0; }
         }
 

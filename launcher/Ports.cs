@@ -277,7 +277,7 @@ namespace GimzzyLauncher.Porting
         public string RootOf(PortEntry e) => e.Builtin ? Root : Path.Combine(Root, e.Root);
         public string BinOf(PortEntry e) => Path.Combine(RootOf(e), "bin");
         public string ExeOf(PortEntry e) => PackageInstaller.EngineIn(BinOf(e), e.Engine);
-        public InstallLayout LayoutOf(PortEntry e) => new InstallLayout(RootOf(e));
+        public InstallLayout LayoutOf(PortEntry e) => new InstallLayout(RootOf(e)) { Free = FreeSpace };
         public PortEntry Active => State.Ports.FirstOrDefault(p => p.Id == State.Active) ?? State.Ports.FirstOrDefault();
         public PortEntry Find(string id) => State.Ports.FirstOrDefault(p => p.Id == id);
 
@@ -450,7 +450,7 @@ namespace GimzzyLauncher.Porting
             InstallResult result; PackagePlan plan = null;
             try
             {
-                result = PackageInstaller.Install(zip, sha256, new InstallLayout(root), running, progress, p =>
+                result = PackageInstaller.Install(zip, sha256, new InstallLayout(root) { Free = FreeSpace }, running, progress, p =>
                 {
                     plan = p;
                     if (a?.Manifest != null)

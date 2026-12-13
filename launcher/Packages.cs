@@ -122,6 +122,70 @@ namespace GimzzyLauncher.Packaging
         public bool HasFilesUnder(string dir) { var p = dir + "/"; return Files.Any(f => f.Path.StartsWith(p, StringComparison.OrdinalIgnoreCase)); }
     }
 
+    // Files of an engine that never change in place may be shared between the installed version and the copies kept for
+    // rollback (NTFS hard links): the data is on disk once. Programs (the launcher writes icons into them), settings and text
+    // files are always real copies, so changing one never changes a kept version. Without link support everything is copied.
+    public static class HardLinks
+    {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        static extern bool CreateHardLink(string newFile, string existing, IntPtr security);
+        [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "link", SetLastError = true)]
+        static extern int Link(string oldPath, string newPath);
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct FileInfoByHandle { public uint Attributes; public long Created, Accessed, Written; public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, out FileInfoByHandle info);
+
+        static bool Windows => Environment.OSVersion.Platform == PlatformID.Win32NT;
+        static readonly string[] Never = { ".exe", ".ini", ".cfg", ".conf", ".toml", ".json", ".xml", ".yaml", ".yml", ".txt", ".log", ".md", ".sha256", ".bat", ".cmd", ".ps1" };
+
+        public static bool Linkable(string rel)
+        {
+            var name = Path.GetFileName(rel);
+            return !Never.Any(x => name.EndsWith(x, StringComparison.OrdinalIgnoreCase)) && !InstallLayout.BinPreferences.Contains(name, StringComparer.OrdinalIgnoreCase);
+        }
+
+        public static bool TryLink(string existing, string newFile)
+        {
+            try { return Windows ? CreateHardLink(newFile, existing, IntPtr.Zero) : Link(existing, newFile) == 0; }
+            catch { return false; }
+        }
+
+        // Whether a folder's volume takes hard links: tried once with a scratch file.
+        public static bool Supported(string dir)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                var a = Path.Combine(dir, ".link-" + Guid.NewGuid().ToString("N").Substring(0, 8)); var b = a + "-b";
+                File.WriteAllText(a, "");
+                try { return TryLink(a, b) && File.Exists(b); }
+                finally { try { File.Delete(b); } catch { } try { File.Delete(a); } catch { } }
+            }
+            catch { return false; }
+        }
+
+        // The bytes a linked copy of a folder takes in another folder on the same volume.
+        public static long CopyBytes(string from, string workDir)
+        {
+            if (!Directory.Exists(from)) return 0;
+            bool links = Supported(workDir) && string.Equals(Path.GetPathRoot(Path.GetFullPath(from)), Path.GetPathRoot(Path.GetFullPath(workDir)), StringComparison.OrdinalIgnoreCase);
+            return Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories).Where(f => !links || !Linkable(f.Substring(from.Length + 1))).Sum(f => new FileInfo(f).Length);
+        }
+
+        // The same data on disk has the same identity, whatever name it has; null where it cannot be read.
+        public static string Identity(string path)
+        {
+            if (!Windows) return null;
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    return GetFileInformationByHandle(fs.SafeFileHandle, out var i) ? i.Volume + ":" + i.IndexHigh + ":" + i.IndexLow : null;
+            }
+            catch { return null; }
+        }
+    }
+
     public static class SafeZip
     {
         public const int MaxEntries = 250000;
@@ -295,6 +359,7 @@ namespace GimzzyLauncher.Packaging
     {
         public readonly string Root;
         public InstallLayout(string root) { Root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar); }
+        public Func<string, long> Free;   // free bytes on a path's disk; null: the real disk (tests give a smaller one)
         public string Bin => Path.Combine(Root, "bin");
         public string UserData => Path.Combine(Root, "UserData");
         public string Backups => Path.Combine(UserData, "backups");
@@ -433,7 +498,9 @@ KNOWN ISSUES
 
             // The engine: larp.exe, or for other ports the one program that is not an installer, a runtime or a tool. In a folder
             // named bin it marks a full package; anywhere else, the contents of bin\. More than one candidate: the user chooses.
-            if (updateOf != null && string.IsNullOrEmpty(preferredEngine) && !scan.Files.Any(f => !IsJunk(f.Path) && f.Name.Equals(updateOf, StringComparison.OrdinalIgnoreCase)))
+            // updateOf comes only with a package that declares itself an update, or has no engine: it goes over the installed
+            // version even when it brings a new engine program, so the files it does not carry stay
+            if (updateOf != null && string.IsNullOrEmpty(preferredEngine))
                 return InspectUpdate(plan, scan, updateOf);
             var engines = scan.Files.Where(f => !IsJunk(f.Path) && KnownEngines.Contains(f.Name, StringComparer.OrdinalIgnoreCase)).ToList();
             if (!string.IsNullOrEmpty(preferredEngine))
@@ -792,11 +859,12 @@ KNOWN ISSUES
             var result = new InstallResult { Version = plan.Version ?? "sconosciuta", PreviousVersion = InstalledVersion(L) };
             Directory.CreateDirectory(L.Updates); Directory.CreateDirectory(L.Backups);
             CheckWritable(L.Root);
-            long baseBytes = plan.IsUpdate ? DirBytes(L.Bin) : 0;
+            // an incremental update copies the installed version first: only what cannot be linked takes new space
+            long baseBytes = plan.IsUpdate ? HardLinks.CopyBytes(L.Bin, L.Updates) : 0;
             if (plan.IsUpdate && !File.Exists(Path.Combine(L.Bin, plan.EngineName)))
                 throw new PackageException(ProblemKind.Structure, "L'aggiornamento incrementale va applicato a un port installato: in questa cartella non c'è bin\\" + plan.EngineName + ".");
             long need = baseBytes + plan.BinBytes + plan.RootBytes + (256L << 20);
-            long free = FreeBytes(L.Root);
+            long free = L.Free != null ? L.Free(L.Root) : FreeBytes(L.Root);
             if (free >= 0 && free < need) throw new PackageException(ProblemKind.Space, "Servono " + Size(need) + " liberi sul disco del launcher, ce ne sono " + Size(free) + ". Libera spazio e riprova: non è stato modificato nulla.");
 
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
@@ -812,7 +880,7 @@ KNOWN ISSUES
                 {
                     // an incremental package goes over a copy of the installed version, never over the version itself
                     progress(new InstallProgress("Copia della versione installata"));
-                    CopyDir(L.Bin, Path.Combine(staging, "bin"));
+                    CopyDir(L.Bin, Path.Combine(staging, "bin"), link: true);
                     ct.ThrowIfCancellationRequested();
                 }
                 foreach (var f in plan.BinFiles)
@@ -1002,7 +1070,7 @@ KNOWN ISSUES
                 try
                 {
                     var copy = Path.Combine(L.Updates, "restore-" + stamp);
-                    CopyDir(Path.Combine(backupDir, "bin"), copy);
+                    CopyDir(Path.Combine(backupDir, "bin"), copy, link: true);
                     tx.SwapBin(copy);
                     var created = Path.Combine(backupDir, "created.txt");
                     if (File.Exists(created))
@@ -1050,14 +1118,22 @@ KNOWN ISSUES
 
         static long DirBytes(string dir) { try { return Directory.Exists(dir) ? new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length) : 0; } catch { return 0; } }
 
-        public static void CopyDir(string from, string to, bool overwrite = true)
+        // link: files that may share their data with the copy (HardLinks.Linkable); every other file is a real copy.
+        public static void CopyDir(string from, string to, bool overwrite = true, bool link = false)
         {
             Directory.CreateDirectory(to);
             foreach (var d in Directory.EnumerateDirectories(from, "*", SearchOption.AllDirectories)) Directory.CreateDirectory(Path.Combine(to, d.Substring(from.Length + 1)));
             foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
             {
-                var target = Path.Combine(to, f.Substring(from.Length + 1));
-                if (overwrite || !File.Exists(target)) File.Copy(f, target, overwrite);
+                var rel = f.Substring(from.Length + 1);
+                var target = Path.Combine(to, rel);
+                if (!overwrite && File.Exists(target)) continue;
+                if (link && HardLinks.Linkable(rel))
+                {
+                    if (File.Exists(target)) File.Delete(target);
+                    if (HardLinks.TryLink(f, target)) continue;
+                }
+                File.Copy(f, target, overwrite);
             }
         }
 
