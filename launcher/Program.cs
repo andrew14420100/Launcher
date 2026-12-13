@@ -88,6 +88,7 @@ namespace GimzzyLauncher
                 Custom.LastDrop = Custom.ImportDropFolder();
                 Custom.StartupCheck();
                 Shell shell;
+                try { RenderProfile.Apply(new Config()); } catch (Exception e) { Log.W("graphics profile: " + e.Message); }
                 try { shell = new Shell(null, !args.Contains("--render")); }
                 catch (Exception e)
                 {

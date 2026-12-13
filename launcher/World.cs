@@ -436,7 +436,7 @@ namespace GimzzyLauncher
         {
             pointer = p;
             PointerViews.Run();
-            if (!atHome || !Motion.Full || Run.Running || parallaxQueued) return;
+            if (!atHome || !Motion.Full || Run.Running || Eco || parallaxQueued) return;
             parallaxQueued = true;
             W.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, new Action(() =>
             {

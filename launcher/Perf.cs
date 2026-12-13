@@ -187,7 +187,7 @@ namespace GimzzyLauncher
             // the GPU's temperature from its driver (NVIDIA); the processor's is not readable without a kernel driver
             var smi = gpu?.Vendor == "NVIDIA" ? new NvidiaSmi() : null;
             string gpuPart = rGpu.part.Text;
-            var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
+            var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(Eco ? 2 : 1) };
             Action<LiveHw.Sample> show = s =>
             {
                 bool playing = Run.Running;
@@ -219,7 +219,7 @@ namespace GimzzyLauncher
                 var pids = Run.Running ? Run.TreePids() : null;
                 Task.Run(() => { var r = live.Read(); if (pids != null) r.GameBytes = LiveHw.WorkingSet(pids); return r; }).ContinueWith(t => { busy = false; if (t.Status == TaskStatus.RanToCompletion && timer.IsEnabled) show(t.Result); }, TaskScheduler.FromCurrentSynchronizationContext());
             };
-            var page = PageOf("Prestazioni e hardware", "Cosa sta facendo il PC. I valori si aggiornano ogni secondo, anche mentre il gioco è aperto.", topPane, detail, BenchCard(), BoosterCard(), EngineCard());
+            var page = PageOf("Prestazioni e hardware", "Cosa sta facendo il PC. I valori si aggiornano " + (Eco ? "ogni 2 secondi" : "ogni secondo") + ", anche mentre il gioco è aperto.", topPane, detail, BenchCard(), BoosterCard(), EngineCard());
             // readings only while the page is on screen: leaving it stops the timer, the counters and nvidia-smi
             if (page is FrameworkElement fe)
             {
@@ -253,9 +253,12 @@ namespace GimzzyLauncher
             var partText = new TextBlock { Text = part, FontSize = 12.5, Foreground = Ink2, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
             tx.Children.Add(partText);
             Grid.SetColumn(tx, 1); g.Children.Add(tx);
+            double shownArc = -1;   // nothing shown yet: the first reading always draws
             Action<double, string> set = (v, text) =>
             {
                 value.Text = text;
+                if (v.Equals(shownArc) || !double.IsNaN(v) && !double.IsNaN(shownArc) && Math.Abs(v - shownArc) < .002) return;   // under a fifth of a degree: the same arc
+                shownArc = v;
                 arc.Visibility = double.IsNaN(v) || v <= 0.001 ? Visibility.Collapsed : Visibility.Visible;
                 if (double.IsNaN(v)) return;
                 double a = Math.Min(.9999, Math.Max(0, v)) * 2 * Math.PI;
@@ -271,15 +274,22 @@ namespace GimzzyLauncher
             var sp = new StackPanel { Orientation = Orientation.Horizontal };
             var text = new TextBlock { Text = "—", FontSize = 13, Foreground = Ink2, MinWidth = 64, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
             var track = new Border { Width = 180, Height = 8, CornerRadius = new CornerRadius(4), Background = TrackBrush, VerticalAlignment = VerticalAlignment.Center };
-            var fill = new Border { Width = 0, CornerRadius = new CornerRadius(4), Background = BarBrush, HorizontalAlignment = HorizontalAlignment.Left };
+            // the fill is always full width and shown through a rounded clip: moving the clip redraws the bar alone, where
+            // animating the width would lay the page out again on every frame
+            var clip = new RectangleGeometry(new Rect(0, 0, 0, 8), 4, 4);
+            var fill = new Border { Width = 180, CornerRadius = new CornerRadius(4), Background = BarBrush, HorizontalAlignment = HorizontalAlignment.Left, Clip = clip };
             track.Child = fill;
             sp.Children.Add(text); sp.Children.Add(track);
+            double shown = 0;
             Action<double, string> set = (v, t) =>
             {
                 text.Text = t;
                 double w = double.IsNaN(v) ? 0 : 180 * Math.Min(1, Math.Max(0, v));
-                if (Motion.Still) fill.Width = w;
-                else fill.BeginAnimation(FrameworkElement.WidthProperty, new DoubleAnimation(w, Motion.Ms(400)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                if (Math.Abs(w - shown) < .5) return;   // the same reading: nothing moves, nothing is drawn
+                shown = w;
+                var to = new Rect(0, 0, w, 8);
+                if (Motion.Still) { clip.BeginAnimation(RectangleGeometry.RectProperty, null); clip.Rect = to; }
+                else clip.BeginAnimation(RectangleGeometry.RectProperty, new RectAnimation(to, Motion.Ms(400)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
             };
             return (sp, set);
         }

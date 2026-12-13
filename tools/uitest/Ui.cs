@@ -33,6 +33,28 @@ namespace UiTest
         }
         public static void WaitTrue(Func<bool> cond, double seconds, string what) => Wait(() => cond() ? "" : null, seconds, what);
 
+        // after the launcher rebuilt its window (a change of materials or of graphics profile): the new one, by its handle
+        public AutomationElement Reattach(double seconds)
+        {
+            var old = Proc.MainWindowHandle;
+            Window = Wait(() =>
+            {
+                Proc.Refresh();
+                if (Proc.HasExited) throw new UiFailure("Il launcher si è chiuso ricostruendo la finestra (codice " + Proc.ExitCode + ")");
+                var h = Proc.MainWindowHandle;
+                return h == IntPtr.Zero || h == old ? null : AutomationElement.FromHandle(h);
+            }, seconds, "nuova finestra del launcher");
+            return Window;
+        }
+        // a choice in a drop-down list, through its Expand and SelectionItem patterns
+        public void Choose(AutomationElement combo, string item)
+        {
+            if (combo.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var ec)) { ((ExpandCollapsePattern)ec).Expand(); Thread.Sleep(300); }
+            var it = Wait(() => combo.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, item)), 5, "voce «" + item + "»");
+            ((SelectionItemPattern)it.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+            Thread.Sleep(300);
+        }
+
         public AutomationElement Attach(double seconds)
         {
             Window = Wait(() =>

@@ -622,6 +622,7 @@ namespace GimzzyLauncher
             liveTimer.Tick += (s, e) =>
             {
                 if (!Run.Running) { liveTimer.Stop(); return; }
+                if (W.WindowState == WindowState.Minimized || !W.IsVisible) return;   // while the game is in front: nothing read, nothing drawn
                 state.Text = Run.LabelNow(Run.State) + " da " + Fmt(DateTime.Now - Run.Started) + (Run.State == RunState.Compiling ? " · " + Run.CompileText() : "") + " · memoria " + Util.Size(SafeMem());
                 if (busy) return; busy = true;
                 Bg(() => Directory.Exists(pdir) ? Directory.EnumerateFiles(pdir, "*", SearchOption.AllDirectories).LongCount() : 0L, n =>
@@ -1176,7 +1177,17 @@ namespace GimzzyLauncher
                 catch (System.ComponentModel.Win32Exception) { Toast("Operazione annullata: servono i permessi di amministratore"); }
             };
             nvState.Text = !hasNv ? "Driver NVIDIA non presente: non necessario." : File.Exists(System.IO.Path.Combine(P.UserData, "nvidia-profile.txt")) ? "Applicato da questo launcher." : "Non applicato.";
+            var profileWas = RenderProfile.Choice(Cfg);
             var behaviour = Card("Generale", null,
+                Row("Profilo grafico", "Automatica sceglie in base alla scheda video e all'alimentazione: ora " + RenderProfile.Name(RenderProfile.Resolve(Cfg, out var profileWhy)) + " (" + profileWhy + "). Qualità massima: vetro liquido e animazioni a " + RenderProfile.DisplayHz + " Hz. Risparmio risorse: vetro leggero, 60 fotogrammi, letture ogni 2 secondi. La fluidità delle animazioni cambia al prossimo avvio.",
+                    Named(Combo(new[] { ("auto", "Automatica"), ("max", "Qualità massima"), ("eco", "Risparmio risorse") }, profileWas, v =>
+                    {
+                        if (v == profileWas) return;
+                        Cfg["graphics_profile"] = v; autoMaterial = null;
+                        Log.W("graphics profile chosen " + v);
+                        // the glass and the readings change now; the frames a second of the animations at the next start
+                        Reload();
+                    }), "render-profile", "Profilo grafico")),
                 Row("Animazioni", "Transizioni e sfondo animato. Spente: meno uso di CPU e GPU.", Toggle(Cfg.Flag("animations", true), v => { Cfg.SetFlag("animations", v); Motion.Mode = v ? "full" : "none"; })),
                 Row("Controlla aggiornamenti all'apertura", "Cerca una nuova versione del pacchetto ogni volta che apri il launcher.", Toggle(Cfg.Flag("update_auto", true), v => Cfg.SetFlag("update_auto", v))),
                 Row("Lingua", "Lingua dell'interfaccia del launcher.", T("Italiano", "Body")));

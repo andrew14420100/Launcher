@@ -65,6 +65,7 @@ namespace UiTest
             Scenario("Nessuna ricostruzione delle pagine a riposo, CPU per pagina", IdlePages);
             Scenario("Errori: server, limite di richieste, repository non valido", Errors);
             Scenario("Disinstallazione con conferma", Uninstall);
+            Scenario("Profilo grafico e qualità degli effetti: cambio e ritorno", RenderProfiles);
             Scenario("Ogni pulsante di ogni pagina", EveryButton);
             Scenario("Chiusura forzata durante un'installazione e ripristino al riavvio", ForcedClose);
             Scenario("Causa del consumo di CPU: un effetto alla volta", EffectCosts);
@@ -180,8 +181,12 @@ namespace UiTest
             var dl = L.WaitFor(l => l.StartsWith("port download: " + Alfa), 30, "inizio del download");
             Say(dl.Substring("port download: ".Length));
             Check(dl.Contains("1.2.0-full.zip"), "da 1.0.0 a 1.2.0 doveva scaricare il pacchetto FULL, invece: " + dl);
-            Ui.WaitTrue(() => PortRow("Collaudo Alfa 1.2.0") != null || U.DialogTitle() != null, 120, "Collaudo Alfa 1.2.0 installato");
-            Check(U.DialogTitle() == null || PortRow("Collaudo Alfa 1.2.0") != null, "invece dell'aggiornamento è comparso il dialogo «" + U.DialogTitle() + "»");
+            Ui.WaitTrue(() => U.DialogTitle() != null, 120, "esito dell'aggiornamento");
+            var done = U.DialogTitle();
+            Check(done.StartsWith("Aggiornamento completato"), "invece dell'aggiornamento è comparso il dialogo «" + done + "»");
+            U.Press(DialogButton("Più tardi"));
+            Ui.WaitTrue(() => U.DialogTitle() == null, 10, "chiusura del dialogo");
+            Ui.WaitTrue(() => PortRow("Collaudo Alfa 1.2.0") != null, 20, "riga di Collaudo Alfa 1.2.0");
         }
 
         static void InstallFromSource()
@@ -430,7 +435,36 @@ namespace UiTest
         // cannot put back (play, remove, reset, open folders and sites, install) are listed as skipped, not pressed.
         static readonly string[] Skip = { "GIOCA", "Gioca", "Avvia", "Termina", "Arresta", "Disinstalla", "Rimuovi", "Elimina", "Svuota", "Pulisci", "Ripristina", "Reimposta",
             "Predefinit", "Apri", "Scegli", "Sfoglia", "Importa", "Esporta", "Installa", "Aggiorna", "Applica", "Riavvia", "Scarica", "Segnala", "Copia", "Cambia cartella",
-            "Da cartella", "Attiva", "Usa ", "Annulla l'installazione", "Ricrea", "Compila", "Crea", "Nuovo profilo", "Sostituisci", "Scollega", "Seleziona", "Cambia", "Indica" };
+            "Da cartella", "Attiva", "Usa ", "Annulla l'installazione", "Ricrea", "Compila", "Crea", "Nuovo profilo", "Sostituisci", "Scollega", "Seleziona", "Cambia", "Indica",
+            "Qualità degli effetti" };   // rebuilds the window: its own scenario, RenderProfiles
+
+        // Graphics profile and glass material rebuild the window in the same process: Risparmio risorse then back to
+        // Automatica, Opaco then back to Automatica; each time the new window answers and Prestazioni follows the profile.
+        static void RenderProfiles()
+        {
+            EnsureRunning();
+            Go("general");
+            U.Choose(Ui.Wait(() => U.ById("render-profile"), 10, "elenco «Profilo grafico»"), "Risparmio risorse");
+            L.WaitFor(l => l == "graphics profile chosen eco", 10, "scelta del profilo Risparmio risorse");
+            U.Reattach(30);
+            Go("perf");
+            Check(U.HasText("ogni 2 secondi"), "con Risparmio risorse Prestazioni dovrebbe aggiornarsi ogni 2 secondi");
+            Thread.Sleep(2500);
+            var eco = Measure("«perf» con Risparmio risorse, inattivo 10 s", 10);
+            Say("Risparmio risorse: Prestazioni ogni 2 s, CPU a riposo " + eco.CpuPct.ToString("0.0") + "%");
+            Go("general");
+            U.Choose(Ui.Wait(() => U.ById("render-profile"), 10, "elenco «Profilo grafico»"), "Automatica");
+            L.WaitFor(l => l == "graphics profile chosen auto", 10, "ritorno ad Automatica");
+            U.Reattach(30);   // the new window opens on the same page
+            U.Press(U.WaitButton("Qualità degli effetti: Opaco", null, 20));
+            L.WaitFor(l => l == "material opaco", 10, "scelta del materiale opaco");
+            U.Reattach(30);
+            U.Press(U.WaitButton("Qualità degli effetti: Automatica", null, 20));
+            L.WaitFor(l => l == "material auto", 10, "ritorno al materiale automatico");
+            U.Reattach(30);
+            Go("home");
+            Say("Opaco e ritorno ad Automatica: finestra ricostruita e funzionante");
+        }
 
         static void EveryButton()
         {
