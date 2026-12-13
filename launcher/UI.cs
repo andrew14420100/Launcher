@@ -103,6 +103,13 @@ namespace GimzzyLauncher
                     Ask("Il gioco è in esecuzione", "Chiudendo il launcher il gioco continua a funzionare; il log di questa sessione si ferma. Riaprendo il launcher potrai di nuovo seguirne lo stato e arrestarlo in modo sicuro.",
                         ("Chiudi il launcher", true, () => { TeardownRunUi(); Run = new Runner(); W.Close(); }), ("Annulla", false, null));
                 }
+                else if ((pkgBusy || fixBusy) && !reloading && !closeAnyway)
+                {
+                    // closing now would cut the install half-way: the next start would undo it, but better not to get there
+                    e.Cancel = true;
+                    Ask("Installazione in corso", "Se chiudi ora l'operazione si interrompe a metà: al prossimo avvio il launcher rimetterà la versione di prima. Attendendo qualche istante finisce normalmente.",
+                        ("Attendi", true, null), ("Chiudi comunque", false, () => { closeAnyway = true; W.Close(); }));
+                }
                 else if (!reloading) TeardownRunUi();
             };
             Run.Exited += OnEngineExit;
@@ -124,9 +131,13 @@ namespace GimzzyLauncher
         }
 
         // ---------- navigation ----------
+        bool closeAnyway;
         public void Show(string key)
         {
             if (key == "search") { RunSearch(); return; }
+            // the page already on screen, shown again because something changed (a check finished, a port was verified):
+            // redrawn in place, where the user had scrolled to and with what they were typing, without the entrance
+            if (key == current && pageHost.Children.Count > 0) { Refresh(); return; }
             ((Border)W.FindName("NotesPanel")).Visibility = Visibility.Collapsed;
             Remember(current, key);
             current = key;
@@ -149,6 +160,28 @@ namespace GimzzyLauncher
                 tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(280)) { EasingFunction = ease });
             }
         }
+        void Refresh()
+        {
+            var old = pageHost.Children[0];
+            var scroll = Descendants(old).OfType<ScrollViewer>().Select(v => (v.VerticalOffset, v.HorizontalOffset)).ToList();
+            var boxes = Descendants(old).OfType<TextBox>().ToList();
+            var texts = boxes.Select(b => b.Text).ToList();
+            int focused = boxes.FindIndex(b => b.IsKeyboardFocusWithin);
+            Rebuild();
+            if (pageHost.Children.Count == 0 || ReferenceEquals(pageHost.Children[0], old)) return;
+            var page = pageHost.Children[0];
+            var now = Descendants(page).OfType<TextBox>().ToList();
+            // the same page built again has the same fields in the same order: the one being typed in keeps what was typed
+            if (focused >= 0 && now.Count == texts.Count && !now[focused].IsReadOnly && string.IsNullOrEmpty(now[focused].Text)) now[focused].Text = texts[focused];
+            W.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                var views = Descendants(page).OfType<ScrollViewer>().ToList();
+                if (views.Count == scroll.Count)
+                    for (int i = 0; i < views.Count; i++) { views[i].ScrollToVerticalOffset(scroll[i].VerticalOffset); views[i].ScrollToHorizontalOffset(scroll[i].HorizontalOffset); }
+                if (focused >= 0 && focused < now.Count && now.Count == texts.Count) { now[focused].Focus(); now[focused].CaretIndex = now[focused].Text.Length; }
+            }), DispatcherPriority.Loaded);
+        }
+
         // The same page drawn again in place (after a resize or a change), without the entrance animation.
         void Rebuild()
         {

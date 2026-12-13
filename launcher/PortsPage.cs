@@ -169,6 +169,7 @@ namespace GimzzyLauncher
                 var all = PortSources.Load(P.Root); if (!all.Contains(r, StringComparer.OrdinalIgnoreCase)) all.Add(r);
                 PortSources.Save(P.Root, all);
                 releasesSeen = null;
+                repo.Text = "";
                 Toast(r + " aggiunto alle fonti", "ok");
                 Show("ports");
             };
