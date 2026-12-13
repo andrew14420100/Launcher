@@ -453,6 +453,29 @@ namespace GimzzyLauncher.SelfUpdate
         }
     }
 
+    // One argument on a Windows command line, read back exactly by CommandLineToArgvW (the runtime of every program
+    // the launcher starts): quotes escaped, and the backslashes before a quote or before the closing quote doubled, so a
+    // path that ends with \ (D:\) or an argument with " cannot run into the next one.
+    public static class CommandLine
+    {
+        public static string Quote(string s)
+        {
+            s = s ?? "";
+            if (s.Length > 0 && s.IndexOfAny(new[] { ' ', '\t', '\n', '\v', '"' }) < 0) return s;
+            var b = new StringBuilder("\"");
+            int slashes = 0;
+            foreach (var c in s)
+            {
+                if (c == '\\') { slashes++; continue; }
+                if (c == '"') b.Append('\\', slashes * 2 + 1).Append('"');
+                else b.Append('\\', slashes).Append(c);
+                slashes = 0;
+            }
+            return b.Append('\\', slashes * 2).Append('"').ToString();
+        }
+        public static string Join(IEnumerable<string> args) => string.Join(" ", args.Select(Quote));
+    }
+
     public sealed class SwapArgs
     {
         public string Root, Staging, From, To, LauncherName; public int Pid;
@@ -460,7 +483,7 @@ namespace GimzzyLauncher.SelfUpdate
         {
             return string.Join(" ", new[] { "--root", Root, "--staging", Staging, "--pid", Pid.ToString(CultureInfo.InvariantCulture), "--from", From, "--to", To, "--launcher", LauncherName }.Select(Quote));
         }
-        static string Quote(string s) { return "\"" + s.Replace("\"", "") + "\""; }
+        static string Quote(string s) => CommandLine.Quote(s.Replace("\"", ""));
         public static SwapArgs Parse(string[] a)
         {
             Func<string, string> get = k => { int i = Array.IndexOf(a, k); return i >= 0 && i + 1 < a.Length ? a[i + 1] : null; };

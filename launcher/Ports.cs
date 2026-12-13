@@ -1,4 +1,4 @@
-// Ports: GIMZZY, LARP, LarpCity and any other build of a game engine, installed side by side and chosen before playing.
+﻿// Ports: GIMZZY, LARP, LarpCity and any other build of a game engine, installed side by side and chosen before playing.
 //
 // Layout under the launcher's folder:
 //   bin\                       the port that came with the package (kept where it always was: the updater and the fixes use it)
@@ -679,7 +679,7 @@ namespace GimzzyLauncher.Porting
         // Starts a port's own program with the given arguments, without a window, and returns its exit code and output.
         public static (int exit, string output) RunProgram(string exe, IEnumerable<string> args, string workDir, int timeoutMs)
         {
-            var psi = new ProcessStartInfo(exe, string.Join(" ", args.Select(a => a.Length > 0 && !a.Contains(" ") && !a.Contains("\"") ? a : "\"" + a.Replace("\"", "\\\"") + "\"")))
+            var psi = new ProcessStartInfo(exe, GimzzyLauncher.SelfUpdate.CommandLine.Join(args))
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = workDir ?? Path.GetDirectoryName(exe) };
             using (var p = Process.Start(psi))
             {

@@ -68,4 +68,47 @@ namespace Launcher.Tests
         public void Only_a_loopback_origin_is_accepted_for_the_interface_tests(string origin, bool ok)
             => Assert.Equal(ok, GimzzyLauncher.SelfUpdate.Http.MirrorOf(origin) != null);
     }
+
+    // The command line of the engine, of a port's program and of the updater: what the program reads back is exactly what
+    // the launcher meant, whatever the argument holds.
+    public class CommandLineTests
+    {
+        // The rules of CommandLineToArgvW and of the Microsoft C runtime, as documented.
+        internal static System.Collections.Generic.List<string> Parse(string line)
+        {
+            var args = new System.Collections.Generic.List<string>(); var cur = new System.Text.StringBuilder(); bool quoted = false, any = false; int i = 0;
+            while (i < line.Length)
+            {
+                char c = line[i];
+                if (c == '\\')
+                {
+                    int n = 0; while (i < line.Length && line[i] == '\\') { n++; i++; }
+                    if (i < line.Length && line[i] == '"') { cur.Append('\\', n / 2); if (n % 2 == 1) { cur.Append('"'); i++; } }
+                    else cur.Append('\\', n);
+                    any = true; continue;
+                }
+                if (c == '"') { if (quoted && i + 1 < line.Length && line[i + 1] == '"') { cur.Append('"'); i += 2; continue; } quoted = !quoted; any = true; i++; continue; }
+                if ((c == ' ' || c == '\t') && !quoted) { if (any) { args.Add(cur.ToString()); cur.Clear(); any = false; } i++; continue; }
+                cur.Append(c); any = true; i++;
+            }
+            if (any) args.Add(cur.ToString());
+            return args;
+        }
+
+        [Fact]
+        public void Every_argument_is_read_back_as_it_was()
+        {
+            var cases = new[] { "plain", "", "con spazi", @"D:\", @"C:\Giochi\Mio Port\", @"C:\a b\\", "\"virgolette\"", @"a\""b", @"\\server\share\x y", "--data=C:\\Users\\Io\\Salvataggi gioco\\", "tab\tqui", "ultimo" };
+            var line = GimzzyLauncher.SelfUpdate.CommandLine.Join(cases);
+            Assert.Equal(cases, Parse(line));
+        }
+
+        [Fact]
+        public void The_updater_arguments_survive_a_root_folder_and_spaces()
+        {
+            var a = new GimzzyLauncher.SelfUpdate.SwapArgs { Root = @"D:\", Staging = @"D:\GIMZZY Launcher\UserData\launcher-update\nuova", Pid = 42, From = "2.0.0", To = "2.0.1", LauncherName = "GIMZZY Launcher.exe" };
+            var back = GimzzyLauncher.SelfUpdate.SwapArgs.Parse(Parse(a.ToCommandLine()).ToArray());
+            Assert.Equal(a.Root, back.Root); Assert.Equal(a.Staging, back.Staging); Assert.Equal(42, back.Pid); Assert.Equal("2.0.1", back.To); Assert.Equal(a.LauncherName, back.LauncherName);
+        }
+    }
 }

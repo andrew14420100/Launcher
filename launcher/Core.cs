@@ -707,7 +707,7 @@ namespace GimzzyLauncher
             return a;
         }
 
-        public static string Quote(string s) { return s.Length > 0 && !s.Contains(" ") && !s.Contains("\"") ? s : "\"" + s.Replace("\"", "\\\"") + "\""; }
+        public static string Quote(string s) => GimzzyLauncher.SelfUpdate.CommandLine.Quote(s);
 
         // The program and folder a runtime description names, else the port's engine in its own folder.
         public static ProcessStartInfo Psi(IEnumerable<string> args, Dictionary<string, string> env, RuntimeLaunch launch = null)

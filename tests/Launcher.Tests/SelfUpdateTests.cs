@@ -430,7 +430,7 @@ namespace Launcher.Tests
             return (r, args);
         }
 
-        static string[] SplitArgs(string s) => System.Text.RegularExpressions.Regex.Matches(s, "\"([^\"]*)\"").Cast<System.Text.RegularExpressions.Match>().Select(m => m.Groups[1].Value).ToArray();
+        static string[] SplitArgs(string s) => CommandLineTests.Parse(s).ToArray();
 
         [Fact]
         public async Task Replaces_the_programs_starts_the_new_launcher_and_keeps_settings()
