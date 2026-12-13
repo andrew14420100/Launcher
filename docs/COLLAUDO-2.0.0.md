@@ -15,7 +15,7 @@ resta come storico del primo collaudo dei port.
 | Aggiornamento automatico da versioni pubblicate (CI) | 1.3.1 e 1.3.3 installate dal loro FULL, aggiornate a 2.0.0 con il pacchetto leggero tramite GIMZZY Updater, con il profilo di un utente | superato (`result = ok` per entrambe) |
 | Aggiornamento di un port dalle release GitHub (CI) | release reali di questo repository, scaricate, verificate e installate come port | superato |
 | Schermate (CI) | 16 pagine in 12 configurazioni: 1920×1080, 2560×1440, 3840×2160, con scala di Windows al 125, 150 e 200%, più 1440×900, 1280×720 e 1044×788 | 192 combinazioni senza elementi oltre il bordo; ogni immagine ha la dimensione richiesta |
-| CodeQL | analisi del codice C# a ogni commit | nessun avviso |
+| CodeQL | analisi del codice C# a ogni commit | superata (l'elenco degli avvisi non è leggibile con i permessi di questa sessione) |
 
 «Simulato» indica un test con motori sintetici (programmi costruiti dal test con un'intestazione PE valida):
 verifica la logica del launcher, **non** la compatibilità con un runtime.
