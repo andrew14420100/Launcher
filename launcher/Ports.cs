@@ -700,6 +700,10 @@ namespace GimzzyLauncher.Porting
             }
         }
 
+        // the engines started only to ask their version: not a game, and over in a moment
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> probes = new System.Collections.Concurrent.ConcurrentDictionary<int, bool>();
+        public static bool IsProbe(int pid) => probes.ContainsKey(pid);
+
         // Starts "<engine> --version" (larp contract) and reports whether it answered.
         public static (bool ok, string note) Probe(string exe, int timeoutMs = 30000)
         {
@@ -707,13 +711,16 @@ namespace GimzzyLauncher.Porting
             {
                 var psi = new ProcessStartInfo(exe, "--version") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = Path.GetDirectoryName(exe) };
                 using (var p = Process.Start(psi))
+                try
                 {
+                    probes[p.Id] = true;
                     var outText = p.StandardOutput.ReadToEndAsync(); var errText = p.StandardError.ReadToEndAsync();
                     if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } return (false, "il motore non ha risposto in " + timeoutMs / 1000 + " s"); }
                     var text = (outText.Result + "\n" + errText.Result).Trim();
                     var last = text.Split('\n').Select(l => Regex.Replace(l, @"\x1b\[[0-9;]*m", "").Trim()).LastOrDefault(l => l.Length > 0) ?? "";
                     return p.ExitCode == 0 ? (true, "risponde: " + (last.Length > 120 ? last.Substring(0, 120) + "…" : last)) : (false, "uscita " + p.ExitCode + (last.Length > 0 ? ": " + last : ""));
                 }
+                finally { probes.TryRemove(p.Id, out _); }
             }
             catch (Exception e) { return (false, e.Message); }
         }

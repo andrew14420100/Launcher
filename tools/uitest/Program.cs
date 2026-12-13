@@ -271,6 +271,8 @@ namespace UiTest
                 var anim = L.Seen.LastOrDefault(l => l.StartsWith("uitest clocks "));
                 if (anim != null) s.Work += " · animazioni attive (" + anim.Substring(14) + ")";
                 if (threads != null) s.Work += " · thread: " + threads;
+                var disp = L.Seen.LastOrDefault(x => x.StartsWith("uitest dispatcher "));
+                if (disp != null) s.Work += " · interfaccia (" + disp.Substring(18) + ")";
             }
             Samples.Add(s);
             return s;

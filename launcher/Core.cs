@@ -747,7 +747,14 @@ namespace GimzzyLauncher
                 foreach (var exe in P.Ports.State.Ports.Select(x => P.Ports.ExeOf(x)).Where(x => x != null).Distinct(StringComparer.OrdinalIgnoreCase))
                     foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
                     {
-                        try { if (string.Equals(Path.GetFullPath(p.MainModule.FileName), Path.GetFullPath(exe), StringComparison.OrdinalIgnoreCase)) return true; } catch { }
+                        try
+                        {
+                            if (!string.Equals(Path.GetFullPath(p.MainModule.FileName), Path.GetFullPath(exe), StringComparison.OrdinalIgnoreCase)) continue;
+                            // the launcher's own check of a port just installed (--version): let it end rather than call it a game
+                            if (PortRegistry.IsProbe(p.Id) && p.WaitForExit(1500)) continue;
+                            return true;
+                        }
+                        catch { }
                     }
             }
             catch { }

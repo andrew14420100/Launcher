@@ -105,7 +105,8 @@ namespace GimzzyLauncher
             else ((TextBlock)W.FindName("SplashLetter")).Text = Custom.SidebarName.Length > 0 ? Custom.SidebarName.Substring(0, 1).ToUpperInvariant() : "G";
             ((TextBlock)W.FindName("SplashName")).Text = Custom.LauncherName;
             sp.Visibility = Visibility.Visible; sp.Opacity = 1;
-            ((TranslateTransform)W.FindName("SplashBarShift")).BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-80, 220, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = RepeatBehavior.Forever, Name = "splash" });
+            splashBar.Stop();
+            splashBar.Add((TranslateTransform)W.FindName("SplashBarShift"), TranslateTransform.XProperty, new DoubleAnimation(-80, 220, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = RepeatBehavior.Forever, Name = "splash" });
             var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
             var st = new ScaleTransform(1, 1); var box = (Border)W.FindName("SplashLogoBox"); box.RenderTransformOrigin = new Point(0.5, 0.5); box.RenderTransform = st;
             st.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.86, 1, TimeSpan.FromMilliseconds(700)) { EasingFunction = ease });
@@ -118,11 +119,12 @@ namespace GimzzyLauncher
             stop.Tick += (s, e) => { stop.Stop(); if (sp.Visibility == Visibility.Visible) { Log.W("splash: fade did not end, hidden"); HideSplash(); } };
             stop.Start();
         }
+        readonly Endless splashBar = new Endless();
         void HideSplash()
         {
             var sp = (Grid)W.FindName("Splash");
             sp.BeginAnimation(UIElement.OpacityProperty, null); sp.Visibility = Visibility.Collapsed;
-            ((TranslateTransform)W.FindName("SplashBarShift")).BeginAnimation(TranslateTransform.XProperty, null);
+            splashBar.Stop();
         }
 
         // ---------- pictures in pages ----------

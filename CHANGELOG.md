@@ -21,6 +21,9 @@ Correzioni emerse dal collaudo dopo la 2.0.0. Dettagli e limiti delle verifiche 
 - Un pacchetto UPDATE il cui `port.json` dichiara l'id con trattini o maiuscole (`collaudo-alfa`)
   veniva rifiutato come «aggiornamento per un port che non è installato», anche con il port presente:
   ora l'id dichiarato si confronta come quello registrato (`collaudoalfa`).
+- *Aggiorna tutti* si fermava con «Gioco in esecuzione» subito dopo il primo port: la prova di avvio
+  (`--version`) che il launcher fa sul motore appena installato veniva scambiata per una partita. Ora
+  la prova del launcher viene attesa per un istante; un motore avviato davvero blocca come prima.
 
 ### Download e installazione
 - Un download interrotto riprende correttamente; se il server rifiuta la ripresa, ricomincia da capo
@@ -51,8 +54,9 @@ Correzioni emerse dal collaudo dopo la 2.0.0. Dettagli e limiti delle verifiche 
   con il numero di processi aperti.
 - Le barre di Prestazioni si muovono senza ricalcolare l'impaginazione della pagina, e anelli e barre
   non ridisegnano nulla quando la lettura non cambia.
-- La barra animata della schermata iniziale si ferma anche quando la sua dissolvenza viene interrotta:
-  prima poteva restare in moto, invisibile, per tutta la sessione.
+- Le animazioni continue (barra della schermata iniziale, indicatori di caricamento, pulsazione di
+  «Effetti sospesi») ora si fermano davvero: prima, tolte dallo schermo, i loro orologi restavano attivi
+  finché la memoria non veniva ripulita e tenevano WPF a disegnare a ogni aggiornamento del monitor.
 - Dopo la chiusura del gioco l'indicatore «Effetti sospesi mentre giochi» non continua più ad animarsi
   di nascosto; con il launcher ridotto a icona si fermano le animazioni continue e le letture dal vivo,
   che riprendono quando la finestra torna sullo schermo.

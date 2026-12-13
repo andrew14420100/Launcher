@@ -241,6 +241,7 @@ namespace GimzzyLauncher
             }
         }
         // .fxoff: while the game runs, the title bar says the launcher has put its effects to rest (hidden in a compact window)
+        readonly Endless pillPulse = new Endless();
         void UpdatePill()
         {
             var pill = (Border)W.FindName("RunPill"); var st = Run.State;
@@ -263,11 +264,11 @@ namespace GimzzyLauncher
                 var a = new DoubleAnimation(1, 2.2, TimeSpan.FromSeconds(1.4)) { RepeatBehavior = RepeatBehavior.Forever };
                 var o = new DoubleAnimation(0.6, 0, TimeSpan.FromSeconds(1.4)) { RepeatBehavior = RepeatBehavior.Forever };
                 Timeline.SetDesiredFrameRate(a, 24); Timeline.SetDesiredFrameRate(o, 24);
-                sc.BeginAnimation(ScaleTransform.ScaleXProperty, a); sc.BeginAnimation(ScaleTransform.ScaleYProperty, a); pulse.BeginAnimation(UIElement.OpacityProperty, o);
+                pillPulse.Add(sc, ScaleTransform.ScaleXProperty, a).Add(sc, ScaleTransform.ScaleYProperty, a).Add(pulse, UIElement.OpacityProperty, o);
             }
             else if (!live && pulse.Tag as string == "on")
             {
-                pulse.Tag = null; sc.BeginAnimation(ScaleTransform.ScaleXProperty, null); sc.BeginAnimation(ScaleTransform.ScaleYProperty, null); pulse.BeginAnimation(UIElement.OpacityProperty, null); pulse.Opacity = 0;
+                pulse.Tag = null; pillPulse.Stop(); pulse.Opacity = 0;
             }
         }
 
@@ -357,13 +358,12 @@ namespace GimzzyLauncher
             var a = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.9)) { RepeatBehavior = RepeatBehavior.Forever }; Timeline.SetDesiredFrameRate(a, 30);
             if (UiTest) a.Name = "spinner_" + System.Text.RegularExpressions.Regex.Replace(text, "[^A-Za-z0-9]+", "_").Trim('_');
             // an endless clock keeps what it turns alive: it runs only while the spinner is on screen and the window is not minimised
-            bool turning = false;
+            var turn = new Endless();
             Action sync = () =>
             {
                 bool on = sp.IsLoaded && sp.IsVisible && W.WindowState != WindowState.Minimized;
-                if (on == turning) return;
-                turning = on;
-                rt.BeginAnimation(RotateTransform.AngleProperty, on ? a : null);
+                if (on == turn.Running) return;
+                if (on) turn.Add(rt, RotateTransform.AngleProperty, a); else turn.Stop();
             };
             sp.Loaded += (s, e) => sync();
             sp.Unloaded += (s, e) => sync();

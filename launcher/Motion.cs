@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Windows;
 using System.Windows.Media.Animation;
 
@@ -96,6 +96,25 @@ namespace GimzzyLauncher
             for (int i = 1; i < xs.Length; i++)
                 if (x <= xs[i]) { double s = xs[i] - xs[i - 1]; return s <= 0 ? ys[i] : ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / s; }
             return 1;
+        }
+    }
+    // An endless animation that stops for good. BeginAnimation(dp, null) only takes the clock off its property: the clock,
+    // still active, keeps the timing tree ticking, a frame at every refresh of the screen, until the collector finds it.
+    public sealed class Endless
+    {
+        readonly System.Collections.Generic.List<(IAnimatable target, DependencyProperty dp, AnimationClock clock)> parts = new System.Collections.Generic.List<(IAnimatable, DependencyProperty, AnimationClock)>();
+        public bool Running => parts.Count > 0;
+        public Endless Add(IAnimatable target, DependencyProperty dp, AnimationTimeline a)
+        {
+            var c = a.CreateClock();
+            target.ApplyAnimationClock(dp, c);
+            parts.Add((target, dp, c));
+            return this;
+        }
+        public void Stop()
+        {
+            foreach (var (t, dp, c) in parts) { c.Controller?.Stop(); t.ApplyAnimationClock(dp, null); }
+            parts.Clear();
         }
     }
 }

@@ -230,6 +230,15 @@ namespace GimzzyLauncher
         void WatchAnimations()
         {
             var counts = new Dictionary<string, int>(); int samples = 0; string last = null;
+            // what the interface thread runs, by method: the drawing of a frame is one of them (MediaContext.RenderMessageHandler)
+            var ops = new Dictionary<string, int>(); var opsSince = DateTime.UtcNow;
+            var method = typeof(DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Dispatcher.CurrentDispatcher.Hooks.OperationCompleted += (s, e) =>
+            {
+                var d = method?.GetValue(e.Operation) as Delegate;
+                var k = (d == null ? "?" : d.Method.DeclaringType?.Name + "." + d.Method.Name) + "@" + e.Operation.Priority;
+                ops[k] = (ops.TryGetValue(k, out var n) ? n : 0) + 1;
+            };
             var t = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
             t.Tick += (s, e) =>
             {
@@ -239,6 +248,10 @@ namespace GimzzyLauncher
                 samples++;
                 foreach (var d in now.Distinct()) counts[d] = (counts.TryGetValue(d, out var n) ? n : 0) + 1;
                 if (samples < 10) return;
+                double secs = Math.Max(.5, (DateTime.UtcNow - opsSince).TotalSeconds); opsSince = DateTime.UtcNow;
+                Log.W("uitest dispatcher " + current + ": " + (ops.Values.Sum() / secs).ToString("0.0") + "/s · " +
+                    string.Join(", ", ops.OrderByDescending(kv => kv.Value).Take(6).Select(kv => kv.Key + " " + (kv.Value / secs).ToString("0.0") + "/s")));
+                ops.Clear();
                 var line = counts.Count == 0 ? "nessuno" : string.Join(", ", counts.OrderByDescending(kv => kv.Value).Select(kv => kv.Key + " (" + kv.Value + "/" + samples + ")"));
                 counts.Clear(); samples = 0;
                 line = current + ": " + line;
