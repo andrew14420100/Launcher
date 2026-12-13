@@ -179,6 +179,36 @@ namespace Launcher.Tests
             Assert.Equal("sdl 404", File.ReadAllText(Path.Combine(bin, "SDL3.dll")));
         }
 
+        // The sequence from the request: GIMZZY 4.0.0, then a LARP port next to it and in use, then GIMZZY updated to 4.0.4 and back in use.
+        [Fact]
+        public void Gimzzy_400_then_larp_then_gimzzy_404()
+        {
+            var f = new Fixture();
+            f.Write("UserData/data/7952987A/saves/slot1.sav", "progressi");
+            var r = Registry(f);
+            var (g, _) = Import(r, f.Zip("GIMZZY-4.0.0-FULL.zip", new (string, object)[] { ("G/bin/larp.exe", Gimzzy("4.0.0")), ("G/bin/version.ini", "version = 4.0.0\n") }));
+            r.Activate(g.Id);
+            var (l, _) = Import(r, f.Zip("larp-1.0.zip", new (string, object)[] { ("larp/bin/larp.exe", LarpLike("1.0")), ("larp/bin/version.ini", "version = 1.0\nname = LARP\n") }));
+            Assert.NotEqual(g.Id, l.Id); Assert.Equal("larp", l.ProfileId);
+            r.Activate(l.Id);
+            Assert.Equal(l.Id, r.Active.Id);
+            var larpBefore = File.ReadAllBytes(Path.Combine(r.BinOf(l), "larp.exe"));
+
+            // the update names its port: it goes to GIMZZY even with LARP in use
+            var (g2, _) = Import(r, f.Zip("GIMZZY-4.0.4-UPDATE.zip", new (string, object)[]
+                { ("port.json", @"{ ""id"": ""gimzzy"", ""type"": ""update"", ""base"": ""4.0.0"", ""version"": ""4.0.4"" }"), ("bin/larp.exe", Gimzzy("4.0.4")) }));
+            Assert.Equal(g.Id, g2.Id); Assert.Equal("4.0.4", g2.Version);
+            Assert.Equal(l.Id, r.Active.Id);                       // installing does not switch
+            Assert.Equal(larpBefore, File.ReadAllBytes(Path.Combine(r.BinOf(l), "larp.exe")));
+            r.Activate(g.Id);
+
+            var reread = new PortRegistry(f.Root).Load();           // as after a restart
+            Assert.Equal(g.Id, reread.Active.Id);
+            Assert.Equal("4.0.4", reread.Active.Version);
+            Assert.Equal("1.0", reread.Find(l.Id).Version);
+            Assert.Equal("progressi", f.Read("UserData/data/7952987A/saves/slot1.sav"));
+        }
+
         [Fact]
         public void An_update_for_another_version_or_without_a_version_changes_nothing()
         {

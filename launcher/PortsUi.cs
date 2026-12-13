@@ -19,7 +19,9 @@ namespace GimzzyLauncher
         {
             if (p.Contract == Contract.Custom && !p.Verified) return "Da verificare: nessuna partita completata con questo motore";
             if (!p.Verified) return "Da verificare";
-            return "Verificato" + (string.IsNullOrEmpty(p.VerifiedNote) ? "" : " · " + p.VerifiedNote);
+            // the probe keeps the engine's own answer in the log; here only what it means
+            if (string.IsNullOrEmpty(p.VerifiedNote)) return "Verificato";
+            return "Verificato · " + (p.VerifiedNote.StartsWith("risponde") ? "il motore risponde all'avvio di prova" : p.VerifiedNote);
         }
 
         // The engine settings in place belong to another port or version: they go to a backup and the chosen engine's defaults come in.

@@ -20,7 +20,7 @@ namespace GimzzyLauncher
             empty.Children.Add(new Border { Width = 40, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 14, 0), Child = Icons.Draw(Icons.Stroke["download"], 22, Ink2, 1.8) });
             var et = new StackPanel();
             et.Children.Add(new TextBlock { Text = "Nessun download in corso", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Ink });
-            et.Children.Add(new TextBlock { Text = "Gli aggiornamenti del launcher e i port installati da un file ZIP compaiono qui mentre si scaricano e si installano.", FontSize = 12.5, Foreground = Ink2, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+            et.Children.Add(new TextBlock { Text = "Gli aggiornamenti del launcher e i port, da un file ZIP o da GitHub, compaiono qui mentre si scaricano e si installano.", FontSize = 12.5, Foreground = Ink2, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
             Grid.SetColumn(et, 1); empty.Children.Add(et);
 
             var head = new Grid { Margin = new Thickness(0, 0, 0, 6) };
@@ -78,7 +78,7 @@ namespace GimzzyLauncher
             });
             fillHistory();
             var histCard = Card("Cronologia", "Gli ultimi download e installazioni dei port. Salvataggi e file scaricati non vengono toccati se la svuoti.", hist,
-                Btn("Svuota la cronologia", () => Bg(() => { History.Clear(); return 0; }, _ => fillHistory())));
+                Buttons(Btn("Svuota la cronologia", () => Bg(() => { History.Clear(); return 0; }, _ => fillHistory()))));
 
             bool hadLauncherUpdate = luAvail != null; var lastPending = PendingUpdate;
             Action refresh = () =>

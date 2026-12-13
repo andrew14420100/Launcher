@@ -42,11 +42,11 @@ namespace GimzzyLauncher
             text.Children.Add(facts);
             if (p != null)
             {
-                var parts = new List<string> { FamilyText(p), p.Engine, PortState(p) };
+                var parts = new List<string> { FamilyText(p), p.Engine, p.Builtin ? "bin\\ del pacchetto" : p.Root };
                 if (!string.IsNullOrEmpty(p.Arch)) parts.Insert(2, p.Arch);
                 facts.Text = string.Join(" · ", parts.Where(x => !string.IsNullOrEmpty(x)));
                 var chips = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
-                chips.Children.Add(Chip(ProvenanceText(p), p.Provenance == "ufficiale" || p.Provenance == "pubblicato" ? Ok : Muted));
+                chips.Children.Add(Chip(ProvenanceText(p), p.Provenance == "ufficiale" || p.Provenance == "pubblicato" || (p.Builtin && p.Provenance == null) ? Ok : Muted));
                 chips.Children.Add(Chip(p.Verified ? "Verificato" : "Da verificare", p.Verified ? Ok : Muted));
                 var size = Chip("Spazio…", Muted); chips.Children.Add(size);
                 text.Children.Add(chips);
@@ -73,7 +73,7 @@ namespace GimzzyLauncher
                 case "ufficiale": return "Build ufficiale riconosciuta";
                 case "pubblicato": return "SHA-256 uguale a quello pubblicato";
                 case "sconosciuta": return "Origine non verificata";
-                default: return "Origine non registrata";
+                default: return p.Builtin ? "Incluso nel pacchetto del launcher" : "Origine non registrata";
             }
         }
 
