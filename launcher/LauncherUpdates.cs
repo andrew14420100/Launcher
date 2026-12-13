@@ -415,19 +415,8 @@ namespace GimzzyLauncher
             {
                 // a file the launcher has just downloaded and hashed is not read a second time
                 var fingerprint = knownSha ?? Sha256Text.OfFile(file, (d, t) => report(new InstallProgress("Calcolo dello SHA-256", d, t)));
-                report(new InstallProgress("Lettura del pacchetto"));
-                string updateOf = null;
-                using (var z = PackageInstaller.OpenZip(file))
-                {
-                    // an incremental package is read against the port it updates: the one its manifest names, else the chosen one
-                    var (m, hasEngine) = PortRegistry.Peek(z);
-                    if (engine == null && (m?.IsUpdate == true || !hasEngine)) updateOf = P.Ports.UpdateTarget(m, forPort)?.Engine;
-                }
-                PackagePlan plan;
-                using (var z = PackageInstaller.OpenZip(file)) plan = PackageInstaller.Prepare(file, z, fingerprint, engine, updateOf);
-                report(new InstallProgress("Analisi del motore"));
-                var analysis = P.Ports.Analyze(file, plan, published, publishedBy);
-                return (plan, analysis);
+                report(new InstallProgress("Lettura e analisi del pacchetto"));
+                return P.Ports.Read(file, fingerprint, forPort, engine, published, publishedBy);
             }, r => { pkgBusy = false; PkgDone(); ShowPortPlan(file, r.plan, forPort, engine, r.analysis, release); },
             ex =>
             {

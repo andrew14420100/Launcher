@@ -77,6 +77,85 @@ namespace GimzzyLauncher
             probe = PortRegistry.Probe(Path.Combine(reg.BinOf(now), now.Engine));
             Ok(now.Version == "0.6.0" && probe.ok && File.ReadAllText(save) == "progressi" && File.ReadAllText(cache) == "shader compilato" && File.ReadAllText(Path.Combine(reg.RootOf(now), "options.ini")).StartsWith("frame_rate = 30"),
                 "file liberato durante l'attesa: aggiornamento completato, salvataggi, opzioni e cache intatti", probe.note);
+
+            // The rest goes through the same reading as the preview: manifest, structure, engine's imports.
+            Func<PortRegistry, string, string, (PortEntry, InstallResult)> import = (r, z, forPort) =>
+            {
+                var sha = Sha256Text.OfFile(z);
+                var (plan, an) = r.Read(z, sha, forPort);
+                return r.Install(z, sha, r.Propose(plan, plan.IsUpdate ? r.UpdateTarget(an.Manifest, forPort)?.Id : forPort, an), null, null, () => false, null);
+            };
+
+            // 4. An incremental package with port.json: only the changed file, the base version checked, the engine starts.
+            var upd = Path.Combine(testRoot, "aggiornamento 0.6.1"); Directory.CreateDirectory(Path.Combine(upd, "bin"));
+            File.WriteAllText(Path.Combine(upd, "bin", "version.ini"), "name = Port di prova\nversion = 0.6.1\n");
+            File.WriteAllText(Path.Combine(upd, "port.json"), "{\"schema\":1,\"id\":\"" + now.Id + "\",\"type\":\"update\",\"base\":\"0.6.0\",\"version\":\"0.6.1\",\"changelog\":\"correzioni\"}");
+            var z061 = Path.Combine(testRoot, "port-0.6.1-update.zip"); ZipFile.CreateFromDirectory(upd, z061);
+            reg = new PortRegistry(root).Load();
+            var (p061, _) = import(reg, z061, null);
+            probe = PortRegistry.Probe(Path.Combine(reg.BinOf(p061), p061.Engine));
+            Ok(p061.Id == now.Id && p061.Version == "0.6.1" && p061.Kind == "update" && probe.ok && File.ReadAllText(save) == "progressi",
+                "pacchetto UPDATE incrementale: 0.6.0 → 0.6.1, motore avviato, salvataggi intatti", probe.note);
+
+            // 5. The same update again: its base is no longer installed, so it is refused and nothing changes.
+            string why = null;
+            try { import(new PortRegistry(root).Load(), z061, null); } catch (PackageException e) { why = e.Message; }
+            Ok(why != null && new PortRegistry(root).Load().Find(now.Id).Version == "0.6.1", "UPDATE per una versione diversa da quella installata: rifiutato, nulla modificato", why?.Split('\n')[0]);
+
+            // 6. Back to a kept version and forward again, each time started.
+            reg = new PortRegistry(root).Load(); var cur = reg.Find(now.Id);
+            var v060 = reg.Versions(cur).FirstOrDefault(v => !v.Current && v.Version == "0.6.0");
+            if (v060 != null) reg.RestoreVersion(cur, v060.Dir);
+            reg = new PortRegistry(root).Load(); cur = reg.Find(now.Id);
+            bool back = cur.Version == "0.6.0" && PortRegistry.Probe(Path.Combine(reg.BinOf(cur), cur.Engine)).ok;
+            var v061 = reg.Versions(cur).FirstOrDefault(v => !v.Current && v.Version == "0.6.1");
+            if (v061 != null) reg.RestoreVersion(cur, v061.Dir);
+            reg = new PortRegistry(root).Load(); cur = reg.Find(now.Id);
+            probe = PortRegistry.Probe(Path.Combine(reg.BinOf(cur), cur.Engine));
+            Ok(back && cur.Version == "0.6.1" && probe.ok && File.ReadAllText(save) == "progressi", "ripristino 0.6.1 → 0.6.0 → 0.6.1 dalle versioni conservate, motore avviato ogni volta", probe.note);
+
+            // 7. A port from a folder, then switching between the two ports again and again.
+            var folder = Path.Combine(testRoot, "port in cartella"); Directory.CreateDirectory(Path.Combine(folder, "bin"));
+            foreach (var f in Directory.GetFiles(P.Bin).Where(f => !Path.GetFileName(f).Equals("version.ini", StringComparison.OrdinalIgnoreCase) && !Path.GetFileName(f).Equals("manifest.sha256", StringComparison.OrdinalIgnoreCase)))
+                File.Copy(f, Path.Combine(folder, "bin", Path.GetFileName(f)));
+            File.WriteAllText(Path.Combine(folder, "bin", "version.ini"), "name = Port da cartella\nversion = 2.0.0\n");
+            reg = new PortRegistry(root).Load();
+            var packed = reg.PackFolder(folder);
+            var (fromDir, _) = import(reg, packed, null);
+            reg.CleanPacked();
+            bool switched = true;
+            for (int i = 0; i < 6; i++)
+            {
+                var id = i % 2 == 0 ? fromDir.Id : now.Id;
+                reg = new PortRegistry(root).Load(); reg.Activate(id);
+                var act = new PortRegistry(root).Load().Active;
+                switched &= act?.Id == id && PortRegistry.Probe(Path.Combine(reg.BinOf(act), act.Engine)).ok;
+            }
+            Ok(fromDir.Version == "2.0.0" && Directory.Exists(folder) && switched && File.ReadAllText(save) == "progressi",
+                "port importato da cartella (originale intatto) e 6 cambi di port, motore avviato ogni volta", fromDir.Display);
+
+            // 8. A damaged archive: refused before anything is written.
+            var broken = Path.Combine(testRoot, "port-rotto.zip");
+            var bytes = File.ReadAllBytes(z060); File.WriteAllBytes(broken, bytes.Take(bytes.Length / 2).ToArray());
+            var before = FolderPrint.Of(root); why = null;
+            try { import(new PortRegistry(root).Load(), broken, null); } catch (Exception e) when (e is PackageException || e is InvalidDataException || e is IOException) { why = e.Message; }
+            Ok(why != null && before.Differences().Count == 0, "archivio danneggiato: rifiutato, nulla modificato", why?.Split('\n')[0]);
+
+            // 9. The engine's own imports read from its header: none missing with the package's bin, the removed one named.
+            var lean = Path.Combine(testRoot, "senza dipendenza"); Directory.CreateDirectory(Path.Combine(lean, "bin"));
+            string dropped = null;
+            foreach (var f in Directory.GetFiles(P.Bin))
+            {
+                var n = Path.GetFileName(f);
+                if (dropped == null && n.Equals("SDL3.dll", StringComparison.OrdinalIgnoreCase)) { dropped = n; continue; }
+                File.Copy(f, Path.Combine(lean, "bin", n));
+            }
+            var zl = Path.Combine(testRoot, "port-senza-dipendenza.zip"); ZipFile.CreateFromDirectory(lean, zl);
+            reg = new PortRegistry(root).Load();
+            var (_, full) = reg.Read(z060, Sha256Text.OfFile(z060), null);
+            var (_, missing) = reg.Read(zl, Sha256Text.OfFile(zl), null);
+            Ok(full.MissingDependencies.Count == 0 && (dropped == null || missing.MissingDependencies.Contains(dropped, StringComparer.OrdinalIgnoreCase)) && full.Arch == "x64",
+                "dipendenze lette dal motore reale: nessuna mancante; " + (dropped ?? "SDL3.dll (assente nel pacchetto)") + " tolta e segnalata", "architettura " + full.Arch + ", importa " + string.Join(", ", full.Imports.Take(8)));
         }
 
         static System.Collections.Generic.List<string> Differences(FolderPrint before)

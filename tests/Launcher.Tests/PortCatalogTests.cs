@@ -56,15 +56,7 @@ namespace Launcher.Tests
         static (PortEntry port, InstallResult result) Import(PortRegistry r, string zip, string forPort = null, string published = null)
         {
             var sha = Sha256Text.OfFile(zip);
-            PackagePlan plan;
-            string updateOf = null;
-            using (var z = PackageInstaller.OpenZip(zip))
-            {
-                var (m, hasEngine) = PortRegistry.Peek(z);
-                if (m?.IsUpdate == true || !hasEngine) updateOf = r.UpdateTarget(m, forPort)?.Engine;
-            }
-            using (var z = PackageInstaller.OpenZip(zip)) plan = PackageInstaller.Prepare(zip, z, sha, null, updateOf);
-            var a = r.Analyze(zip, plan, published, published != null ? "prova" : null);
+            var (plan, a) = r.Read(zip, sha, forPort, null, published, published != null ? "prova" : null);
             var prop = r.Propose(plan, plan.IsUpdate ? r.UpdateTarget(a.Manifest, forPort)?.Id : forPort, a);
             return r.Install(zip, sha, prop, null, null, () => false, null);
         }

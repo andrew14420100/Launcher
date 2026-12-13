@@ -88,6 +88,21 @@ namespace GimzzyLauncher.Porting
 
         // Everything that can be told about a package before installing it. The engine's program is copied out of the archive
         // to a temporary file to read its header and text; it is never run.
+        // What a package is, read against the installed ports: an incremental one is read against the port it updates (the one
+        // its manifest names, else forPort). The same reading for the preview, the tests and the self-test.
+        public (PackagePlan plan, PortAnalysis analysis) Read(string zip, string sha256, string forPort, string engine = null, string published = null, string publishedBy = null)
+        {
+            string updateOf = null;
+            using (var z = PackageInstaller.OpenZip(zip))
+            {
+                var (m, hasEngine) = Peek(z);
+                if (engine == null && (m?.IsUpdate == true || !hasEngine)) updateOf = UpdateTarget(m, forPort)?.Engine;
+            }
+            PackagePlan plan;
+            using (var z = PackageInstaller.OpenZip(zip)) plan = PackageInstaller.Prepare(zip, z, sha256, engine, updateOf);
+            return (plan, Analyze(zip, plan, published, publishedBy));
+        }
+
         public PortAnalysis Analyze(string zip, PackagePlan plan, string publishedSha256 = null, string publishedBy = null)
         {
             string tmp = null;
