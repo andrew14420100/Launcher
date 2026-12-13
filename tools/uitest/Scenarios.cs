@@ -220,10 +220,22 @@ namespace UiTest
             WaitDialog("Aggiornare 2 port?", 10);
             U.Press(DialogButton("Aggiorna tutti"));
             Ui.WaitTrue(() => U.DialogTitle() == null, 15, "chiusura del dialogo di conferma");
-            Ui.WaitTrue(() => PortRow("Collaudo Alfa 1.3.0") != null && PortRow("Collaudo Beta 1.1.0") != null || U.DialogTitle() != null, 180, "Collaudo Alfa 1.3.0 e Collaudo Beta 1.1.0 installati");
-            Check(U.DialogTitle() == null, "è comparso il dialogo «" + U.DialogTitle() + "»");
+            // each port that finishes says so; anything else stopping the queue is a failure
+            var until = DateTime.Now.AddSeconds(180);
+            while (!(PortRow("Collaudo Alfa 1.3.0") != null && PortRow("Collaudo Beta 1.1.0") != null))
+            {
+                var t = U.DialogTitle();
+                if (t != null)
+                {
+                    Check(t.StartsWith("Aggiornamento completato"), "è comparso il dialogo «" + t + "»");
+                    U.Press(DialogButton("Più tardi"));
+                }
+                if (DateTime.Now > until) throw new TimeoutException("Collaudo Alfa 1.3.0 e Collaudo Beta 1.1.0 non installati entro 180 s");
+                Thread.Sleep(500);
+            }
+            if (U.DialogTitle() is string last && last.StartsWith("Aggiornamento completato")) U.Press(DialogButton("Più tardi"));
+            L.WaitFor(l => l.StartsWith("port download: ") && l.Contains("1.3.0-update-from-1.2.0.zip"), 10, "da 1.2.0 a 1.3.0 il pacchetto incrementale");
             var downloads = L.Seen.Where(l => l.StartsWith("port download: ")).ToList();
-            Check(downloads.Any(l => l.Contains("1.3.0-update-from-1.2.0.zip")), "da 1.2.0 a 1.3.0 doveva usare il pacchetto incrementale");
             Check(!downloads.Any(l => l.Contains("2.0.0-beta.1")), "è stata scaricata la prerelease");
             Say("scaricati: " + string.Join("; ", downloads.Skip(downloads.Count - 2).Select(l => l.Substring(15))));
         }

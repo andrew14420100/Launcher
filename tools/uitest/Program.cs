@@ -247,12 +247,17 @@ namespace UiTest
             var p = U.Proc; p.Refresh();
             double pct = 0;
             L.Read(); int mark = L.Seen.Count;
-            string threads = null;
+            string threads = null, where = null;
             if (cpuSeconds > 0)
             {
                 var before = ThreadTimes(p);
                 var t0 = p.TotalProcessorTime; var c = Stopwatch.StartNew();
-                Thread.Sleep((int)(cpuSeconds * 1000));
+                // first half: which threads work; second half: where in the code they are, sampled every few milliseconds
+                Thread.Sleep((int)(cpuSeconds * 500));
+                var half = ThreadTimes(p);
+                var busyIds = half.Where(kv => kv.Value.ms - (before.TryGetValue(kv.Key, out var b0) ? b0.ms : 0) >= c.Elapsed.TotalMilliseconds * .1).Select(kv => kv.Key).ToList();
+                where = busyIds.Count > 0 ? WhereBusy(p, busyIds, (int)(cpuSeconds * 500)) : null;
+                var rest = (int)(cpuSeconds * 1000 - c.Elapsed.TotalMilliseconds); if (rest > 0) Thread.Sleep(rest);
                 p.Refresh();
                 pct = (p.TotalProcessorTime - t0).TotalMilliseconds / c.Elapsed.TotalMilliseconds / Environment.ProcessorCount * 100;
                 // where the time went: the busiest threads, named by the module they started in (the interface thread by its id)
@@ -271,6 +276,7 @@ namespace UiTest
                 var anim = L.Seen.LastOrDefault(l => l.StartsWith("uitest clocks "));
                 if (anim != null) s.Work += " · animazioni attive (" + anim.Substring(14) + ")";
                 if (threads != null) s.Work += " · thread: " + threads;
+                if (where != null) s.Work += " · codice in esecuzione nei thread impegnati: " + where;
                 var disp = L.Seen.LastOrDefault(x => x.StartsWith("uitest dispatcher "));
                 if (disp != null) s.Work += " · interfaccia (" + disp.Substring(18) + ")";
             }
@@ -289,6 +295,47 @@ namespace UiTest
             try { return NtQueryInformationThread(h, 9, out var a, IntPtr.Size, IntPtr.Zero) == 0 ? (long)a : (long?)null; }   // ThreadQuerySetWin32StartAddress
             finally { CloseHandle(h); }
         }
+        // A small sampling profiler: each busy thread is paused for an instant, its instruction pointer read and the module it
+        // falls in counted. Shows whether the time goes to WPF's composition (wpfgfx), Direct3D in software (d3d10warp), UI
+        // Automation, the runtime or the launcher's own code.
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint SuspendThread(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint ResumeThread(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GetThreadContext(IntPtr h, IntPtr context);
+        static string WhereBusy(Process p, List<int> ids, int ms)
+        {
+            List<(long from, long to, string name)> mods;
+            try { mods = p.Modules.Cast<ProcessModule>().Select(m => ((long)m.BaseAddress, (long)m.BaseAddress + m.ModuleMemorySize, m.ModuleName)).ToList(); }
+            catch (Exception) { return null; }
+            var counts = new Dictionary<string, int>(); int total = 0;
+            var raw = System.Runtime.InteropServices.Marshal.AllocHGlobal(1232 + 16);
+            var ctx = new IntPtr((raw.ToInt64() + 15) & ~15L);   // CONTEXT is 16-byte aligned on x64
+            var handles = ids.Select(id => OpenThread(0x0002 | 0x0008 | 0x0040, false, id)).Where(h => h != IntPtr.Zero).ToList();
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < ms)
+                {
+                    foreach (var h in handles)
+                    {
+                        if (SuspendThread(h) == uint.MaxValue) continue;
+                        try
+                        {
+                            System.Runtime.InteropServices.Marshal.WriteInt32(ctx, 0x30, 0x100001);   // ContextFlags = CONTEXT_CONTROL
+                            if (!GetThreadContext(h, ctx)) continue;
+                            long rip = System.Runtime.InteropServices.Marshal.ReadInt64(ctx, 0xF8);
+                            var m = mods.FirstOrDefault(x => rip >= x.from && rip < x.to).name ?? "codice generato (JIT)";
+                            counts[m] = (counts.TryGetValue(m, out var n) ? n : 0) + 1; total++;
+                        }
+                        finally { ResumeThread(h); }
+                    }
+                    Thread.Sleep(3);
+                }
+            }
+            finally { foreach (var h in handles) CloseHandle(h); System.Runtime.InteropServices.Marshal.FreeHGlobal(raw); }
+            if (total == 0) return null;
+            return string.Join(", ", counts.OrderByDescending(kv => kv.Value).Take(6).Select(kv => kv.Key + " " + (kv.Value * 100.0 / total).ToString("0") + "%")) + " (" + total + " campioni)";
+        }
+
         static int UiThread()
         {
             var l = L.Seen.LastOrDefault(x => x.StartsWith("uitest ui thread "));
