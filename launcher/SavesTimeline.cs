@@ -15,8 +15,31 @@ namespace GimzzyLauncher
         void AskRestoreSaves(SaveBackup bb, string title)
         {
             if (Saves.Busy(Run)) { Error("Gioco in esecuzione", "Chiudi il gioco prima di ripristinare i salvataggi."); return; }
+            var cross = Saves.CrossRuntime(bb);
+            if (cross != null) { Error("Backup di un altro runtime", cross); return; }
             Ask("Ripristinare questo backup?", "I salvataggi attuali del profilo «" + Saves.ActiveProfile + "» vengono prima salvati in un nuovo backup, poi sostituiti da quelli del " + bb.Date.ToString("dd/MM/yyyy HH:mm") + ".",
-                ("Ripristina", true, () => Bg(() => Saves.Restore(bb.File, title), m => { Info("Salvataggi ripristinati", m); Show("saves"); })), ("Annulla", false, null));
+                ("Ripristina", true, () => Bg(() => Saves.Restore(bb.File, title), m => { Info("Salvataggi ripristinati", m); Show("saves"); }, ex => Error("Salvataggi non ripristinati", ex.Message))), ("Annulla", false, null));
+        }
+
+        void ExportSaves(SaveBackup b)
+        {
+            using (var d = new System.Windows.Forms.SaveFileDialog { Filter = "Archivio ZIP (*.zip)|*.zip", FileName = System.IO.Path.GetFileName(b.File), Title = "Dove copiare il backup dei salvataggi", OverwritePrompt = false })
+            {
+                if (d.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+                var target = d.FileName;
+                Bg(() => { Saves.Export(b, target); return target; }, t => Toast("Backup copiato in " + System.IO.Path.GetDirectoryName(t), "ok"), ex => Error("Backup non esportato", ex.Message));
+            }
+        }
+
+        // A copy of the saves before something changes which runtime or folder they belong to. A failure is logged: the change goes on.
+        void BackupSavesBefore(string reason)
+        {
+            try
+            {
+                var b = Saves.AutoBackup(Saves.TitleOf(Game), reason, true);
+                if (b != null) Log.W("saves backup " + reason + ": " + System.IO.Path.GetFileName(b.File));
+            }
+            catch (Exception e) { Log.W("saves backup " + reason + ": " + e.Message); }
         }
 
         static string DayIt(DateTime d)

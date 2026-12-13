@@ -51,11 +51,23 @@ Gli aggiornamenti del launcher (firmati, pagina Aggiornamenti) e quelli dei port
 
 | Di ogni port | In comune |
 |---|---|
-| motore e librerie (`ports\<id>\bin`), `options.ini`, cache dei driver (`cache\ports\<id>`), variabili d'ambiente dichiarate, versioni conservate, changelog | salvataggi (`LARP_DATA_DIR`), preferenze del launcher, contenuti del gioco, shader compilati |
+| motore e librerie (`ports\<id>\bin`), `options.ini`, cache dei driver (`cache\ports\<id>`), variabili d'ambiente dichiarate, versioni conservate, changelog | preferenze del launcher, contenuti del gioco, shader compilati |
 
 Cambiando port, le impostazioni del motore precedente vanno in
-`UserData\backups\impostazioni-motore\` e quelle del nuovo partono dai suoi valori predefiniti. Nessuna
-installazione, aggiornamento, ripristino o rimozione elimina o sovrascrive i salvataggi.
+`UserData\backups\impostazioni-motore\` e quelle del nuovo partono dai suoi valori predefiniti.
+
+### Salvataggi
+
+- I port installati prima della 2.0 e quelli della famiglia larp usano `UserData\data`, come prima.
+- Un port nuovo con un altro contratto ha i salvataggi in `UserData\ports\<id>\data`.
+- Due port condividono i salvataggi solo se dichiarano lo stesso `save_format` e solo se lo scegli
+  (*Avvio e salvataggi* in Gestione port). Senza formato dichiarato la condivisione non è disponibile.
+- Prima di cambiare port, installare o aggiornare un port, o cambiare la cartella dei salvataggi, il
+  launcher ne fa una copia (solo se sono cambiati dall'ultima).
+- Ogni backup registra il port e il formato che lo hanno scritto. Un backup di un formato diverso da
+  quello del port in uso non viene ripristinato: il launcher non converte, non sposta e non cancella
+  salvataggi di runtime diversi.
+- *Esporta…* copia un backup dove scegli, senza mai sostituire un file che c'è già.
 
 ## `port.json`: cosa il pacchetto dice di sé
 
@@ -123,6 +135,59 @@ verifica tra `files` (tutti in `bin\`), `markers` (testi tutti presenti nel prog
 (almeno una variabile letta dal programma). Un profilo senza verifiche (`aliases`) dà solo il nome alla
 famiglia e non basta a dichiarare un port compatibile. Con più profili validi vince `priority` più alta.
 Un profilo con errori viene ignorato e segnalato, senza bloccare gli altri.
+
+## `runtime`: come si avvia un runtime nuovo, senza ricompilare il launcher
+
+Un profilo o un `port.json` può descrivere l'avvio con un oggetto `runtime`. È un elenco di dati, non
+un programma: il launcher esegue solo le operazioni qui sotto e rifiuta l'intera descrizione se una
+regola non è rispettata.
+
+```json
+"runtime": {
+  "exe": "bin/vodka.exe",
+  "workdir": "{port_dir}",
+  "args": ["--game", "{game_exe}", "--data", "{data_dir}"],
+  "env": ["VODKA_CACHE={cache_dir}"],
+  "config": ["bin/vodka.ini"],
+  "saves": "{data_dir}/saves",
+  "save_format": "vodka-1",
+  "cache": "{cache_dir}",
+  "allowed": ["{game_dir}"],
+  "requirements": { "windows_build": 19041, "ram_gb": 16, "vram_gb": 6, "gpu": ["nvidia", "amd"], "cpu": ["avx2"] },
+  "graphics": { "upscalers": ["fsr", "dlss"], "frame_generation": true, "hdr": true, "controllers": ["xinput", "dualsense"] },
+  "prepare": [
+    { "op": "mkdir", "path": "{data_dir}/saves" },
+    { "op": "copy_if_missing", "from": "bin/vodka.default.ini", "path": "bin/vodka.ini" },
+    { "op": "ini_set", "path": "bin/vodka.ini", "section": "paths", "key": "cache", "value": "{cache_dir}" }
+  ],
+  "verify": [
+    { "op": "file_exists", "path": "bin/vodka-runtime.dll" },
+    { "op": "sha256", "path": "bin/vodka.exe", "sha256": "<64 cifre esadecimali>" },
+    { "op": "run", "args": ["--version"], "exit": 0, "expect": "Vodka", "timeout_s": 20 }
+  ]
+}
+```
+
+| Campo | Regole |
+|---|---|
+| `exe` | `.exe` relativo alla cartella del port, senza `..`. È l'unico programma che il launcher avvia |
+| `args`, `env`, percorsi | segnaposto ammessi: `{port_dir}` `{bin_dir}` `{game_exe}` `{game_dir}` `{data_dir}` `{cache_dir}` `{saves_dir}`; altri vengono rifiutati |
+| `env` | `NOME=valore`; non si possono cambiare `PATH`, `PATHEXT`, `COMSPEC`, `SYSTEMROOT`, `WINDIR`, `TEMP`, `TMP`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMDATA`, `LARP_DATA_DIR`, `LARP_CACHE_DIR` |
+| `config` | file di impostazioni del runtime, relativi e senza `..` |
+| `allowed` | cartelle assolute in più (anche con segnaposto); usabili solo dopo la tua autorizzazione |
+| `prepare` | solo `mkdir`, `copy_if_missing` (non sovrascrive mai), `ini_set` (solo `.ini`, `.cfg`, `.conf`, `.toml`) |
+| `verify` | solo `file_exists`, `sha256`, `run` (il programma del port, timeout da 1 a 120 s) |
+| `requirements` | confrontati con quello che il launcher legge del PC; un dato non leggibile non conta come mancante |
+| `graphics` | funzioni dichiarate da chi distribuisce il port: mostrate, non provate |
+
+Ogni percorso, dopo i segnaposto, deve restare nella cartella del port, del gioco, dei dati o della cache
+del port, oppure in una cartella `allowed` autorizzata: altrimenti l'operazione si ferma.
+
+**Autorizzazione.** Prima di installare, la finestra mostra le operazioni nell'ordine in cui avverranno, i
+requisiti non soddisfatti e le funzioni grafiche dichiarate. Se la descrizione usa cartelle `allowed` o
+passi `run`, chiede un consenso esplicito (casella non spuntata in partenza). Il consenso vale per quella
+descrizione esatta (impronta SHA-256): se un aggiornamento la cambia, il launcher lo chiede di nuovo. Senza
+consenso il port si installa ma non si avvia. In Gestione port: *Autorizza…*, *Revoca*, *Verifica ora*.
 
 ## Download dalle release GitHub
 

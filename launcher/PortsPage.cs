@@ -27,7 +27,7 @@ namespace GimzzyLauncher
             var sel = reg.Find(portsSel) ?? reg.Active ?? reg.State.Ports.FirstOrDefault();
             portsSel = sel?.Id;
             var page = PageOf("Gestione port", "I port installati uno accanto all'altro, con le loro versioni. GIOCA avvia sempre il port in uso.",
-                PortsHero(reg.Active), PortListCard(), sel != null ? PortVersionsCard(sel) : null, PortImportCard(), PortReleasesCard(), PortIsolationCard());
+                PortsHero(reg.Active), PortListCard(), sel != null ? PortVersionsCard(sel) : null, sel != null ? PortRuntimeCard(sel) : null, PortImportCard(), PortReleasesCard(), PortIsolationCard());
             return page;
         }
 
@@ -277,8 +277,8 @@ namespace GimzzyLauncher
         {
             return Card("Cosa resta separato", null,
                 Row("Di ogni port", "Motore e sue librerie, impostazioni del motore (options.ini), cache dei driver, variabili d'ambiente dichiarate dal port, versioni conservate e novità.", new Border()),
-                Row("In comune", "Salvataggi, preferenze del launcher, contenuti del gioco e shader compilati. Cambiando port le impostazioni del motore precedente vanno in un backup e quelle del nuovo partono dai suoi valori predefiniti.", new Border()),
-                Row("Salvataggi", "Nessuna installazione, aggiornamento, ripristino o rimozione li elimina o li sovrascrive. Per copiarli o ripristinarli usa la pagina Salvataggi.", Btn("Apri Salvataggi", () => Show("saves"))));
+                Row("In comune", "Preferenze del launcher, contenuti del gioco e shader compilati. Cambiando port le impostazioni del motore precedente vanno in un backup e quelle del nuovo partono dai suoi valori predefiniti.", new Border()),
+                Row("Salvataggi", "Ogni port nuovo ha i suoi; li condivide solo con i port che dichiarano lo stesso formato, e solo se lo scegli. Prima di cambiare port, installare o aggiornare il launcher ne fa una copia. Nessuna operazione li elimina, li converte o li sposta.", Btn("Apri Salvataggi", () => Show("saves"))));
         }
 
         // ---------- folder and drag and drop ----------

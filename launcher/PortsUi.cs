@@ -51,6 +51,7 @@ namespace GimzzyLauncher
             if (reg.Active?.Id == id) return;
             if (Run.Running || Runner.EngineAlreadyRunning()) { Error("Gioco in esecuzione", "Chiudi il gioco prima di cambiare port."); Show(current); return; }
             var p = reg.Find(id); if (p == null) return;
+            BackupSavesBefore("prima del passaggio a " + p.Display);
             try { reg.Activate(id); }
             catch (Exception e) { Error("Port non selezionato", e.Message); return; }
             Log.W("port chosen: " + p.Signature);
@@ -96,13 +97,14 @@ namespace GimzzyLauncher
         void RemovePort(PortEntry p)
         {
             if (Run.Running || Runner.EngineAlreadyRunning()) { Error("Gioco in esecuzione", "Chiudi il gioco prima di rimuovere un port."); return; }
-            AskStyled("Rimuovere " + p.Display + "?", "Viene eliminata la cartella " + p.Root + " con il motore e i suoi backup. Salvataggi, impostazioni del launcher, contenuti del gioco e gli altri port restano.",
+            AskStyled("Rimuovere " + p.Display + "?", "Viene eliminata la cartella " + p.Root + " con il motore e i suoi backup. I salvataggi restano: quelli solo di questo port vengono spostati in UserData\\port-rimossi. Impostazioni del launcher, contenuti del gioco e gli altri port non cambiano.",
                 ("Rimuovi", "DangerButton", () =>
                 {
                     bool wasActive = P.Ports.Active == p;
-                    Bg(() => { P.Ports.Remove(p.Id); return true; }, _ =>
+                    Bg(() => P.Ports.Remove(p.Id) ?? "", kept =>
                     {
-                        Toast(p.Display + " rimosso", "info");
+                        if (kept.Length > 0) Info(p.Display + " rimosso", "I suoi salvataggi sono conservati in " + kept + ".");
+                        else Toast(p.Display + " rimosso", "info");
                         if (wasActive) EnsureEngineSettings();
                         Show(current);
                     }, e => Error("Port non rimosso", e.Message));
@@ -199,6 +201,8 @@ namespace GimzzyLauncher
             foreach (var w in plan.Warnings) sp.Children.Add(Check(false, "Da sapere", w, true));
             if (plan.Ignored.Count > 0) sp.Children.Add(Check(true, plan.Ignored.Count + " elementi non installati", string.Join("\n", plan.Ignored.Take(5).Select(i => i.path + ": " + i.why)) + (plan.Ignored.Count > 5 ? "\n…" : "")));
 
+            AddRuntimePreview(sp, prop.Runtime, out var allowRuntime);
+
             // a program the launcher does not know: how it is started, never declared compatible before a session proves it
             TextBox args = null; CheckBox keepProfile = null;
             if (!prop.Recognized)
@@ -227,7 +231,7 @@ namespace GimzzyLauncher
                     (plan.IsUpdate ? "Aggiorna" : "Installa", "PrimaryButton", () =>
                     {
                         if (keepProfile?.IsChecked == true) SaveManualProfile(prop, plan, args?.Text);
-                        InstallPort(file, plan.Sha256, prop, engine, args?.Text, release);
+                        InstallPort(file, plan.Sha256, prop, engine, args?.Text, release, allowRuntime?.IsChecked == true);
                     }),
                     ("Annulla", "GhostButton", cancel));
         }
@@ -255,7 +259,7 @@ namespace GimzzyLauncher
             catch (Exception e) { Log.W("manual profile: " + e.Message); }
         }
 
-        void InstallPort(string file, string sha, PortProposal prop, string engine, string args, string release = null)
+        void InstallPort(string file, string sha, PortProposal prop, string engine, string args, string release = null, bool authorize = false)
         {
             if (Run.Running || Runner.EngineAlreadyRunning()) { Error("Gioco in esecuzione", "Chiudi il gioco prima di installare."); return; }
             pkgBusy = true;
@@ -264,6 +268,7 @@ namespace GimzzyLauncher
             var report = PkgReporter();
             Bg(() =>
             {
+                BackupSavesBefore((prop.Existing == null ? "prima dell'installazione di " : "prima dell'aggiornamento di ") + prop.Name);
                 try { return P.Ports.Install(file, sha, prop, engine, args, Runner.EngineAlreadyRunning, report, default(System.Threading.CancellationToken), release); }
                 catch (PackageException ex) when (ex.Kind == ProblemKind.Integrity)
                 {
@@ -274,6 +279,7 @@ namespace GimzzyLauncher
             {
                 pkgBusy = false; PkgDone();
                 var (port, r) = done;
+                if (authorize && port.Runtime != null) P.Ports.GrantConsent(port);
                 bool isActive = P.Ports.Active == port;
                 var msg = prop.Existing == null
                     ? port.Display + " è installato in " + port.Root + ", accanto agli altri port."
@@ -299,7 +305,7 @@ namespace GimzzyLauncher
                 pkgBusy = false; PkgDone(); Show(back);
                 var pe = ex as PackageException;
                 if (pe != null && pe.Kind == ProblemKind.Locked)
-                    Ask(pe.Title, pe.Message, ("Riprova", true, () => InstallPort(file, sha, prop, engine, args, release)), ("Annulla", false, null));
+                    Ask(pe.Title, pe.Message, ("Riprova", true, () => InstallPort(file, sha, prop, engine, args, release, authorize)), ("Annulla", false, null));
                 else PackageError(ex);
             });
         }

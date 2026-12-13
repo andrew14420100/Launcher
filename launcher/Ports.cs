@@ -592,12 +592,14 @@ namespace GimzzyLauncher.Porting
         }
 
         // Removes a port the user installed (never the package's own bin\). Saves and settings are not in its folder.
-        public void Remove(string id)
+        // Returns the folder where the port's own saves were kept, or null when it had none.
+        public string Remove(string id)
         {
             var p = Find(id) ?? throw new InvalidOperationException("Port non installato: " + id);
             if (p.Builtin) throw new InvalidOperationException("Il port incluso nel pacchetto non si rimuove: si aggiorna con un nuovo ZIP.");
             var root = RootOf(p);
             if (!SafeZip.IsUnder(root, PortsDir)) throw new InvalidOperationException("Cartella del port fuori da ports\\: non rimossa.");
+            string kept = null;
             using (InstallLock.Take(root))
                 if (Directory.Exists(root))
                 {
@@ -605,6 +607,7 @@ namespace GimzzyLauncher.Porting
                     // out in one move, and only then delete it
                     try { FileLocks.WaitFree(new[] { root }); }
                     catch (FileHeldException h) { throw new PackageException(ProblemKind.Locked, "Port non rimosso: " + h.Describe(root) + ". Chiudi quel programma e riprova: non è stato cancellato nulla.", h); }
+                    kept = KeepSaves(p, root);
                     var gone = Path.Combine(PortsDir, "." + id + "-rimozione-" + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture));
                     FileLocks.Retry(() => Directory.Move(root, gone), root);
                     try { Directory.Delete(gone, true); } catch (Exception e) { Log("removed port folder not fully deleted: " + e.Message); }
@@ -613,9 +616,38 @@ namespace GimzzyLauncher.Porting
             {
                 State.Ports = State.Ports.Where(x => x != p).ToList();
                 if (State.Active == id) State.Active = State.Ports.FirstOrDefault()?.Id;
+                var isolated = KeepSaves(p, null); kept = kept ?? isolated;
                 try { if (Directory.Exists(StateDir(id))) Directory.Delete(StateDir(id), true); } catch { }
                 SaveLocked();
             }
+            return kept;
+        }
+
+        // Saves never go with a removed port: its own saves folder (isolated, or declared inside the port's folder) is moved
+        // to UserData\port-rimossi\<id>-<date> first. Shared saves are not the port's and stay where they are.
+        string KeepSaves(PortEntry p, string root)
+        {
+            var places = new List<string>();
+            if (root == null) places.Add(IsolatedDataDir(p));
+            else if (p.Runtime?.Saves != null)
+            {
+                try
+                {
+                    var c = ContextFor(p, null, "");
+                    if (SafeZip.IsUnder(c.SavesDir, root)) places.Add(c.SavesDir);
+                }
+                catch { }
+            }
+            string kept = null;
+            foreach (var d in places.Where(d => Directory.Exists(d) && Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Any()))
+            {
+                kept = kept ?? Path.Combine(UserData, "port-rimossi", p.Id + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
+                Directory.CreateDirectory(kept);
+                var target = Path.Combine(kept, root == null ? "data" : "saves");
+                FileLocks.Retry(() => Directory.Move(d, target), d);
+                Log("port " + p.Id + ": saves kept in " + target);
+            }
+            return kept;
         }
 
         // Where a port's compiled shaders go: the package's port keeps the cache it always had; every other port its own folder,

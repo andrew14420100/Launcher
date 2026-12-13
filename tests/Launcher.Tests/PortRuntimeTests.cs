@@ -182,6 +182,24 @@ namespace Launcher.Tests
         }
 
         [Fact]
+        public void Removing_a_port_keeps_its_own_saves()
+        {
+            var f = new Fixture();
+            var r = PortCatalogTests.Registry(f);
+            var (p, _) = PortCatalogTests.Import(r, f.Zip("z.zip", new (string, object)[] { ("Z/port.json", @"{ ""name"": ""Z"", ""version"": ""1.0"", ""engine"": ""z.exe"", ""contract"": ""custom"" }"), ("Z/bin/z.exe", PortCatalogTests.Engine("z")) }));
+            var save = Path.Combine(r.DataDirFor(p), "slot1.sav");
+            Directory.CreateDirectory(Path.GetDirectoryName(save)); File.WriteAllText(save, "partita");
+            var kept = r.Remove(p.Id);
+            Assert.NotNull(kept);
+            Assert.Equal("partita", File.ReadAllText(Path.Combine(kept, "data", "slot1.sav")));
+            Assert.Null(r.Find(p.Id));
+
+            // a port without saves of its own leaves nothing behind
+            var (q, _) = PortCatalogTests.Import(r, f.Zip("w.zip", new (string, object)[] { ("W/port.json", @"{ ""name"": ""W"", ""version"": ""1.0"", ""engine"": ""w.exe"", ""contract"": ""custom"" }"), ("W/bin/w.exe", PortCatalogTests.Engine("w")) }));
+            Assert.Null(r.Remove(q.Id));
+        }
+
+        [Fact]
         public void Hardware_requirements_compare_only_what_is_known()
         {
             var req = new RuntimeRequirements { WindowsBuild = 22000, RamGb = 16, VramGb = 8, Gpu = new List<string> { "nvidia" }, Cpu = new List<string> { "avx2" } };

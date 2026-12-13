@@ -208,6 +208,24 @@ namespace GimzzyLauncher
             bool blocked = false; try { Saves.Restore(evil, T); } catch (InvalidDataException) { blocked = true; }
             Ok(blocked && !File.Exists(Path.Combine(Saves.Home, "fuori.txt")), "archivio con percorsi esterni rifiutato");
 
+            // Each backup says which runtime wrote it; one from a runtime with another save format is never restored over these.
+            var listed = Saves.List().First(x => x.File == b.File);
+            Ok(listed.FormatOrLarp == Saves.FormatKey(P.Port) && listed.Port == P.Port?.Id, "il backup registra il runtime di origine", listed.Port + " · " + listed.Format);
+            var foreign = Path.Combine(testRoot, "altro-runtime.zip"); File.Copy(b.File, foreign, true);
+            using (var z = ZipFile.Open(foreign, ZipArchiveMode.Update))
+            {
+                z.GetEntry("gimzzy-backup.ini").Delete();
+                using (var w = new StreamWriter(z.CreateEntry("gimzzy-backup.ini").Open())) w.Write("title = " + T + "\nport = altro\nport_name = Altro runtime\nformat = altro-formato\nlayout = larp\n");
+            }
+            var before = File.ReadAllText(player); string refusal = null;
+            try { Saves.Restore(foreign, T); } catch (InvalidDataException e) { refusal = e.Message; }
+            player = Directory.GetFiles(cur, "0", SearchOption.AllDirectories).First(f => f.Contains("Player~"));
+            Ok(refusal != null && File.ReadAllText(player) == before, "backup di un runtime diverso rifiutato, salvataggi intatti", refusal);
+            var exported = Path.Combine(testRoot, "esportato.zip");
+            Saves.Export(listed, exported);
+            bool kept = false; try { Saves.Export(listed, exported); } catch (IOException) { kept = true; }
+            Ok(File.Exists(exported) && new FileInfo(exported).Length == new FileInfo(b.File).Length && kept, "esportazione del backup, senza sovrascrivere un file esistente");
+
             // Profiles.
             Saves.NewProfile("Seconda partita", T);
             Saves.SwitchProfile("Seconda partita", T);

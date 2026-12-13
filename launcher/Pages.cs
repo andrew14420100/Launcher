@@ -420,7 +420,7 @@ namespace GimzzyLauncher
         UIElement SavesPage()
         {
             var title = Saves.TitleOf(Game);
-            var dir = Saves.SavesDir(title);
+            var dir = Saves.Root(title);
             var last = T("…", "Body"); var slots = new StackPanel();
             Bg(() => Saves.Current(title), set =>
             {
@@ -446,7 +446,7 @@ namespace GimzzyLauncher
             var np = Btn("Nuovo…", () => Prompt("Nuovo profilo", "Nome del profilo (vuoto, da usare per una nuova partita o per importare salvataggi):", "", n => { Saves.NewProfile(n, title); Toast("Profilo creato"); Show("saves"); }), false, "");
             np.Margin = new Thickness(10, 0, 0, 0); profRow.Children.Add(np);
             var cur = Card("Salvataggi in uso", null,
-                Row("Percorso dei salvataggi", "Dentro il pacchetto, in UserData: gli aggiornamenti del motore non lo toccano.", new TextBlock { Text = dir, Foreground = Brushes.White, FontSize = 13, MaxWidth = 560, TextWrapping = TextWrapping.Wrap }),
+                Row("Percorso dei salvataggi", (P.Port != null ? "Del port " + P.Port.Display + (P.Ports.Isolated(P.Port) ? ", separati dagli altri port" : ", in comune con i port dello stesso formato") + ". " : "") + "Gli aggiornamenti del motore non lo toccano.", new TextBlock { Text = dir, Foreground = Brushes.White, FontSize = 13, MaxWidth = 560, TextWrapping = TextWrapping.Wrap }),
                 Row("Profilo in uso", "Ogni profilo ha i propri salvataggi.", profRow),
                 Row("Ultimo salvataggio", null, last),
                 slots,
@@ -465,8 +465,10 @@ namespace GimzzyLauncher
             foreach (var b in backups.Take(12))
             {
                 var bb = b;
-                bl.Children.Add(Row(bb.Date.ToString("dd/MM/yyyy HH:mm") + " · " + (bb.Profile ?? "?"), (bb.Reason ?? "") + " · " + bb.Files + " file · " + Util.Size(bb.Bytes) + (bb.Auto ? " · automatico" : ""),
-                    Btn("Ripristina", () => AskRestoreSaves(bb, title), false, "")));
+                var other = Saves.CrossRuntime(bb) != null;
+                bl.Children.Add(Row(bb.Date.ToString("dd/MM/yyyy HH:mm") + " · " + (bb.Profile ?? "?"), (bb.Reason ?? "") + " · " + bb.Files + " file · " + Util.Size(bb.Bytes) + (bb.Auto ? " · automatico" : "") +
+                    "\nDa " + (bb.PortName ?? "GIMZZY (launcher precedente al 2.0)") + (other ? " · formato diverso dal port in uso" : ""),
+                    Buttons(Btn("Esporta…", () => ExportSaves(bb), false, "\ue74e"), Btn("Ripristina", () => AskRestoreSaves(bb, title), !other, ""))));
             }
             var keep = Combo(new[] { ("5", "5"), ("10", "10"), ("20", "20"), ("50", "50") }, Saves.KeepAuto.ToString(), v => Saves.Set("backup_auto_keep", v), 120);
             var bk = Card("Backup", "Archivi ZIP in UserData\\Salvataggi\\backup, verificati dopo la creazione. Quelli manuali non vengono mai eliminati.",
@@ -477,7 +479,7 @@ namespace GimzzyLauncher
                 {
                     if (Saves.Busy(Run)) { Error("Gioco in esecuzione", "Chiudi il gioco prima di ripristinare i salvataggi."); return; }
                     using (var d = new WinForms.OpenFileDialog { Filter = "Archivio ZIP (*.zip)|*.zip", Title = "Backup dei salvataggi (anche quelli esportati dalla versione precedente del launcher)" })
-                        if (d.ShowDialog() == WinForms.DialogResult.OK) { var f = d.FileName; Bg(() => Saves.Restore(f, title), m => { Info("Salvataggi ripristinati", m); Show("saves"); }); }
+                        if (d.ShowDialog() == WinForms.DialogResult.OK) { var f = d.FileName; Bg(() => Saves.Restore(f, title), m => { Info("Salvataggi ripristinati", m); Show("saves"); }, ex => Error("Salvataggi non ripristinati", ex.Message)); }
                 }, false, ""), Btn("Apri cartella dei backup", () => { Directory.CreateDirectory(Saves.BackupDir); Open(Saves.BackupDir); }, false, "")));
             return PageOf("Salvataggi", (Saves.Get("backup_auto", "on") == "on" ? "Prima di ogni avvio il launcher copia i salvataggi cambiati." : "La copia prima dell'avvio è spenta: restano i backup fatti a mano.") + " Puoi tornare a uno qualsiasi di questi punti. Titolo " + title + ".", SavesTimeline(backups, title), cur, imp, bk);
         }
