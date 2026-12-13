@@ -261,8 +261,8 @@ namespace UiTest
             if (cpuSeconds > 0)
             {
                 s.Work = work.Count == 0 ? "nessun lavoro in corso" : string.Join(", ", work.Take(8)) + (work.Count > 8 ? " (+" + (work.Count - 8) + ")" : "");
-                var anim = L.Seen.LastOrDefault(l => l.StartsWith("uitest animated "));
-                if (anim != null) s.Work += " · animazioni (" + anim.Substring(16) + ")";
+                var anim = L.Seen.LastOrDefault(l => l.StartsWith("uitest clocks "));
+                if (anim != null) s.Work += " · animazioni attive (" + anim.Substring(14) + ")";
             }
             Samples.Add(s);
             return s;

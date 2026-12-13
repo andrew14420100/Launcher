@@ -33,6 +33,9 @@ namespace GimzzyLauncher
         readonly Dictionary<string, RadioButton> navButtons = new Dictionary<string, RadioButton>();
         string current;
         DispatcherTimer liveTimer;
+        bool wasAsleep;
+        // views that start or stop something endless with the window's state (minimised or not)
+        internal readonly WeakViews WindowStateViews = new WeakViews();
         long pipelinesAtStart = -1;
         public Release PendingUpdate; public string PendingUpdateUrl;
 
@@ -84,6 +87,15 @@ namespace GimzzyLauncher
                     : "M1.5,3.5 A2,2 0 0 1 3.5,1.5 H8.5 A2,2 0 0 1 10.5,3.5 V8.5 A2,2 0 0 1 8.5,10.5 H3.5 A2,2 0 0 1 1.5,8.5 Z");
                 maxBtn.ToolTip = max ? "Ripristina" : "Ingrandisci";
                 rootGrid.Margin = W.WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
+                // minimised: endless animations and live readings rest; back on screen they start again from the current state
+                bool asleep = W.WindowState == WindowState.Minimized;
+                if (asleep != wasAsleep)
+                {
+                    wasAsleep = asleep;
+                    Log.W(asleep ? "window minimised: animations and live readings paused" : "window restored: animations and live readings resumed");
+                    UpdatePill();
+                    WindowStateViews.Run();
+                }
             };
             var inst = Updater.Installed();
             statusRight.Text = "Motore " + inst.version + " · launcher " + AppInfo.LauncherVersion;
@@ -212,23 +224,48 @@ namespace GimzzyLauncher
         }
         // --uitest: the elements with an animation running, written when the set changes, so the CPU the tests measure at
         // rest can be put down to what keeps the window redrawing
+        // --uitest only: the animation clocks that are running (not those holding their last value), sampled twice a second,
+        // written every 5 s when the set changes. WPF keeps them in its time manager, which it does not expose: read by
+        // reflection, and if a later .NET moves it the diagnosis says so and stops.
         void WatchAnimations()
         {
-            string last = null;
-            var t = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(5) };
+            var counts = new Dictionary<string, int>(); int samples = 0; string last = null;
+            var t = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
             t.Tick += (s, e) =>
             {
-                var now = string.Join(", ", Descendants(W).OfType<UIElement>().Where(x => x.HasAnimatedProperties).Select(x =>
-                {
-                    var name = x is FrameworkElement f && !string.IsNullOrEmpty(f.Name) ? "#" + f.Name : "";
-                    var parent = VisualTreeHelper.GetParent(x) as FrameworkElement;
-                    return x.GetType().Name + name + (parent != null ? " in " + parent.GetType().Name + (string.IsNullOrEmpty(parent.Name) ? "" : "#" + parent.Name) : "");
-                }).GroupBy(d => d).Select(g => g.Key + (g.Count() > 1 ? " ×" + g.Count() : "")));
-                if (now == last) return;
-                last = now;
-                Log.W("uitest animated " + current + ": " + (now.Length == 0 ? "nessuno" : now));
+                List<string> now;
+                try { now = ActiveClocks().ToList(); }
+                catch (Exception ex) { t.Stop(); Log.W("uitest clocks: not readable (" + ex.GetType().Name + ")"); return; }
+                samples++;
+                foreach (var d in now.Distinct()) counts[d] = (counts.TryGetValue(d, out var n) ? n : 0) + 1;
+                if (samples < 10) return;
+                var line = counts.Count == 0 ? "nessuno" : string.Join(", ", counts.OrderByDescending(kv => kv.Value).Select(kv => kv.Key + " (" + kv.Value + "/" + samples + ")"));
+                counts.Clear(); samples = 0;
+                if (line == last) return;
+                last = line;
+                Log.W("uitest clocks " + current + ": " + line);
             };
             t.Start();
+        }
+        static IEnumerable<string> ActiveClocks()
+        {
+            var mcType = typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext", true);
+            var from = mcType.GetMethod("From", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(Dispatcher) }, null);
+            var mc = from.Invoke(null, new object[] { Dispatcher.CurrentDispatcher });
+            var tm = mcType.GetProperty("TimeManager", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic).GetValue(mc);
+            var root = tm.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Select(f => f.GetValue(tm)).OfType<ClockGroup>().First();
+            var stack = new Stack<Clock>(); stack.Push(root);
+            while (stack.Count > 0)
+            {
+                var c = stack.Pop();
+                if (c is ClockGroup g) { foreach (var ch in g.Children) stack.Push(ch); if (c != root && c.CurrentState == ClockState.Active && !(c.Timeline is ParallelTimeline)) yield return Describe(c.Timeline); continue; }
+                if (c.CurrentState == ClockState.Active) yield return Describe(c.Timeline);
+            }
+        }
+        static string Describe(Timeline tl)
+        {
+            string range = tl is DoubleAnimation da ? " " + (da.From?.ToString("0.##") ?? "") + "→" + (da.To?.ToString("0.##") ?? "") : tl is ColorAnimation ca ? " →" + ca.To : "";
+            return tl.GetType().Name + range + " " + (tl.Duration.HasTimeSpan ? tl.Duration.TimeSpan.TotalMilliseconds.ToString("0") + " ms" : tl.Duration.ToString()) + (tl.RepeatBehavior == RepeatBehavior.Forever ? " sempre" : "") + (Timeline.GetDesiredFrameRate(tl) is int fps ? " @" + fps : "");
         }
 
         // --uitest: every page built is written to the log, so the tests can tell a refresh from a needless rebuild

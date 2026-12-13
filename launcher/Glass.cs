@@ -241,6 +241,7 @@ namespace GimzzyLauncher
             get
             {
                 if (Trial("opaco")) return "opaco";
+                if (Trial("liquido")) return "liquido";
                 var m = Cfg["material", "auto"];
                 if (m == "liquido" || m == "leggero" || m == "opaco") return m;
                 return autoMaterial ?? (autoMaterial = ProfileMaterial(out _));

@@ -246,13 +246,17 @@ namespace GimzzyLauncher
             var pill = (Border)W.FindName("RunPill"); var st = Run.State;
             bool show = st == RunState.Running && !compactRail;
             pill.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            if (!show) return;
             var pulse = (Ellipse)W.FindName("RunPillPulse");
-            ((TextBlock)W.FindName("RunPillText")).Text = "Effetti sospesi mentre giochi";
-            ((Button)W.FindName("RunPillStop")).Visibility = Visibility.Collapsed;
-            pill.ToolTip = null;
             var sc = (ScaleTransform)W.FindName("RunPillPulseScale");
-            bool live = Run.Running && Cfg.Flag("animations", true);
+            // the pulse is an endless clock: it runs only while the pill is on screen, and stops with the game, with the pill
+            // hidden and with the window minimised (where it would tick for nobody, beside the game)
+            bool live = show && Run.Running && Cfg.Flag("animations", true) && W.WindowState != WindowState.Minimized;
+            if (show)
+            {
+                ((TextBlock)W.FindName("RunPillText")).Text = "Effetti sospesi mentre giochi";
+                ((Button)W.FindName("RunPillStop")).Visibility = Visibility.Collapsed;
+                pill.ToolTip = null;
+            }
             if (live && pulse.Tag as string != "on")
             {
                 pulse.Tag = "on";
@@ -351,9 +355,19 @@ namespace GimzzyLauncher
                 Data = Geometry.Parse("M 9,1.5 A 7.5,7.5 0 1 1 1.5,9"), RenderTransformOrigin = new Point(0.5, 0.5), VerticalAlignment = VerticalAlignment.Center };
             var rt = new RotateTransform(); arc.RenderTransform = rt;
             var a = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.9)) { RepeatBehavior = RepeatBehavior.Forever }; Timeline.SetDesiredFrameRate(a, 30);
-            // an endless clock keeps what it turns alive: it runs only while the spinner is on screen
-            sp.Loaded += (s, e) => rt.BeginAnimation(RotateTransform.AngleProperty, a);
-            sp.Unloaded += (s, e) => rt.BeginAnimation(RotateTransform.AngleProperty, null);
+            // an endless clock keeps what it turns alive: it runs only while the spinner is on screen and the window is not minimised
+            bool turning = false;
+            Action sync = () =>
+            {
+                bool on = sp.IsLoaded && sp.IsVisible && W.WindowState != WindowState.Minimized;
+                if (on == turning) return;
+                turning = on;
+                rt.BeginAnimation(RotateTransform.AngleProperty, on ? a : null);
+            };
+            sp.Loaded += (s, e) => sync();
+            sp.Unloaded += (s, e) => sync();
+            sp.IsVisibleChanged += (s, e) => sync();
+            WindowStateViews.Add(sp, sync);
             sp.Children.Add(arc);
             var t = T(text, "Muted"); t.Margin = new Thickness(10, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; sp.Children.Add(t);
             return sp;

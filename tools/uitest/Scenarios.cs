@@ -181,8 +181,7 @@ namespace UiTest
             var dl = L.WaitFor(l => l.StartsWith("port download: " + Alfa), 30, "inizio del download");
             Say(dl.Substring("port download: ".Length));
             Check(dl.Contains("1.2.0-full.zip"), "da 1.0.0 a 1.2.0 doveva scaricare il pacchetto FULL, invece: " + dl);
-            Ui.WaitTrue(() => U.DialogTitle() != null, 120, "esito dell'aggiornamento");
-            var done = U.DialogTitle();
+            var done = Ui.Wait(() => U.DialogTitle(), 120, "esito dell'aggiornamento");
             Check(done.StartsWith("Aggiornamento completato"), "invece dell'aggiornamento è comparso il dialogo «" + done + "»");
             U.Press(DialogButton("Più tardi"));
             Ui.WaitTrue(() => U.DialogTitle() == null, 10, "chiusura del dialogo");
@@ -341,8 +340,9 @@ namespace UiTest
         // what each one costs on this machine. A diagnosis, not a pass or fail: it fails only if the launcher does.
         static void EffectCosts()
         {
-            var variants = new[] { ("", "tutto attivo"), ("still", "senza animazioni"), ("noworldfx", "senza shader dello sfondo"), ("nolens", "senza shader del vetro"),
-                ("noblur", "senza sfocature"), ("opaco", "superfici opache"), ("cache", "sfondo in cache bitmap") };
+            // vetro liquido in every variant but the opaque one: the material of Qualità massima, whatever this machine would pick
+            var variants = new[] { ("liquido", "tutto attivo"), ("liquido,still", "senza animazioni"), ("liquido,noworldfx", "senza shader dello sfondo"), ("liquido,nolens", "senza shader del vetro"),
+                ("liquido,noblur", "senza sfocature"), ("opaco", "superfici opache"), ("liquido,cache", "sfondo in cache bitmap") };
             var pages = new[] { "home", "perf", "updates" };
             var table = new List<string>();
             foreach (var (fx, label) in variants)
