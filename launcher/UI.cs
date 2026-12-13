@@ -90,7 +90,7 @@ namespace GimzzyLauncher
             if (Custom.LastDrop.applied != null && Custom.LastDrop.applied.Count > 0) Note("ok", "Immagini aggiornate dalla cartella Immagini", string.Join(", ", Custom.LastDrop.applied), "custom");
             if (Custom.LastDrop.problems != null) foreach (var pr in Custom.LastDrop.problems) Note("warn", "Un file della cartella Immagini non è stato usato", pr, "custom");
             W.Loaded += (s, e) => { DrawRibbons(); if (splash) Splash(); };
-            SetupSearch(); SetupKeys();
+            SetupSearch(); SetupKeys(); SetupPad();
             // pages drawn for the space there is (the Home lays itself out again without being rebuilt)
             var resize = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) }; Size laid = Size.Empty;
             resize.Tick += (s, e) => { resize.Stop(); if (current == "play" && dialog == null) { var sz = new Size(pageHost.ActualWidth, pageHost.ActualHeight); if (laid.IsEmpty || Math.Abs(sz.Width - laid.Width) > 40 || Math.Abs(sz.Height - laid.Height) > 60) { laid = sz; Rebuild(); } } };
