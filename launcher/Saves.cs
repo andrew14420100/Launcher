@@ -24,7 +24,12 @@ namespace GimzzyLauncher
         public bool Ok => Slots.Count > 0 && Problems.Count == 0;
     }
 
-    public class SaveBackup { public string File, Profile, TitleId, Reason; public DateTime Date; public DateTime? Saved; public int Files; public long Bytes; public bool Auto; }
+    // Port, PortName and Format say which runtime wrote the saves: backups from before 2.0 have none and come from the larp engine.
+    public class SaveBackup
+    {
+        public string File, Profile, TitleId, Reason, Port, PortName, Format, Layout; public DateTime Date; public DateTime? Saved; public int Files; public long Bytes; public bool Auto;
+        public string FormatOrLarp => string.IsNullOrEmpty(Format) ? "larp" : Format;
+    }
 
     public static class Saves
     {
@@ -40,6 +45,13 @@ namespace GimzzyLauncher
 
         public static string TitleOf(GameInfo g) { return g != null && !string.IsNullOrEmpty(g.TitleId) ? g.TitleId.ToUpperInvariant() : DefaultTitle; }
         public static string SavesDir(string titleId) { return Path.Combine(P.Data, titleId, "saves"); }
+
+        // Where the port in use keeps its saves: the engine's layout, or the folder its runtime description names (any layout).
+        public static bool Generic => P.Port?.Runtime?.Saves != null;
+        public static string Root(string titleId) => Generic ? P.Ports.ContextFor(P.Port, null, "").SavesDir : SavesDir(titleId);
+        // Saves of runtimes with another format are not interchangeable: they are never restored, converted or moved across.
+        public static string FormatKey(GimzzyLauncher.Porting.PortEntry p)
+            => p == null ? "larp" : !string.IsNullOrEmpty(p.SaveFormat) ? p.SaveFormat : p.Contract == GimzzyLauncher.Porting.Contract.Larp ? "larp" : "port:" + p.Id;
         public static string ActiveProfile { get { return Get("profilo", "Principale"); } }
         public static bool Busy(Runner run) { return (run != null && run.Running) || Runner.EngineAlreadyRunning(); }
 
@@ -121,7 +133,16 @@ namespace GimzzyLauncher
         }
 
         public static SaveSet Current(string titleId) { var d = SavesDir(titleId); return Directory.Exists(d) ? Find(d) : new SaveSet { SavesRoot = d }; }
-        public static DateTime? LastSave(string titleId) { var s = Current(titleId); return s.Slots.Count == 0 ? (DateTime?)null : s.Newest; }
+        public static DateTime? LastSave(string titleId)
+        {
+            if (Generic)
+            {
+                var d = Root(titleId);
+                var files = Directory.Exists(d) ? Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Select(File.GetLastWriteTime).ToList() : new List<DateTime>();
+                return files.Count == 0 ? (DateTime?)null : files.Max();
+            }
+            var s = Current(titleId); return s.Slots.Count == 0 ? (DateTime?)null : s.Newest;
+        }
 
         // Old saves on this PC the user may want: other larp data folders.
         public static List<(string label, string dir)> KnownSources(string titleId)
@@ -139,8 +160,9 @@ namespace GimzzyLauncher
         // ---------- backups ----------
         public static SaveBackup Backup(string titleId, string reason, bool auto)
         {
-            var src = SavesDir(titleId);
+            var src = Root(titleId); bool generic = Generic;
             if (!Directory.Exists(src) || !Directory.EnumerateFiles(src, "*", SearchOption.AllDirectories).Any()) return null;
+            var port = P.Port; var format = FormatKey(port);
             Directory.CreateDirectory(BackupDir);
             var now = DateTime.Now;
             var name = "salvataggi-" + titleId + "-" + Safe(ActiveProfile) + "-" + now.ToString("yyyyMMdd-HHmmss-fff") + (auto ? "-auto" : "") + ".zip";
@@ -156,14 +178,15 @@ namespace GimzzyLauncher
                 }
                 var info = z.CreateEntry("gimzzy-backup.ini");
                 using (var w = new StreamWriter(info.Open(), new UTF8Encoding(false)))
-                    w.Write("title = " + titleId + "\nprofile = " + ActiveProfile + "\ndate = " + now.ToString("o") + "\nreason = " + reason + "\nauto = " + (auto ? "1" : "0") + "\nfiles = " + files + "\nbytes = " + bytes + "\nsaved = " + saved.Ticks + "\n");
+                    w.Write("title = " + titleId + "\nprofile = " + ActiveProfile + "\ndate = " + now.ToString("o") + "\nreason = " + reason + "\nauto = " + (auto ? "1" : "0") + "\nfiles = " + files + "\nbytes = " + bytes + "\nsaved = " + saved.Ticks +
+                        "\nport = " + (port?.Id ?? "") + "\nport_name = " + (port?.Display ?? "").Replace("\n", " ") + "\nformat = " + format + "\nlayout = " + (generic ? "generic" : "larp") + "\n");
             }
             File.Move(tmp, zip);
             // The archive must read back whole before it counts as a backup.
             using (var z = ZipFile.OpenRead(zip)) if (z.Entries.Count(e => e.FullName.StartsWith("saves/")) != files) throw new IOException("Backup incompleto: " + zip);
             Log.W("saves backup " + name + " (" + reason + ", " + files + " file)");
             if (auto) Prune();
-            return new SaveBackup { File = zip, Profile = ActiveProfile, TitleId = titleId, Reason = reason, Date = now, Files = files, Bytes = bytes, Auto = auto };
+            return new SaveBackup { File = zip, Profile = ActiveProfile, TitleId = titleId, Reason = reason, Date = now, Files = files, Bytes = bytes, Auto = auto, Port = port?.Id, PortName = port?.Display, Format = format, Layout = generic ? "generic" : "larp" };
         }
         static string Safe(string s) { return Regex.Replace(s ?? "", @"[^\w\-]+", "_").Trim('_'); }
         public static int KeepAuto { get { int n; return int.TryParse(Get("backup_auto_keep", "10"), out n) && n >= 1 ? n : 10; } }
@@ -188,7 +211,8 @@ namespace GimzzyLauncher
                             {
                                 var m = Regex.Match(l, @"^(\w+) = (.*)$"); if (!m.Success) continue;
                                 var v = m.Groups[2].Value.Trim();
-                                switch (m.Groups[1].Value) { case "title": b.TitleId = v; break; case "profile": b.Profile = v; break; case "reason": b.Reason = v; break; case "files": int.TryParse(v, out b.Files); break; case "saved": long t; if (long.TryParse(v, out t)) b.Saved = new DateTime(t); break; case "date": DateTime d; if (DateTime.TryParse(v, out d)) b.Date = d; break; }
+                                switch (m.Groups[1].Value) { case "title": b.TitleId = v; break; case "profile": b.Profile = v; break; case "reason": b.Reason = v; break; case "files": int.TryParse(v, out b.Files); break; case "saved": long t; if (long.TryParse(v, out t)) b.Saved = new DateTime(t); break; case "date": DateTime d; if (DateTime.TryParse(v, out d)) b.Date = d; break;
+                                    case "port": b.Port = v.Length > 0 ? v : null; break; case "port_name": b.PortName = v.Length > 0 ? v : null; break; case "format": b.Format = v; break; case "layout": b.Layout = v; break; }
                             }
                     }
                 }
@@ -199,14 +223,14 @@ namespace GimzzyLauncher
         }
 
         // Automatic backup before a session: only when something changed since the newest backup.
-        public static SaveBackup AutoBackup(string titleId)
+        public static SaveBackup AutoBackup(string titleId, string reason = "automatico prima dell'avvio", bool always = false)
         {
-            if (Get("backup_auto", "on") != "on") return null;
+            if (!always && Get("backup_auto", "on") != "on") return null;
             var last = LastSave(titleId); if (last == null) return null;
             var newest = List().FirstOrDefault(b => b.TitleId == null || b.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase));
             // unchanged since the newest backup: it already holds the latest save (older backups without "saved" compare by date)
-            if (newest != null && (newest.Saved ?? newest.Date) >= last.Value && newest.Profile == ActiveProfile) return null;
-            return Backup(titleId, "automatico prima dell'avvio", true);
+            if (newest != null && (newest.Saved ?? newest.Date) >= last.Value && newest.Profile == ActiveProfile && newest.FormatOrLarp == FormatKey(P.Port) && newest.Port == P.Port?.Id) return null;
+            return Backup(titleId, reason, true);
         }
 
         // ---------- import / restore ----------
@@ -227,7 +251,7 @@ namespace GimzzyLauncher
         // The current saves are replaced by the staged ones (the old ones are backed up first and kept until the swap is done).
         static void Swap(string titleId, string stage)
         {
-            var dst = SavesDir(titleId); Directory.CreateDirectory(Path.GetDirectoryName(dst));
+            var dst = Root(titleId); Directory.CreateDirectory(Path.GetDirectoryName(dst));
             var aside = dst + ".prima-" + DateTime.Now.ToString("yyyyMMddHHmmssfff");
             if (Directory.Exists(dst)) Directory.Move(dst, aside);
             try { Directory.Move(stage, dst); }
@@ -238,6 +262,8 @@ namespace GimzzyLauncher
         public enum ImportMode { Replace, NewProfile }
         public static string Import(SaveSet set, string titleId, ImportMode mode, string profileName = null)
         {
+            if (Generic || FormatKey(P.Port) != "larp")
+                throw new InvalidDataException((P.Port?.Display ?? "Il port in uso") + " non usa i salvataggi del motore GIMZZY/larp: il launcher non li converte. Passa a un port compatibile per importarli.");
             var why = Incompatible(set, titleId); if (why != null) throw new InvalidDataException(why);
             var bak = Backup(titleId, "prima dell'importazione", false);
             var stage = Stage(set);
@@ -269,8 +295,23 @@ namespace GimzzyLauncher
                         if (!target.StartsWith(tmp + "\\", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Archivio non sicuro (percorso esterno): " + e.FullName);
                         Directory.CreateDirectory(Path.GetDirectoryName(target)); e.ExtractToFile(target, true);
                     }
+                var origin = ReadInfo(tmp);
+                var why = CrossRuntime(origin);
+                if (why != null) throw new InvalidDataException(why);
+                if (Generic || origin.Layout == "generic")
+                {
+                    if (!(Generic && origin.Layout == "generic")) throw new InvalidDataException("Il backup e il port in uso tengono i salvataggi in modi diversi: il launcher non li converte.");
+                    var files = Path.Combine(tmp, "saves");
+                    if (!Directory.Exists(files) || !Directory.EnumerateFiles(files, "*", SearchOption.AllDirectories).Any()) throw new InvalidDataException("Il backup non contiene salvataggi.");
+                    Backup(titleId, "prima del ripristino", false);
+                    var gstage = Path.Combine(Home, "tmp", "stage-" + DateTime.Now.ToString("yyyyMMddHHmmssfff"));
+                    Directory.Move(files, gstage);
+                    Swap(titleId, gstage);
+                    Log.W("saves restored (" + origin.FormatOrLarp + ") from " + Path.GetFileName(zip));
+                    return "Ripristinati " + origin.Files + " file dei salvataggi di " + (origin.PortName ?? P.Port?.Display) + ".";
+                }
                 var set = Find(tmp);
-                var why = Incompatible(set, titleId); if (why != null) throw new InvalidDataException(why);
+                var why2 = Incompatible(set, titleId); if (why2 != null) throw new InvalidDataException(why2);
                 Backup(titleId, "prima del ripristino", false);
                 var stage = Stage(set);
                 Swap(titleId, stage);
@@ -278,6 +319,39 @@ namespace GimzzyLauncher
                 return "Ripristinati " + set.Slots.Count + " salvataggi (ultimo del " + set.Newest.ToString("dd/MM/yyyy HH:mm") + ").";
             }
             finally { try { Directory.Delete(tmp, true); } catch { } }
+        }
+
+        // The origin a backup records about itself (read from the extracted folder).
+        static SaveBackup ReadInfo(string dir)
+        {
+            var b = new SaveBackup();
+            var f = Path.Combine(dir, "gimzzy-backup.ini");
+            if (!File.Exists(f)) return b;
+            foreach (var l in File.ReadAllLines(f))
+            {
+                var m = Regex.Match(l, @"^(\w+) = (.*)$"); if (!m.Success) continue;
+                var v = m.Groups[2].Value.Trim();
+                switch (m.Groups[1].Value) { case "port": b.Port = v.Length > 0 ? v : null; break; case "port_name": b.PortName = v.Length > 0 ? v : null; break; case "format": b.Format = v; break; case "layout": b.Layout = v; break; case "files": int.TryParse(v, out b.Files); break; }
+            }
+            return b;
+        }
+
+        // Why a backup cannot go into the port in use: saves written by a runtime of another format. Null when they match.
+        public static string CrossRuntime(SaveBackup b)
+        {
+            var mine = FormatKey(P.Port);
+            if (b.FormatOrLarp.Equals(mine, StringComparison.OrdinalIgnoreCase)) return null;
+            return "Questo backup viene da " + (b.PortName ?? "un altro port") + " (formato «" + b.FormatOrLarp.Replace("port:", "") + "»), il port in uso è " + (P.Port?.Display ?? "un altro") +
+                ". Salvataggi di runtime diversi non sono intercambiabili: il launcher non li converte e non li sovrascrive. Per ripristinarlo usa " + (b.PortName ?? "il port da cui viene") + ".";
+        }
+
+        // A copy of a backup to a place the user chose; an existing file there is never replaced.
+        public static void Export(SaveBackup b, string target)
+        {
+            if (File.Exists(target)) throw new IOException("Esiste già " + Path.GetFileName(target) + ": scegli un altro nome.");
+            var tmp = target + ".tmp";
+            File.Copy(b.File, tmp, true);
+            File.Move(tmp, target);
         }
 
         // ---------- profiles: the active one is in saves\, the others aside in Salvataggi\profili ----------

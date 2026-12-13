@@ -1,4 +1,4 @@
-// GIMZZY Launcher (unofficial) - personalization: names, titles, colours, images and icons chosen by the user.
+﻿// GIMZZY Launcher (unofficial) - personalization: names, titles, colours, images and icons chosen by the user.
 // Everything lives in UserData\Personalizzazione (never touched by engine updates); no rebuild is ever needed.
 using System;
 using System.Collections.Generic;
@@ -49,9 +49,8 @@ namespace GimzzyLauncher
             new ImageSlot("launcher_icon_exe", "icon", "Icona dell'eseguibile del launcher", "Icona di «GIMZZY Launcher.exe» in Esplora file e nei collegamenti."),
             new ImageSlot("launcher_icon_taskbar", "icon", "Icona del launcher nella barra delle applicazioni", "Pulsante del launcher sulla barra delle applicazioni."),
             new ImageSlot("launcher_icon_alttab", "icon", "Icona del launcher in Alt+Tab", "Selettore delle finestre Alt+Tab."),
-            new ImageSlot("cover", "picture", "Immagine di copertina", "Banner orizzontale in Home e Gioca.", 3840, 2160),
-            new ImageSlot("poster", "picture", "Poster del gioco", "Immagine verticale in Home e Gioca.", 1600, 2400),
-            new ImageSlot("home_bg", "picture", "Sfondo della Home", "Sfondo a tutta finestra; sfocato nelle altre sezioni.", 3840, 2160),
+            new ImageSlot("home_bg", "picture", "Sfondo della Home", "Sfondo a tutta finestra; sfocato nelle altre sezioni e dietro i pannelli.", 3840, 2160),
+            new ImageSlot("cover", "picture", "Immagine di copertina", "Usata come sfondo della Home quando lo sfondo non è impostato.", 3840, 2160),
             new ImageSlot("splash_bg", "picture", "Sfondo della schermata iniziale", "Mostrato per un istante all'apertura del launcher.", 3840, 2160),
         };
         public static ImageSlot Slot(string key) { return Slots.First(s => s.Key == key); }
@@ -241,6 +240,84 @@ namespace GimzzyLauncher
             Log.W("custom: " + key + " <- " + Path.GetFileName(file) + " (" + src.PixelWidth + "x" + src.PixelHeight + ")");
             return target;
         }
+        // ---------- the drop-in folder: Immagini, next to the launcher ----------
+        // Pictures put there with a known name are imported at every start (only when they change), so a package can
+        // be handed out without them and the pictures sent separately. Nothing in it is ever deleted or rewritten.
+        public static string DropDir => Path.Combine(P.Root, "Immagini");
+        public static readonly (string name, string[] keys)[] DropNames =
+        {
+            ("logo", new[] { "logo" }),
+            ("sfondo", new[] { "home_bg" }),
+            ("copertina", new[] { "cover" }),
+            ("avvio", new[] { "splash_bg" }),
+            ("icona", new[] { "game_icon_small", "game_icon_big", "game_icon_taskbar", "launcher_icon_taskbar", "launcher_icon_alttab" }),
+        };
+        public static (List<string> applied, List<string> problems) LastDrop;
+        public const string DropTexts = "testi.ini";
+        public static readonly string DropReadme =
+            "Cartella delle immagini del launcher\r\n" +
+            "====================================\r\n\r\n" +
+            "Metti qui le immagini con questi nomi (PNG, JPG, WEBP o ICO); all'avvio il launcher le usa da solo.\r\n" +
+            "Se cambi un file, al prossimo avvio viene ripreso. Se lo togli, resta l'ultima immagine importata\r\n" +
+            "(si toglie da Impostazioni del launcher > Personalizzazione).\r\n\r\n" +
+            "  logo        logo del gioco: barra laterale, Home, schermata iniziale (PNG trasparente)\r\n" +
+            "  sfondo      sfondo della Home e, sfocato, delle altre pagine (almeno 1920x1080)\r\n" +
+            "  copertina   usata come sfondo quando manca \"sfondo\"\r\n" +
+            "  avvio       sfondo della schermata iniziale\r\n" +
+            "  icona       icona della finestra del gioco e del launcher (quadrata, almeno 256x256)\r\n\r\n" +
+            "Facoltativo: testi.ini con i nomi da mostrare, ad esempio\r\n" +
+            "  game_name = Nome del gioco\r\n  sidebar_name = Nome breve\r\n  launcher_name = Nome del launcher\r\n" +
+            "  game_title = Titolo della finestra del gioco\r\n  color_primary = #FF3D8B\r\n  color_secondary = #7B2FF7\r\n";
+
+        // Returns what changed; problems are logged and listed, never thrown: a bad file must not stop the launcher.
+        public static (List<string> applied, List<string> problems) ImportDropFolder()
+        {
+            var applied = new List<string>(); var problems = new List<string>();
+            try
+            {
+                Directory.CreateDirectory(DropDir);
+                var readme = Path.Combine(DropDir, "LEGGIMI.txt");
+                if (!File.Exists(readme)) File.WriteAllText(readme, DropReadme, new UTF8Encoding(true));
+                var files = Directory.GetFiles(DropDir);
+                foreach (var d in DropNames)
+                {
+                    var file = files.Where(f => Path.GetFileNameWithoutExtension(f).Equals(d.name, StringComparison.OrdinalIgnoreCase) && Accepted.Contains(Path.GetExtension(f).ToLowerInvariant()))
+                                    .OrderBy(f => f).FirstOrDefault();
+                    if (file == null) continue;
+                    var fi = new FileInfo(file);
+                    var sig = fi.Name + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks;
+                    if (Ini().Get("drop_" + d.name, "") == sig && d.keys.All(k => ImagePath(k) != null)) continue;
+                    try
+                    {
+                        foreach (var k in d.keys) Import(k, file);
+                        var i = Ini(); i.Set("drop_" + d.name, sig); i.Save();
+                        applied.Add(d.name);
+                    }
+                    catch (Exception e) { problems.Add(fi.Name + ": " + e.Message); Log.W("drop: " + fi.Name + ": " + e.Message); }
+                }
+                var texts = Path.Combine(DropDir, DropTexts);
+                if (File.Exists(texts))
+                {
+                    var fi = new FileInfo(texts); var sig = fi.Length + "|" + fi.LastWriteTimeUtc.Ticks;
+                    if (Ini().Get("drop_texts", "") != sig)
+                    {
+                        var src = new IniFile(texts);
+                        foreach (var key in Texts.Keys.Concat(new[] { "color_primary", "color_secondary" }))
+                        {
+                            var v = src.Get(key, null);
+                            if (string.IsNullOrWhiteSpace(v)) continue;
+                            try { Set(key, v); } catch (Exception e) { problems.Add(DropTexts + ", " + key + ": " + e.Message); }
+                        }
+                        var i = Ini(); i.Set("drop_texts", sig); i.Save();
+                        applied.Add("testi");
+                    }
+                }
+            }
+            catch (Exception e) { problems.Add(e.Message); Log.W("drop: " + e.Message); }
+            if (applied.Count > 0) Log.W("drop: imported " + string.Join(", ", applied));
+            return (applied, problems);
+        }
+
         public static void ResetImage(string key)
         {
             var old = ImagePath(key);
@@ -293,6 +370,7 @@ namespace GimzzyLauncher
         }
 
         // ---------- the game: everything goes through the environment (the engine's runtime module reads it) ----------
+        public static readonly string[] EnvNames = { "LARP_WINDOW_TITLE", "LARP_ICON_SMALL", "LARP_ICON_BIG", "LARP_ICON_TASKBAR", "LARP_APP_ID", "LARP_RELAUNCH" };
         public static void GameEnv(Dictionary<string, string> env)
         {
             var title = Get("game_title"); if (!string.IsNullOrWhiteSpace(title)) env["LARP_WINDOW_TITLE"] = title;
@@ -544,7 +622,17 @@ namespace GimzzyLauncher
     {
         static readonly object gate = new object();
         static string BaseExe(FixHome h) { return Path.Combine(h.Dir, "icon", "base.exe"); }
-        static string Sha(string f) { using (var s = File.OpenRead(f)) using (var h = System.Security.Cryptography.SHA256.Create()) return BitConverter.ToString(h.ComputeHash(s)).Replace("-", "").ToLowerInvariant(); }
+        // The engine is hashed before every start: an unchanged file (same size and time) is not read again.
+        static readonly Dictionary<string, (long len, long time, string sha)> shaCache = new Dictionary<string, (long, long, string)>(StringComparer.OrdinalIgnoreCase);
+        static string Sha(string f)
+        {
+            var fi = new FileInfo(f); (long len, long time, string sha) c;
+            lock (shaCache) if (shaCache.TryGetValue(f, out c) && c.len == fi.Length && c.time == fi.LastWriteTimeUtc.Ticks) return c.sha;
+            string sha;
+            sha = Util.Sha256(f);
+            lock (shaCache) shaCache[f] = (fi.Length, fi.LastWriteTimeUtc.Ticks, sha);
+            return sha;
+        }
         static string Sha(byte[] b) { using (var h = System.Security.Cryptography.SHA256.Create()) return BitConverter.ToString(h.ComputeHash(b)).Replace("-", "").ToLowerInvariant(); }
 
         // The icon for larp.exe: small sizes from the window icon, 32-48 px from the taskbar one, larger from the Alt+Tab one
@@ -570,7 +658,7 @@ namespace GimzzyLauncher
         {
             try
             {
-                var h = new FixHome(P.Root);
+                var h = new FixHome(P.FixRoot);
                 if (!File.Exists(h.Larp)) return "Motore non trovato.";
                 var patched = h.Get("icon_patched");
                 bool on = patched.Length == 64 && Sha(h.Larp) == patched;
@@ -586,8 +674,13 @@ namespace GimzzyLauncher
         {
             lock (gate)
             {
-                var h = new FixHome(P.Root); var larp = h.Larp;
+                var h = new FixHome(P.FixRoot); var larp = h.Larp;
                 if (!File.Exists(larp)) return null;
+                // an install, a fix or an update is working on the engine: the icons are applied on the next occasion
+                GimzzyLauncher.Packaging.InstallLock guard;
+                try { guard = GimzzyLauncher.Packaging.InstallLock.Take(h.Root); } catch (GimzzyLauncher.Packaging.PackageException) { return null; }
+                using (guard)
+                {
                 var want = Wanted(); var key = want == null ? "" : Sha(want).Substring(0, 32);
                 var cur = Sha(larp); var baseExe = BaseExe(h);
                 string patched = h.Get("icon_patched"), baseSha = h.Get("icon_base");
@@ -623,7 +716,7 @@ namespace GimzzyLauncher
                 File.Copy(tmp, larp, true); File.Delete(tmp);
                 if (Sha(larp) != neu) { File.Copy(baseExe, larp, true); throw new IOException("Scrittura del motore non riuscita: ripristinato il motore originale."); }
                 // the package's integrity list and the fix system's records follow the engine
-                var man = P.BinManifest;
+                var man = Path.Combine(h.Bin, "manifest.sha256");
                 if (File.Exists(man))
                 {
                     var lines = File.ReadAllLines(man).ToList();
@@ -640,12 +733,15 @@ namespace GimzzyLauncher
                 var what = want == null ? "engine icon restored (engine as built)" : "engine icon applied";
                 h.Log(what + " sha " + neu); Log.W(what);
                 return want == null ? "restored" : "applied";
+                }
             }
         }
 
         // Sync on an STA thread (the first icon made from the logo needs one); safe from any thread.
         public static string SyncNow()
         {
+            var prof = P.Port?.Profile;
+            if (prof != null && !prof.Gimzzy) return null;
             if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA) return Sync();
             string r = null; Exception err = null;
             var t = new Thread(() => { try { r = Sync(); } catch (Exception e) { err = e; } }); t.SetApartmentState(ApartmentState.STA); t.IsBackground = true;

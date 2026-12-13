@@ -4,6 +4,54 @@ Versioni del **launcher** (GIMZZY Launcher, GIMZZY Updater, APPLICA-FIX). Le ver
 motore contenuto in `bin` sono indipendenti e compaiono nella pagina Aggiornamenti.
 Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazione [SemVer](https://semver.org/lang/it/).
 
+## [2.0.0] - non pubblicata
+
+In preparazione nella PR #7. Questa sezione riporta la gestione dei port; l'interfaccia 2.0 e le
+prestazioni sono descritte nella PR.
+
+### Port
+- Nuova pagina **Gestione port**: port in uso, port installati con Attiva, Versioni, Aggiorna da ZIP,
+  Verifica e Disinstalla; versioni conservate con Ripristina, Changelog ed Elimina; importazione da ZIP,
+  cartella o release GitHub; release dei repository aggiunti, lette su richiesta; cosa resta separato tra
+  un port e l'altro.
+- Un port nuovo non richiede un nuovo launcher: i port si riconoscono con profili JSON
+  (`UserData\port-profiles`) e i pacchetti possono descriversi con `port.json`. Formato in `docs/PORTS.md`.
+- Riconoscimento solo dalla struttura del pacchetto (programma, file, testi nel programma, variabili lette),
+  mai dal nome o dalla dimensione. Famiglie con un nome noto ma senza verifiche (LARP Enhanced, LarpCity,
+  LarpAMD, CNF, Darner, FoxHound, Vodka) vengono indicate come *nome dichiarato, non verificato*.
+- Per un motore sconosciuto l'anteprima chiede programma e argomenti e può salvare un profilo.
+- Pacchetti di aggiornamento incrementali (`"type": "update"`): solo i file cambiati, con la versione di
+  base controllata e i file da togliere dichiarati.
+- Architettura e DLL importate lette dall'intestazione del motore: un programma non x64 o un aggiornamento
+  per una versione diversa da quella installata non si installa; le DLL mancanti vengono segnalate.
+- Origine del pacchetto: build ufficiale riconosciuta, SHA-256 uguale a quello pubblicato, oppure non
+  verificata. Lo SHA-256 lo calcola sempre il launcher.
+- Ogni aggiornamento conserva la versione sostituita (fino a 4 per port; le copie manuali restano).
+- Variabili d'ambiente dichiarate dal port, senza poter cambiare cartella dei salvataggi, cache o `PATH`.
+- Importazione da cartella e trascinamento di ZIP o cartelle sulla finestra.
+
+### Aggiornamenti dei port da GitHub
+- Ogni port si associa in modo permanente al proprio repository GitHub, anche se installato da ZIP.
+- *Controlla aggiornamenti* legge tutti i repository associati, confronta le versioni (tag diversi,
+  pre-release, numerazione del repository diversa da quella del motore), mostra le novità e sceglie da solo
+  il pacchetto UPDATE o FULL e la variante NVIDIA, AMD o Intel.
+- *Aggiorna* e *Aggiorna tutti*: download, verifica dello SHA-256 pubblicato, copia dei salvataggi,
+  installazione con ripristino automatico in caso di errore.
+- Controllo all'apertura (attivo, al massimo ogni 6 ore) e installazione automatica facoltativa (spenta),
+  limitata agli aggiornamenti che non richiedono decisioni.
+
+### Controller
+- Il launcher si usa anche con DualSense, DualSense Edge e DualShock 4, via USB e Bluetooth, senza Steam:
+  legge direttamente i loro report HID, oltre ai controller Xbox con XInput.
+- La guida dei tasti usa i nomi del controller usato per ultimo (✕ ○ △ L1 R1 Options oppure A B Y LB RB Start).
+- La pagina Controller distingue il supporto del launcher da quello del gioco: questo dipende dal port in uso
+  (SDL3 nel motore GIMZZY) e non viene dichiarato per un port che non lo mostra.
+
+### Download
+- Port dalle release GitHub: download ripristinabile con pausa, annullamento, limite di velocità e pausa
+  durante il gioco; percentuale, quantità, velocità e tempo rimanente nella pagina Download; SHA-256
+  confrontato con quello pubblicato da GitHub; cronologia di download, installazioni e ripristini.
+
 ## [1.3.4] - 2026-12-07
 
 ### Correzioni

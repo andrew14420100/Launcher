@@ -1,4 +1,4 @@
-// GIMZZY Launcher (unofficial) - self-tests of personalization, saves and the fix system (run on a copy of the package).
+﻿// GIMZZY Launcher (unofficial) - self-tests of personalization, saves and the fix system (run on a copy of the package).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -79,8 +79,8 @@ namespace GimzzyLauncher
             Custom.Import("home_bg", jpg);
             var bg = Custom.Load(Custom.ImagePath("home_bg"));
             Ok(bg != null && bg.PixelWidth == 3840 && bg.PixelHeight == 1536, "immagine oltre 4K ridotta a 3840 px mantenendo le proporzioni", bg == null ? "non letta" : bg.PixelWidth + "x" + bg.PixelHeight);
-            Custom.Import("logo", png); Custom.Import("poster", png); Custom.Import("cover", jpg); Custom.Import("splash_bg", jpg);
-            Ok(Custom.ImagePath("logo").EndsWith(".png") && Custom.ImagePath("poster").EndsWith(".jpg"), "logo in PNG (trasparenza), poster in JPG");
+            Custom.Import("logo", png); Custom.Import("splash_bg", png); Custom.Import("cover", jpg);
+            Ok(Custom.ImagePath("logo").EndsWith(".png") && Custom.ImagePath("splash_bg").EndsWith(".jpg"), "logo in PNG (trasparenza), sfondo in JPG");
             var bad = Path.Combine(testRoot, "falsa.png"); File.WriteAllText(bad, "non è un'immagine");
             string msg = null; try { Custom.Import("logo", bad); } catch (InvalidDataException e) { msg = e.Message; }
             Ok(msg != null && Custom.ImagePath("logo") != null, "file non valido rifiutato senza perdere l'immagine attuale", msg);
@@ -90,6 +90,28 @@ namespace GimzzyLauncher
             string webpResult; try { var w = Custom.Decode(webp); webpResult = "letto " + w.PixelWidth + "x" + w.PixelHeight; } catch (InvalidDataException e) { webpResult = e.Message; }
             // the sample is 1x1: decoded fine, then refused as too small for any use
             Ok(webpResult.StartsWith("letto") || webpResult.Contains("troppo piccola") || webpResult.Contains("WebP"), "WEBP letto o spiegato", webpResult);
+
+            // the Immagini folder: imported at start, once per change, a bad file reported without stopping
+            var userFiles = Directory.Exists(Custom.DropDir) ? Directory.GetFiles(Custom.DropDir).Where(f => !Path.GetFileName(f).Equals("LEGGIMI.txt", StringComparison.OrdinalIgnoreCase)).ToList() : new List<string>();
+            if (userFiles.Count > 0) sb.AppendLine("INFO  cartella Immagini non provata: contiene già file dell'utente");
+            else
+            {
+                Custom.ResetImage("logo"); Custom.ResetImage("home_bg"); var prevName = Custom.Get("game_name");
+                Directory.CreateDirectory(Custom.DropDir);
+                var dLogo = Path.Combine(Custom.DropDir, "Logo.png"); var dBg = Path.Combine(Custom.DropDir, "sfondo.jpg"); var dBad = Path.Combine(Custom.DropDir, "avvio.png"); var dTxt = Path.Combine(Custom.DropDir, Custom.DropTexts);
+                File.Copy(png, dLogo); File.Copy(jpg, dBg); File.WriteAllText(dBad, "non è un'immagine"); File.WriteAllText(dTxt, "game_name = Nome dalla cartella\r\n");
+                try
+                {
+                    var r1 = Custom.ImportDropFolder();
+                    Ok(Custom.ImagePath("logo") != null && Custom.ImagePath("home_bg") != null && r1.applied.Contains("logo") && r1.applied.Contains("sfondo") && Custom.Get("game_name") == "Nome dalla cartella",
+                        "cartella Immagini: logo, sfondo e testi importati all'avvio", string.Join(",", r1.applied));
+                    Ok(r1.problems.Count == 1 && r1.problems[0].StartsWith("avvio.png"), "cartella Immagini: file non valido segnalato senza fermare il resto", string.Join(" | ", r1.problems));
+                    Ok(File.Exists(Path.Combine(Custom.DropDir, "LEGGIMI.txt")), "cartella Immagini: istruzioni presenti");
+                    var r2 = Custom.ImportDropFolder();
+                    Ok(r2.applied.Count == 0, "cartella Immagini: nessuna nuova importazione se i file non cambiano", string.Join(",", r2.applied));
+                }
+                finally { foreach (var f in new[] { dLogo, dBg, dBad, dTxt }) File.Delete(f); if (prevName.Length > 0) Custom.Set("game_name", prevName); else Custom.Reset("game_name"); }
+            }
 
             // the game: title and icons only through the environment
             var env = Runner.BuildEnv(new Config(), Options.Load(), null);
@@ -185,6 +207,24 @@ namespace GimzzyLauncher
             using (var z = ZipFile.Open(evil, ZipArchiveMode.Create)) using (var w = new StreamWriter(z.CreateEntry("../../fuori.txt").Open())) w.Write("x");
             bool blocked = false; try { Saves.Restore(evil, T); } catch (InvalidDataException) { blocked = true; }
             Ok(blocked && !File.Exists(Path.Combine(Saves.Home, "fuori.txt")), "archivio con percorsi esterni rifiutato");
+
+            // Each backup says which runtime wrote it; one from a runtime with another save format is never restored over these.
+            var listed = Saves.List().First(x => x.File == b.File);
+            Ok(listed.FormatOrLarp == Saves.FormatKey(P.Port) && listed.Port == P.Port?.Id, "il backup registra il runtime di origine", listed.Port + " · " + listed.Format);
+            var foreign = Path.Combine(testRoot, "altro-runtime.zip"); File.Copy(b.File, foreign, true);
+            using (var z = ZipFile.Open(foreign, ZipArchiveMode.Update))
+            {
+                z.GetEntry("gimzzy-backup.ini").Delete();
+                using (var w = new StreamWriter(z.CreateEntry("gimzzy-backup.ini").Open())) w.Write("title = " + T + "\nport = altro\nport_name = Altro runtime\nformat = altro-formato\nlayout = larp\n");
+            }
+            var before = File.ReadAllText(player); string refusal = null;
+            try { Saves.Restore(foreign, T); } catch (InvalidDataException e) { refusal = e.Message; }
+            player = Directory.GetFiles(cur, "0", SearchOption.AllDirectories).First(f => f.Contains("Player~"));
+            Ok(refusal != null && File.ReadAllText(player) == before, "backup di un runtime diverso rifiutato, salvataggi intatti", refusal);
+            var exported = Path.Combine(testRoot, "esportato.zip");
+            Saves.Export(listed, exported);
+            bool kept = false; try { Saves.Export(listed, exported); } catch (IOException) { kept = true; }
+            Ok(File.Exists(exported) && new FileInfo(exported).Length == new FileInfo(b.File).Length && kept, "esportazione del backup, senza sovrascrivere un file esistente");
 
             // Profiles.
             Saves.NewProfile("Seconda partita", T);

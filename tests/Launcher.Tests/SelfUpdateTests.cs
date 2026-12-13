@@ -271,6 +271,37 @@ namespace Launcher.Tests
             }
         }
 
+        // the asset's size over the limit is the shortest time the download may take; the file must still be exact
+        [Fact]
+        public async Task The_speed_limit_holds_and_the_file_is_the_same()
+        {
+            using (var r = new Release())
+            {
+                var m = r.Publish("1.3.1");
+                var u = r.Updater(); long limit = Math.Max(1, m.Asset.Size / 2);   // two seconds' worth
+                u.MaxBytesPerSecond = () => limit;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var file = await u.Download(m, null, CancellationToken.None);
+                Assert.Equal(m.Asset.Sha256, Sha256Text.OfFile(file));
+                Assert.True(sw.Elapsed.TotalSeconds >= 1.7, "download finished in " + sw.Elapsed.TotalSeconds + " s, faster than the limit allows");
+            }
+        }
+
+        [Fact]
+        public async Task A_paused_download_waits_then_completes()
+        {
+            using (var r = new Release())
+            {
+                var m = r.Publish("1.3.1");
+                var u = r.Updater(); var pausedUntil = DateTime.UtcNow.AddSeconds(1.5);
+                u.Paused = () => DateTime.UtcNow < pausedUntil;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var file = await u.Download(m, null, CancellationToken.None);
+                Assert.Equal(m.Asset.Sha256, Sha256Text.OfFile(file));
+                Assert.True(sw.Elapsed.TotalSeconds >= 1.4);
+            }
+        }
+
         [Fact]
         public async Task Resumes_an_interrupted_download()
         {

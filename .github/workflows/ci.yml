@@ -41,6 +41,8 @@ jobs:
         run: python tools/release/package.py ${{ steps.version.outputs.version }} out dist
       - name: Installazione da zero e self-test del launcher
         shell: pwsh
+        env:
+          GIMZZY_GITHUB_COLLAUDO: ${{ github.repository }}
         run: ./tools/release/collaudo.ps1 -Full (Get-Item dist/*-FULL-win-x64.zip).FullName -Report selftest.txt
       - name: Aggiornamento reale dalle versioni pubblicate, con il profilo di un utente
         shell: pwsh
@@ -54,6 +56,40 @@ jobs:
             ./tools/release/collaudo-aggiornamento.ps1 -OldFull $zip -NewLight $light -NewVersion ${{ steps.version.outputs.version }} `
               -Rehearsal "$env:RUNNER_TEMP/rehearsal/Rehearsal.exe" -Out "collaudo-aggiornamento/da-$old"
           }
+      - name: Misure delle prestazioni (ultima versione pubblicata e questa)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force prestazioni | Out-Null
+          $rel = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest"
+          $pub = $rel.tag_name.TrimStart('v')
+          $zip = Join-Path $env:RUNNER_TEMP "GIMZZY-Launcher-$pub-FULL-win-x64.zip"
+          Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$pub/GIMZZY-Launcher-$pub-FULL-win-x64.zip" -OutFile $zip
+          ./tools/release/benchmark.ps1 -Full $zip -Report "prestazioni/pubblicata-$pub.txt"
+          ./tools/release/benchmark.ps1 -Full (Get-Item dist/*-FULL-win-x64.zip).FullName -Report "prestazioni/questa-${{ steps.version.outputs.version }}.txt" -Attribute
+      - name: Schermate di tutte le pagine
+        shell: pwsh
+        run: |
+          # the runner's screen is 1024x768 and Windows caps windows at the screen: ask for 1920x1080 where the image allows it
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "Risoluzione dello schermo non cambiata: $($_.Exception.Message)" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Write-Host "Schermo: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size)"
+          $dest = Join-Path $env:RUNNER_TEMP 'schermate'
+          Expand-Archive -Path (Get-Item dist/*-FULL-win-x64.zip).FullName -DestinationPath $dest
+          $root = Join-Path $dest 'GIMZZY Launcher'
+          $pers = Join-Path $root 'UserData\Personalizzazione'; New-Item -ItemType Directory -Force $pers | Out-Null
+          Set-Content -LiteralPath (Join-Path $pers 'personalizzazione.ini') -Encoding UTF8 -Value @('game_name = Grand Theft Auto VI', 'game_title = Grand Theft Auto VI', 'launcher_name = Grand Theft Auto VI', 'sidebar_name = Grand Theft Auto VI', 'launcher_title = Grand Theft Auto VI')
+          $out = Join-Path $PWD 'schermate'
+          $p = Start-Process -FilePath (Join-Path $root 'GIMZZY Launcher.exe') -ArgumentList @('--render', "`"$out`"", '1920x1080', '2560x1440', '3840x2160', '1920x1080@125', '1920x1080@150', '2560x1440@125', '2560x1440@150', '3840x2160@150', '3840x2160@200', '1440x900', '1280x720', '1044x788', '--open') -WorkingDirectory $root -PassThru
+          if (-not $p.WaitForExit(3000000)) { $p.Kill(); throw 'Schermate non completate entro 50 minuti' }
+          Get-ChildItem $out | ForEach-Object { "$($_.Name)  $($_.Length)" }
+          # a size or a scale with nothing drawn fails; what spills past the window's edge is listed for review
+          foreach ($t in '1920x1080', '2560x1440', '3840x2160', '1920x1080@125', '1920x1080@150', '2560x1440@125', '2560x1440@150', '3840x2160@150', '3840x2160@200') {
+            $png = Join-Path $out "$t-home.png"
+            if (-not (Test-Path $png)) { throw "Schermata $t-home.png mancante" }
+            $img = [System.Drawing.Image]::FromFile($png); $got = "$($img.Width)x$($img.Height)"; $img.Dispose()
+            if ($got -ne $t.Split('@')[0]) { throw "Schermata $t disegnata a $got" }
+          }
+          Get-Content (Join-Path $out 'layout.txt') | Where-Object { $_ -notmatch ': ok$' -and $_ -notmatch ' finestra: ' } | ForEach-Object { "::warning::$_" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -61,8 +97,17 @@ jobs:
           path: |
             selftest.txt
             collaudo-aggiornamento/
+            prestazioni/
+            schermate/
             tests/**/TestResults/*.trx
           if-no-files-found: ignore
+      # the packages as built, to look at before a release: signed and published only by the Release workflow
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pacchetti-${{ steps.version.outputs.version }}
+          path: dist/*.zip
+          retention-days: 30
+          compression-level: 0
 
   linux:
     name: Test e verifica dei pacchetti (Linux)

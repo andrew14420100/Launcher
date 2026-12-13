@@ -21,13 +21,15 @@ using System.Threading;
 
 namespace GimzzyLauncher.Packaging
 {
-    public enum ProblemKind { Integrity, Structure, Security, Space, Busy, Install }
+    public enum ProblemKind { Integrity, Structure, Security, Space, Busy, Install, Locked }
 
     // Errors the user can act on: what kind of problem, a title and a sentence that says what to do.
     public class PackageException : Exception
     {
         public readonly ProblemKind Kind;
         public PackageException(ProblemKind kind, string message, Exception inner = null) : base(message, inner) { Kind = kind; }
+        // Set when the archive holds more than one program that could be the engine: the user picks it, then the archive is read again.
+        public List<string> EngineCandidates;
         public string Title
         {
             get
@@ -39,6 +41,7 @@ namespace GimzzyLauncher.Packaging
                     case ProblemKind.Security: return "Pacchetto rifiutato per sicurezza";
                     case ProblemKind.Space: return "Spazio su disco insufficiente";
                     case ProblemKind.Busy: return "Operazione non possibile adesso";
+                    case ProblemKind.Locked: return "Un file del port è in uso";
                     default: return "Aggiornamento non riuscito";
                 }
             }
@@ -117,6 +120,70 @@ namespace GimzzyLauncher.Packaging
         public readonly HashSet<string> Dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // every folder, explicit or implied
         public long TotalBytes;
         public bool HasFilesUnder(string dir) { var p = dir + "/"; return Files.Any(f => f.Path.StartsWith(p, StringComparison.OrdinalIgnoreCase)); }
+    }
+
+    // Files of an engine that never change in place may be shared between the installed version and the copies kept for
+    // rollback (NTFS hard links): the data is on disk once. Programs (the launcher writes icons into them), settings and text
+    // files are always real copies, so changing one never changes a kept version. Without link support everything is copied.
+    public static class HardLinks
+    {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        static extern bool CreateHardLink(string newFile, string existing, IntPtr security);
+        [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "link", SetLastError = true)]
+        static extern int Link(string oldPath, string newPath);
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct FileInfoByHandle { public uint Attributes; public long Created, Accessed, Written; public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, out FileInfoByHandle info);
+
+        static bool Windows => Environment.OSVersion.Platform == PlatformID.Win32NT;
+        static readonly string[] Never = { ".exe", ".ini", ".cfg", ".conf", ".toml", ".json", ".xml", ".yaml", ".yml", ".txt", ".log", ".md", ".sha256", ".bat", ".cmd", ".ps1" };
+
+        public static bool Linkable(string rel)
+        {
+            var name = Path.GetFileName(rel);
+            return !Never.Any(x => name.EndsWith(x, StringComparison.OrdinalIgnoreCase)) && !InstallLayout.BinPreferences.Contains(name, StringComparer.OrdinalIgnoreCase);
+        }
+
+        public static bool TryLink(string existing, string newFile)
+        {
+            try { return Windows ? CreateHardLink(newFile, existing, IntPtr.Zero) : Link(existing, newFile) == 0; }
+            catch { return false; }
+        }
+
+        // Whether a folder's volume takes hard links: tried once with a scratch file.
+        public static bool Supported(string dir)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                var a = Path.Combine(dir, ".link-" + Guid.NewGuid().ToString("N").Substring(0, 8)); var b = a + "-b";
+                File.WriteAllText(a, "");
+                try { return TryLink(a, b) && File.Exists(b); }
+                finally { try { File.Delete(b); } catch { } try { File.Delete(a); } catch { } }
+            }
+            catch { return false; }
+        }
+
+        // The bytes a linked copy of a folder takes in another folder on the same volume.
+        public static long CopyBytes(string from, string workDir)
+        {
+            if (!Directory.Exists(from)) return 0;
+            bool links = Supported(workDir) && string.Equals(Path.GetPathRoot(Path.GetFullPath(from)), Path.GetPathRoot(Path.GetFullPath(workDir)), StringComparison.OrdinalIgnoreCase);
+            return Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories).Where(f => !links || !Linkable(f.Substring(from.Length + 1))).Sum(f => new FileInfo(f).Length);
+        }
+
+        // The same data on disk has the same identity, whatever name it has; null where it cannot be read.
+        public static string Identity(string path)
+        {
+            if (!Windows) return null;
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    return GetFileInformationByHandle(fs.SafeFileHandle, out var i) ? i.Volume + ":" + i.IndexHigh + ":" + i.IndexLow : null;
+            }
+            catch { return null; }
+        }
     }
 
     public static class SafeZip
@@ -206,6 +273,7 @@ namespace GimzzyLauncher.Packaging
 
         // Writes one entry under root: the destination is checked again, the size may not exceed what the entry declares,
         // and the CRC-32 stored in the archive must match what was read.
+        [ThreadStatic] static byte[] copyBuffer;
         public static void Extract(ZipItem item, string root, string relative, Action<long> wrote, CancellationToken ct)
         {
             string rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -215,19 +283,24 @@ namespace GimzzyLauncher.Packaging
             uint crc = 0xFFFFFFFFu; long total = 0;
             try
             {
+                // one buffer per thread for the whole archive, and no second one inside the FileStream: the writes are already
+                // large, and a package of thousands of small files would otherwise allocate two megabytes for each of them
+                var buf = copyBuffer ?? (copyBuffer = new byte[1 << 20]); int n;
                 using (var src = item.Entry.Open())
-                using (var dst = new FileStream(full, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20))
+                using (var dst = new FileStream(full, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, item.Length > (4 << 20) ? FileOptions.SequentialScan : FileOptions.None))
                 {
-                    var buf = new byte[1 << 20]; int n;
+                    if (item.Length > (4 << 20)) dst.SetLength(item.Length);   // the whole file reserved at once: less fragmentation for large files
+                    long written = 0;
                     while ((n = src.Read(buf, 0, buf.Length)) > 0)
                     {
                         ct.ThrowIfCancellationRequested();
                         total += n;
                         if (total > item.Length) throw new PackageException(ProblemKind.Security, "\"" + item.Path + "\" contiene più dati di quanti ne dichiara: archivio manomesso.");
                         crc = Crc32.Update(crc, buf, n);
-                        dst.Write(buf, 0, n);
+                        dst.Write(buf, 0, n); written += n;
                         wrote?.Invoke(n);
                     }
+                    if (dst.Length != written) dst.SetLength(written);
                 }
             }
             catch (InvalidDataException e) { throw new PackageException(ProblemKind.Integrity, "\"" + item.Path + "\" è danneggiato nell'archivio (" + e.Message + "). Scarica di nuovo il pacchetto.", e); }
@@ -286,6 +359,7 @@ namespace GimzzyLauncher.Packaging
     {
         public readonly string Root;
         public InstallLayout(string root) { Root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar); }
+        public Func<string, long> Free;   // free bytes on a path's disk; null: the real disk (tests give a smaller one)
         public string Bin => Path.Combine(Root, "bin");
         public string UserData => Path.Combine(Root, "UserData");
         public string Backups => Path.Combine(UserData, "backups");
@@ -294,8 +368,12 @@ namespace GimzzyLauncher.Packaging
 
         // Folders of bin\ that hold third-party add-ons the user put there: carried over to the new engine.
         public static readonly string[] KeepInBin = { "mfg", "ultrawide" };
+        // Editable engine files live alongside its binaries.
+        internal static readonly string[] BinPreferences = {
+            "bindings.ini", "uw-options.ini", "extra-env.txt", "RTX40MFG-UI.ini", "RTX40MFG-UI-layout.ini"
+        };
         // Top-level names a package never writes: the user's data and the launcher itself (updated from GitHub).
-        public static readonly string[] Protected = { "UserData", "cache", "Game", "GIMZZY Launcher.exe", "GIMZZY Updater.exe", "APPLICA-FIX.exe" };
+        public static readonly string[] Protected = { "UserData", "cache", "Game", "data", "saves", "Salvataggi", "Immagini", "GIMZZY Launcher.exe", "GIMZZY Updater.exe", "APPLICA-FIX.exe" };
         // Settings files at the top: kept as the user left them (options.ini gets only the keys it lacks).
         public static bool IsUserConfig(string rel)
         {
@@ -324,7 +402,52 @@ namespace GimzzyLauncher.Packaging
         public List<string> Warnings = new List<string>();
         public long BinBytes, RootBytes;
         public bool HasAttribution;
+        public string EngineName = "larp.exe";   // the engine's program, relative to bin\ (larp.exe for the GIMZZY family)
+        public string DeclaredName;              // name/product/port in version.ini, when the package says what it is
+        public bool IsUpdate;                    // incremental: applied over a copy of the installed version
+        public List<string> Delete = new List<string>();   // files an incremental package removes, relative to bin\
         public string Container => string.IsNullOrEmpty(RootPrefix) ? null : RootPrefix.TrimEnd('/');
+    }
+
+    internal static class ReleaseNotes
+    {
+        internal const string V4ArchiveSha256 = "557515531dfead1b4f31aa9c9c2bbf890ce010276a8481dc8a60815eca576978";
+        internal const string V4 = @"GIMZZY larp V4.0.0 - changelog (since 3.0.0)
+
+NEW
+- New F10 look with Settings, Misc, Controls and Extras pages
+- Menu colour + your own background picture
+- FPS cap up to 144 (above 60 not tested), texture cache cap
+- Change every key in F10; right stick on I J K L
+- Restart button
+- F9 full / small / off
+- First person (F6), native ultrawide
+- Ray Reconstruction, HDR10, DLSS model choice
+- DualSense haptics and triggers, optional intro video
+- Settings export/import, send-logs, safe mode, save backups
+
+FIXES
+- Blocky shadows, reflections and lighting on NVIDIA
+- Black/flickering objects, cloud and fade flicker
+- Night outlines, water shaders, foam ring
+- Less DLSS frame gen ghosting; retries when stuck
+- Speckle filter is back
+- Shift only sprints while moving; new default keys
+- One bad line in bindings.ini no longer breaks the keyboard
+
+SPEED AND MEMORY
+- All shaders made first time; later starts only the ones you used
+- Fewer hitches, faster texture loading, less memory kept
+
+OTHER
+- Weather fix on by default. It can move your save's season FORWARD: back up saves!
+- Launcher explains crash codes and offers to zip the log
+- AMD/Intel detection with FSR (not tried on that hardware)
+
+KNOWN ISSUES
+- First start takes many minutes (shader compile)
+- Shop interiors can flicker (FIXED IN V5)
+- Frame gen can stop mid-session; no start at 3440x1440";
     }
 
     public static class PackageInspector
@@ -337,7 +460,33 @@ namespace GimzzyLauncher.Packaging
 
         static bool IsJunk(string path) { return path.Split('/').Any(s => Junk.Contains(s, StringComparer.OrdinalIgnoreCase)); }
 
-        public static PackagePlan Inspect(string zipPath, ZipScan scan)
+        // Programs that are never a port's engine: installers, runtimes, crash reporters, tools, this launcher.
+        static readonly Regex NotEngine = new Regex(@"^(unins.*|.*setup.*|.*install.*|vc_?redist.*|dxsetup|dxwebsetup|crashpad.*|.*crash.?handler.*|.*crash.?report.*|7za?|.*updater.*|.*uninstall.*|applica-fix|gimzzy launcher|dotnet.*|ndp.*|python.*|pythonw|cmd|powershell|notepad.*)\.exe$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        public static bool IsTool(string fileName) { return NotEngine.IsMatch(fileName); }
+        static List<ZipItem> EngineCandidates(ZipScan scan)
+        {
+            var list = new List<ZipItem>();
+            foreach (var f in scan.Files)
+            {
+                if (IsJunk(f.Path) || !f.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || NotEngine.IsMatch(f.Name)) continue;
+                if (f.Length < 1024 || f.Length > (512L << 20)) continue;
+                var head = new byte[2];
+                using (var st = f.Entry.Open()) if (st.Read(head, 0, 2) != 2 || head[0] != 'M' || head[1] != 'Z') continue;
+                list.Add(f);
+            }
+            // a program in a folder named bin is the engine of a full package: others beside the package's top are its tools
+            var inBin = list.Where(f => Last(f.Parent).Equals("bin", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (inBin.Count > 0) list = inBin;
+            if (list.Count > 1) { int d = list.Min(f => Depth(f.Path)); list = list.Where(f => Depth(f.Path) == d).ToList(); }
+            return list;
+        }
+
+        // Program names the port profiles look for (larp.exe and any a profile adds): preferred to an unknown executable.
+        public static readonly List<string> KnownEngines = new List<string> { "larp.exe" };
+
+        // updateOf: the engine of the installed port an incremental package is meant for. Such a package may carry only the
+        // files that changed, without the engine's program; its files go over a copy of the installed version.
+        public static PackagePlan Inspect(string zipPath, ZipScan scan, string preferredEngine = null, string updateOf = null)
         {
             var plan = new PackagePlan { Zip = zipPath };
             foreach (var f in scan.Files)
@@ -347,25 +496,87 @@ namespace GimzzyLauncher.Packaging
                     throw new PackageException(ProblemKind.Security, "Il pacchetto contiene file di gioco (" + f.Path + "): il launcher installa solo il motore, mai contenuti di gioco.");
             }
 
-            // The engine: larp.exe. In a folder named bin it marks a full package; anywhere else, the contents of bin\.
-            var engines = scan.Files.Where(f => !IsJunk(f.Path) && f.Name.Equals("larp.exe", StringComparison.OrdinalIgnoreCase)).ToList();
+            // The engine: larp.exe, or for other ports the one program that is not an installer, a runtime or a tool. In a folder
+            // named bin it marks a full package; anywhere else, the contents of bin\. More than one candidate: the user chooses.
+            // updateOf comes only with a package that declares itself an update, or has no engine: it goes over the installed
+            // version even when it brings a new engine program, so the files it does not carry stay
+            if (updateOf != null && string.IsNullOrEmpty(preferredEngine))
+                return InspectUpdate(plan, scan, updateOf);
+            var engines = scan.Files.Where(f => !IsJunk(f.Path) && KnownEngines.Contains(f.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+            if (!string.IsNullOrEmpty(preferredEngine))
+            {
+                engines = scan.Files.Where(f => !IsJunk(f.Path) && f.Path.Equals(preferredEngine, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (engines.Count == 0) throw new PackageException(ProblemKind.Structure, "Nell'archivio non c'è più " + preferredEngine + ": selezionalo di nuovo.");
+            }
             if (engines.Count == 0)
-                throw new PackageException(ProblemKind.Structure, "Nell'archivio non c'è larp.exe: non è un pacchetto del motore GIMZZY. Controlla di aver scelto il file giusto (lo ZIP originale, non estratto né ricompresso).");
+            {
+                var programs = EngineCandidates(scan);
+                if (programs.Count == 0)
+                    throw new PackageException(ProblemKind.Structure, "Nell'archivio non c'è un programma che possa essere il motore di un port (né larp.exe né un altro eseguibile). Controlla di aver scelto il file giusto: lo ZIP originale del port, non estratto né ricompresso.");
+                if (programs.Count > 1)
+                    throw new PackageException(ProblemKind.Structure, "L'archivio contiene più programmi (" + string.Join(", ", programs.Select(f => f.Path)) + "): indica quale avvia il gioco.") { EngineCandidates = programs.Select(f => f.Path).ToList() };
+                engines = programs;
+            }
             var inBin = engines.Where(f => Last(f.Parent).Equals("bin", StringComparison.OrdinalIgnoreCase)).ToList();
             var pool = inBin.Count > 0 ? inBin : engines;
             int depth = pool.Min(f => Depth(f.Path));
             var top = pool.Where(f => Depth(f.Path) == depth).ToList();
             if (top.Count > 1)
-                throw new PackageException(ProblemKind.Structure, "L'archivio contiene più copie del motore allo stesso livello (" + string.Join(", ", top.Select(f => f.Path)) + "): non è chiaro quale installare.");
+                throw new PackageException(ProblemKind.Structure, "L'archivio contiene più copie del motore allo stesso livello (" + string.Join(", ", top.Select(f => f.Path)) + "): indica quale installare.") { EngineCandidates = top.Select(f => f.Path).ToList() };
             var engine = top[0];
+            plan.EngineName = engine.Name;
             plan.BinPrefix = engine.Parent.Length == 0 ? "" : engine.Parent + "/";
             if (inBin.Count > 0)
             {
                 plan.RootPrefix = engine.Parent.Contains("/") ? engine.Parent.Substring(0, engine.Parent.LastIndexOf('/') + 1) : "";
             }
             else { plan.BinOnly = true; plan.RootPrefix = null; }
-            if (engines.Count > 1) plan.Warnings.Add("L'archivio contiene altre copie di larp.exe, che non vengono installate: " + string.Join(", ", engines.Where(e => e != engine).Select(e => e.Path)) + ".");
+            if (engines.Count > 1) plan.Warnings.Add("L'archivio contiene altre copie di " + engine.Name + ", che non vengono installate: " + string.Join(", ", engines.Where(e => e != engine).Select(e => e.Path)) + ".");
 
+            Classify(plan, scan);
+            CheckEngine(plan, engine);
+            using (var stream = engine.Entry.Open()) ReadVersion(plan, scan, EmbeddedVersion(stream));
+            ReadNotes(plan, scan);
+            if (plan.Notes.Count > 0 && plan.Version != null && plan.Notes[0].StartsWith("GIMZZY", StringComparison.OrdinalIgnoreCase))
+            {
+                var noteVersion = VersionIn.Match(plan.Notes[0]);
+                if (noteVersion.Success && Semver.Compare(noteVersion.Value, plan.Version) != 0)
+                    plan.Warnings.Add("Le note incluse nel pacchetto sono intestate alla versione " + noteVersion.Value + ".");
+            }
+            return plan;
+        }
+
+        // An incremental package: its bin folder (or, without one, everything in it) goes over the installed engine.
+        static PackagePlan InspectUpdate(PackagePlan plan, ZipScan scan, string engineName)
+        {
+            plan.IsUpdate = true;
+            plan.EngineName = engineName;
+            var files = scan.Files.Where(f => !IsJunk(f.Path)).ToList();
+            if (files.Count == 0) throw new PackageException(ProblemKind.Structure, "L'archivio è vuoto.");
+            var binDirs = scan.Dirs.Where(d => Last(d).Equals("bin", StringComparison.OrdinalIgnoreCase)).OrderBy(Depth).ToList();
+            if (binDirs.Count > 0)
+            {
+                var bin = binDirs[0];
+                plan.BinPrefix = bin + "/";
+                plan.RootPrefix = bin.Contains("/") ? bin.Substring(0, bin.LastIndexOf('/') + 1) : "";
+            }
+            else
+            {
+                // one folder around everything is a container, not part of the engine's layout
+                var tops = files.Select(f => f.Path.Split('/')[0]).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                plan.BinPrefix = tops.Count == 1 && files.All(f => f.Path.Contains("/")) ? tops[0] + "/" : "";
+                plan.BinOnly = true; plan.RootPrefix = null;
+            }
+            Classify(plan, scan);
+            plan.BinFiles.RemoveAll(f => f.rel.Equals("port.json", StringComparison.OrdinalIgnoreCase));
+            if (plan.BinFiles.Count == 0 && plan.RootFiles.Count == 0) throw new PackageException(ProblemKind.Structure, "L'aggiornamento non contiene file del motore.");
+            ReadVersion(plan, scan, null);
+            ReadNotes(plan, scan);
+            return plan;
+        }
+
+        static void Classify(PackagePlan plan, ZipScan scan)
+        {
             foreach (var f in scan.Files)
             {
                 if (IsJunk(f.Path)) { plan.Ignored.Add((f.Path, "file di sistema di un altro computer")); continue; }
@@ -394,11 +605,6 @@ namespace GimzzyLauncher.Packaging
                 }
                 else plan.Ignored.Add((d, "cartella vuota fuori dalla cartella del pacchetto"));
             }
-
-            ReadVersion(plan, scan);
-            ReadNotes(plan, scan);
-            CheckEngine(plan, engine);
-            return plan;
         }
 
         static bool LayoutProtected(string first) { return InstallLayout.Protected.Contains(first, StringComparer.OrdinalIgnoreCase); }
@@ -427,7 +633,44 @@ namespace GimzzyLauncher.Packaging
         }
 
         // The version from what the package says about itself first, its folder and file name last.
-        static void ReadVersion(PackagePlan plan, ZipScan scan)
+        static readonly string ReleaseNumber = @"[0-9]{1,8}(?:\.[0-9]{1,8}){1,3}(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?";
+        static readonly Regex DeclaredVersion = new Regex(@"\Av?" + ReleaseNumber + @"\z", RegexOptions.IgnoreCase);
+
+        static readonly Regex[] EngineMarkers = {
+            new Regex(@"GIMZZY-FIXES/1;[ -~]{0,4000};END", RegexOptions.CultureInvariant),
+            new Regex(@"GIMZZY ?v(" + ReleaseNumber + @")(?![0-9.])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            new Regex(@"GimzzyLarpSrcV(" + ReleaseNumber + @")[\\/]crates[\\/]larp(?:-core)?(?=[\\/]|[^ -~])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+        };
+
+        // Read build markers as text. No executable is loaded or run.
+        public static string EmbeddedVersion(Stream stream)
+        {
+            var v = new VersionMarkers();
+            foreach (var chunk in ExeText.Chunks(stream)) v.Read(chunk);
+            return v.Result;
+        }
+
+        // The markers are text: they are looked for in the program's printable runs only (see ExeText), a fraction of its bytes.
+        public sealed class VersionMarkers
+        {
+            readonly HashSet<string>[] versions = EngineMarkers.Select(_ => new HashSet<string>(StringComparer.OrdinalIgnoreCase)).ToArray();
+            public void Read(string chunk)
+            {
+                for (int i = 0; i < EngineMarkers.Length; i++)
+                    foreach (Match match in EngineMarkers[i].Matches(chunk))
+                    {
+                        var value = i == 0 ? Regex.Match(match.Value, @";ver=([^;]+);").Groups[1].Value : match.Groups[1].Value;
+                        if (DeclaredVersion.IsMatch(value)) versions[i].Add(value.TrimStart('v', 'V'));
+                    }
+            }
+            public string Result => versions.Where(set => set.Count == 1).Select(set => set.Single()).FirstOrDefault();
+        }
+
+        // "4.0.4-UPDATE", "1.2.0-win64-full": the kind of package and the platform written after a version in a name are not part of it
+        static readonly Regex NameSuffix = new Regex(@"(?:[-+](?:full|update|upd|light|lite|win(?:dows)?(?:64|32)?|x64|x86|amd64|portable|release|setup|pkg|package))+$", RegexOptions.IgnoreCase);
+        static string NameVersion(string v) { var t = NameSuffix.Replace(v, ""); return t.Length > 0 ? t : v; }
+
+        static void ReadVersion(PackagePlan plan, ZipScan scan, string engineVersion)
         {
             var found = new List<(string v, string from)>();
             var vi = Find(plan, scan, "version.ini", true);
@@ -436,8 +679,10 @@ namespace GimzzyLauncher.Packaging
                 plan.HasVersionIni = true;
                 var t = ReadText(vi);
                 var m = Regex.Match(t, @"(?m)^\s*version\s*=\s*([^\s;#]+)");
-                if (m.Success) found.Add((m.Groups[1].Value, "bin\\version.ini"));
+                if (m.Success && DeclaredVersion.IsMatch(m.Groups[1].Value)) found.Add((m.Groups[1].Value.TrimStart('v', 'V'), "bin\\version.ini"));
                 var b = Regex.Match(t, @"(?m)^\s*build\s*=\s*(.+?)\s*$"); if (b.Success) plan.Build = b.Groups[1].Value;
+                var nm = Regex.Match(t, @"(?m)^\s*(?:name|product|port)\s*=\s*([^;#\r\n]+?)\s*$");
+                if (nm.Success) plan.DeclaredName = nm.Groups[1].Value;
                 var fm = Regex.Match(t, @"(?m)^\s*features\s*=\s*(.+?)\s*$");
                 if (fm.Success) plan.Features = fm.Groups[1].Value.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
             }
@@ -447,12 +692,13 @@ namespace GimzzyLauncher.Packaging
                 if (f == null) continue;
                 var m = VersionIn.Match(ReadText(f, 256)); if (m.Success) { found.Add((m.Value, name)); break; }
             }
+            if (engineVersion != null) found.Add((engineVersion, "metadati di bin\\" + plan.EngineName));
             if (!string.IsNullOrEmpty(plan.Container))
             {
-                var m = VersionIn.Match(Last(plan.Container)); if (m.Success) found.Add((m.Value, "cartella \"" + Last(plan.Container) + "\""));
+                var m = VersionIn.Match(Last(plan.Container)); if (m.Success) found.Add((NameVersion(m.Value), "cartella \"" + Last(plan.Container) + "\""));
             }
             var zipName = Path.GetFileNameWithoutExtension(plan.Zip ?? "");
-            var zm = VersionIn.Match(zipName); if (zm.Success) found.Add((zm.Value, "nome del file"));
+            var zm = VersionIn.Match(zipName); if (zm.Success) found.Add((NameVersion(zm.Value), "nome del file"));
             if (found.Count == 0) { plan.Warnings.Add("Il pacchetto non dichiara la sua versione: viene installato come \"sconosciuta\"."); return; }
             plan.Version = found[0].v; plan.VersionSource = found[0].from;
             var other = found.Skip(1).Where(f => Semver.Compare(f.v, plan.Version) != 0).ToList();
@@ -475,12 +721,12 @@ namespace GimzzyLauncher.Packaging
 
         static void CheckEngine(PackagePlan plan, ZipItem engine)
         {
-            if (engine.Length < 1024 || engine.Length > (512L << 20)) throw new PackageException(ProblemKind.Structure, "larp.exe nel pacchetto ha una dimensione non valida (" + engine.Length + " byte).");
+            if (engine.Length < 1024 || engine.Length > (512L << 20)) throw new PackageException(ProblemKind.Structure, engine.Name + " nel pacchetto ha una dimensione non valida (" + engine.Length + " byte).");
             var head = new byte[2];
             using (var s = engine.Entry.Open()) if (s.Read(head, 0, 2) != 2 || head[0] != 'M' || head[1] != 'Z')
-                throw new PackageException(ProblemKind.Structure, "larp.exe nel pacchetto non è un eseguibile Windows valido.");
+                throw new PackageException(ProblemKind.Structure, engine.Name + " nel pacchetto non è un eseguibile Windows valido.");
             plan.HasAttribution = Contains(engine, Encoding.ASCII.GetBytes("GIMZZY build"));
-            if (!plan.HasAttribution) plan.Warnings.Add("larp.exe non contiene l'attribuzione \"GIMZZY build\": potrebbe essere un'altra build del motore.");
+            if (!plan.HasAttribution && plan.EngineName.Equals("larp.exe", StringComparison.OrdinalIgnoreCase)) plan.Warnings.Add("larp.exe non contiene l'attribuzione \"GIMZZY build\": potrebbe essere un'altra build del motore.");
         }
 
         static bool Contains(ZipItem f, byte[] needle)
@@ -549,14 +795,22 @@ namespace GimzzyLauncher.Packaging
     // files are written with a copy of what they replace, and any failure puts everything back as it was.
     public static class PackageInstaller
     {
-        public static PackagePlan Prepare(string zip, ZipArchive z)
+        public static PackagePlan Prepare(string zip, ZipArchive z, string verifiedSha256 = null, string preferredEngine = null, string updateOf = null)
         {
-            var scan = SafeZip.Scan(z);
-            return PackageInspector.Inspect(zip, scan);
+            var plan = PackageInspector.Inspect(zip, SafeZip.Scan(z), preferredEngine, updateOf);
+            plan.Sha256 = verifiedSha256;
+            if (Sha256Text.Same(verifiedSha256, ReleaseNotes.V4ArchiveSha256))
+            {
+                plan.Notes = ReleaseNotes.V4.Split('\n').ToList();
+                plan.NotesSource = "changelog pubblicato con lo ZIP verificato";
+                plan.Warnings.RemoveAll(warning => warning.StartsWith("Le note incluse nel pacchetto", StringComparison.Ordinal));
+            }
+            return plan;
         }
 
         public static InstallResult Install(string zip, string expectedSha256, InstallLayout L, Func<bool> engineRunning,
-            Action<InstallProgress> progress = null, Func<PackagePlan, string> veto = null, Action<string> log = null, CancellationToken ct = default(CancellationToken))
+            Action<InstallProgress> progress = null, Func<PackagePlan, string> veto = null, Action<string> log = null, CancellationToken ct = default(CancellationToken),
+            string preferredEngine = null, string updateOf = null)
         {
             log = log ?? (s => { });
             progress = progress ?? (p => { });
@@ -573,7 +827,7 @@ namespace GimzzyLauncher.Packaging
 
                 using (var z = OpenZip(zip))
                 {
-                    var plan = Prepare(zip, z); plan.Sha256 = actual;
+                    var plan = Prepare(zip, z, actual, preferredEngine, updateOf);
                     var no = veto?.Invoke(plan);
                     if (no != null) throw new PackageException(ProblemKind.Structure, no);
                     if (engineRunning != null && engineRunning()) throw new PackageException(ProblemKind.Busy, "Il gioco è in esecuzione: chiudilo, poi installa il pacchetto.");
@@ -591,11 +845,26 @@ namespace GimzzyLauncher.Packaging
 
         static InstallResult Apply(PackagePlan plan, InstallLayout L, Action<InstallProgress> progress, Action<string> log, CancellationToken ct)
         {
+            // 1b. Every file the update replaces must be free: one held by the game, an antivirus or Explorer is waited for, then
+            // the update stops here, before anything changes.
+            var replaced = plan.RootFiles.Select(f => Path.Combine(L.Root, f.rel.Replace('/', Path.DirectorySeparatorChar))).Where(File.Exists).ToList();
+            progress(new InstallProgress("Controllo dei file in uso"));
+            try { FileLocks.WaitFree(new[] { L.Bin }.Concat(replaced), ct); }
+            catch (FileHeldException h)
+            {
+                log("held before install: " + h.Message);
+                throw new PackageException(ProblemKind.Locked, "Aggiornamento non avviato: " + h.Describe(L.Root) + ". Il launcher ha riprovato per " + (int)FileLocks.Patience.TotalSeconds +
+                    " secondi.\n\nNon è stato modificato nulla. Chiudi il gioco o il programma indicato, oppure attendi che l'antivirus finisca la scansione, poi riprova.", h);
+            }
             var result = new InstallResult { Version = plan.Version ?? "sconosciuta", PreviousVersion = InstalledVersion(L) };
             Directory.CreateDirectory(L.Updates); Directory.CreateDirectory(L.Backups);
             CheckWritable(L.Root);
-            long need = plan.BinBytes + plan.RootBytes + (256L << 20);
-            long free = FreeBytes(L.Root);
+            // an incremental update copies the installed version first: only what cannot be linked takes new space
+            long baseBytes = plan.IsUpdate ? HardLinks.CopyBytes(L.Bin, L.Updates) : 0;
+            if (plan.IsUpdate && !File.Exists(Path.Combine(L.Bin, plan.EngineName)))
+                throw new PackageException(ProblemKind.Structure, "L'aggiornamento incrementale va applicato a un port installato: in questa cartella non c'è bin\\" + plan.EngineName + ".");
+            long need = baseBytes + plan.BinBytes + plan.RootBytes + (256L << 20);
+            long free = L.Free != null ? L.Free(L.Root) : FreeBytes(L.Root);
             if (free >= 0 && free < need) throw new PackageException(ProblemKind.Space, "Servono " + Size(need) + " liberi sul disco del launcher, ce ne sono " + Size(free) + ". Libera spazio e riprova: non è stato modificato nulla.");
 
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
@@ -607,19 +876,63 @@ namespace GimzzyLauncher.Packaging
                 // 2. Everything extracted and checked away from the install.
                 long total = plan.BinBytes + plan.RootBytes, done = 0;
                 Action<long> wrote = n => { done += n; progress(new InstallProgress("Estrazione", done, total)); };
-                foreach (var f in plan.BinFiles) SafeZip.Extract(f.item, Path.Combine(staging, "bin"), f.rel, wrote, ct);
+                if (plan.IsUpdate)
+                {
+                    // an incremental package goes over a copy of the installed version, never over the version itself
+                    progress(new InstallProgress("Copia della versione installata"));
+                    CopyDir(L.Bin, Path.Combine(staging, "bin"), link: true);
+                    ct.ThrowIfCancellationRequested();
+                }
+                foreach (var f in plan.BinFiles)
+                {
+                    // over the copy of an installed version: the file the update replaces leaves first (extraction never overwrites)
+                    if (plan.IsUpdate) { var old = Path.Combine(staging, "bin", f.rel.Replace('/', Path.DirectorySeparatorChar)); if (File.Exists(old)) File.Delete(old); }
+                    SafeZip.Extract(f.item, Path.Combine(staging, "bin"), f.rel, wrote, ct);
+                }
+                foreach (var d in plan.Delete)
+                {
+                    var rel = SafeZip.Normalize(d);
+                    if (string.IsNullOrEmpty(rel) || rel.Equals(plan.EngineName, StringComparison.OrdinalIgnoreCase)) throw new PackageException(ProblemKind.Security, "Il pacchetto chiede di eliminare " + d + ": rifiutato.");
+                    var target = Path.Combine(staging, "bin", rel.Replace('/', Path.DirectorySeparatorChar));
+                    if (!SafeZip.IsUnder(target, Path.Combine(staging, "bin"))) throw new PackageException(ProblemKind.Security, "Percorso da eliminare fuori dal motore: " + d);
+                    if (File.Exists(target)) File.Delete(target); else if (Directory.Exists(target)) Directory.Delete(target, true);
+                }
+                if (plan.IsUpdate)
+                {
+                    // the copied manifest describes the old version: the new one is written from what is now staged
+                    var mf = Path.Combine(staging, "bin", "manifest.sha256");
+                    if (File.Exists(mf) && !plan.BinFiles.Any(f => f.rel.Equals("manifest.sha256", StringComparison.OrdinalIgnoreCase))) File.Delete(mf);
+                    var vi = Path.Combine(staging, "bin", "version.ini");
+                    if (plan.Version != null && File.Exists(vi) && !plan.BinFiles.Any(f => f.rel.Equals("version.ini", StringComparison.OrdinalIgnoreCase)))
+                        File.WriteAllText(vi, Regex.Replace(File.ReadAllText(vi), @"(?m)^(\s*version\s*=\s*)[^\r\n;#]*", "${1}" + plan.Version), new UTF8Encoding(false));
+                }
                 foreach (var f in plan.RootFiles) SafeZip.Extract(f.item, Path.Combine(staging, "root"), f.rel, wrote, ct);
                 foreach (var d in plan.EmptyDirs) Directory.CreateDirectory(Path.Combine(staging, d.StartsWith("bin/") ? "bin" : "root", (d.StartsWith("bin/") ? d.Substring(4) : d).Replace('/', Path.DirectorySeparatorChar)));
                 var stagedBin = Path.Combine(staging, "bin");
-                var larpHash = Sha256Text.OfFile(Path.Combine(stagedBin, "larp.exe"));
+                var larpHash = Sha256Text.OfFile(Path.Combine(stagedBin, plan.EngineName));
                 if (!File.Exists(Path.Combine(stagedBin, "version.ini")))
                     File.WriteAllText(Path.Combine(stagedBin, "version.ini"), "; Scritto dal launcher all'installazione: il pacchetto non ne conteneva uno.\r\nversion = " + result.Version +
-                        "\r\nbuild = " + Path.GetFileName(plan.Zip) + " (SHA-256 " + plan.Sha256.Substring(0, 16) + "…)\r\nfeatures = \r\n", new UTF8Encoding(false));
+                        "\r\nbuild = " + Path.GetFileName(plan.Zip) + " (SHA-256 " + plan.Sha256.Substring(0, 16) + "…)\r\nfeatures = \r\n" +
+                        (plan.EngineName.Equals("larp.exe", StringComparison.OrdinalIgnoreCase) ? "" : "engine = " + plan.EngineName + "\r\n"), new UTF8Encoding(false));
+                foreach (var name in InstallLayout.BinPreferences)
+                {
+                    var existing = Path.Combine(L.Bin, name);
+                    if (!File.Exists(existing)) continue;
+                    File.Copy(existing, Path.Combine(stagedBin, name), true);
+                    result.KeptUserFiles.Add("bin/" + name);
+                }
                 if (!File.Exists(Path.Combine(stagedBin, "manifest.sha256"))) WriteManifest(stagedBin);
+                if (Sha256Text.Same(plan.Sha256, ReleaseNotes.V4ArchiveSha256))
+                {
+                    var docs = Path.Combine(staging, "root");
+                    Directory.CreateDirectory(docs);
+                    File.WriteAllText(Path.Combine(docs, "CHANGES.txt"), ReleaseNotes.V4, new UTF8Encoding(true));
+                }
                 ct.ThrowIfCancellationRequested();
 
-                // 3. Swap, with a backup of everything that changes.
+                // 3. Swap, with a backup of everything that changes and a print of every file of the port to check a rollback against.
                 progress(new InstallProgress("Backup della versione installata"));
+                var before = PortPrint.Of(L, plan.RootFiles.Select(f => f.rel), ct);
                 Directory.CreateDirectory(backup);
                 var tx = new Transaction(L, backup, log);
                 try
@@ -635,18 +948,20 @@ namespace GimzzyLauncher.Packaging
                         tx.PutFile(src, f.rel);
                     }
                     // 4. The installed engine must be the one that was checked.
-                    var installed = Path.Combine(L.Bin, "larp.exe");
-                    if (!File.Exists(installed) || Sha256Text.OfFile(installed) != larpHash) throw new IOException("bin\\larp.exe dopo l'installazione non corrisponde al pacchetto verificato.");
+                    var installed = Path.Combine(L.Bin, plan.EngineName);
+                    if (!File.Exists(installed) || Sha256Text.OfFile(installed) != larpHash) throw new IOException("bin\\" + plan.EngineName + " dopo l'installazione non corrisponde al pacchetto verificato.");
                     tx.Commit(result.Version, plan, stamp);
                 }
                 catch (Exception e)
                 {
                     log("install failed, rolling back: " + e);
-                    string rb;
-                    try { tx.Rollback(); rb = "La versione precedente è stata ripristinata."; }
-                    catch (Exception r) { log("rollback failed: " + r); rb = "Il ripristino automatico non è riuscito: usa Aggiornamenti > Backup e ripristino (copia in " + backup + ")."; }
+                    var rb = UndoAndVerify(tx, before, backup, log);
+                    var held = e as FileHeldException ?? e.InnerException as FileHeldException;
+                    if (held != null)
+                        throw new PackageException(ProblemKind.Locked, "Aggiornamento interrotto: " + held.Describe(L.Root) + " e il launcher ha riprovato per " + (int)FileLocks.Patience.TotalSeconds + " secondi.\n\n" + rb +
+                            "\n\nChiudi il gioco o il programma indicato, oppure attendi che l'antivirus finisca la scansione, poi riprova.", e);
                     var why = e is PackageException pe ? pe.Message : e.Message;
-                    throw new PackageException(ProblemKind.Install, "Aggiornamento non riuscito: " + rb + "\n\nCausa: " + why, e);
+                    throw new PackageException(ProblemKind.Install, "Aggiornamento non riuscito. " + rb + "\n\nCausa: " + why, e);
                 }
                 result.BackupDir = backup;
                 result.BinFiles = plan.BinFiles.Count; result.RootFiles = plan.RootFiles.Count; result.EmptyDirs = plan.EmptyDirs.Count;
@@ -663,9 +978,50 @@ namespace GimzzyLauncher.Packaging
         public static string InstalledVersion(InstallLayout L)
         {
             var f = Path.Combine(L.Bin, "version.ini");
-            if (!File.Exists(f)) return "0.0.0";
-            var m = Regex.Match(File.ReadAllText(f), @"(?m)^\s*version\s*=\s*([^\s;#]+)");
+            var m = Regex.Match(ReadIfFree(f), @"(?m)^\s*version\s*=\s*([^\s;#]+)");
+            if (m.Success && !new[] { "sconosciuta", "?", "0.0.0" }.Contains(m.Groups[1].Value, StringComparer.OrdinalIgnoreCase))
+                return m.Groups[1].Value;
+            var exe = EngineIn(L.Bin);
+            try
+            {
+                if (exe != null && File.Exists(exe))
+                    using (var stream = File.OpenRead(exe))
+                        return PackageInspector.EmbeddedVersion(stream) ?? (m.Success ? m.Groups[1].Value : "0.0.0");
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             return m.Success ? m.Groups[1].Value : "0.0.0";
+        }
+
+        // The engine program of an installed bin\: larp.exe, the one named in version.ini (engine = …), or null.
+        public static string EngineIn(string bin, string hint = null)
+        {
+            if (!Directory.Exists(bin)) return null;
+            var larp = Path.Combine(bin, "larp.exe");
+            if (File.Exists(larp)) return larp;
+            Func<string, string> named = name =>
+            {
+                name = (name ?? "").Trim();
+                if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return null;
+                var f = Path.Combine(bin, name);
+                return File.Exists(f) ? f : null;
+            };
+            var byHint = named(hint); if (byHint != null) return byHint;
+            var vi = Path.Combine(bin, "version.ini");
+            if (File.Exists(vi))
+            {
+                var m = Regex.Match(ReadIfFree(vi), @"(?m)^\s*engine\s*=\s*([^;#\r\n]+?)\s*$");
+                if (m.Success && named(m.Groups[1].Value) is string byIni) return byIni;
+            }
+            var programs = Directory.EnumerateFiles(bin, "*.exe").Where(f => !PackageInspector.IsTool(Path.GetFileName(f))).ToList();
+            return programs.Count == 1 ? programs[0] : null;
+        }
+
+        // The text of a small file, or "" when it is missing or another program holds it exclusively.
+        static string ReadIfFree(string file)
+        {
+            try { return File.Exists(file) ? FileLocks.ReadText(file) : ""; }
+            catch (Exception e) when (FileLocks.IsHeld(e)) { return ""; }
         }
 
         public static void WriteManifest(string bin)
@@ -698,17 +1054,23 @@ namespace GimzzyLauncher.Packaging
         public static void Restore(string backupDir, InstallLayout L, Action<string> log = null)
         {
             log = log ?? (s => { });
-            if (!SafeZip.IsUnder(backupDir, L.Backups) || !File.Exists(Path.Combine(backupDir, "bin", "larp.exe"))) throw new PackageException(ProblemKind.Structure, "Backup non valido.");
+            if (!SafeZip.IsUnder(backupDir, L.Backups) || EngineIn(Path.Combine(backupDir, "bin")) == null) throw new PackageException(ProblemKind.Structure, "Backup non valido.");
             using (InstallLock.Take(L.Root))
             {
                 var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
                 var safety = Path.Combine(L.Backups, Safe(InstalledVersion(L)) + "_" + stamp + "_prima-del-ripristino");
                 Directory.CreateDirectory(safety);
+                var savedRoot = Path.Combine(backupDir, "root");
+                var touched = (Directory.Exists(savedRoot) ? Directory.EnumerateFiles(savedRoot, "*", SearchOption.AllDirectories).Select(f => f.Substring(savedRoot.Length + 1).Replace(Path.DirectorySeparatorChar, '/')) : Enumerable.Empty<string>())
+                    .Concat(File.Exists(Path.Combine(backupDir, "created.txt")) ? File.ReadAllLines(Path.Combine(backupDir, "created.txt")).Where(l => l.Length > 0) : Enumerable.Empty<string>()).ToList();
+                try { FileLocks.WaitFree(new[] { L.Bin }.Concat(touched.Select(r => Path.Combine(L.Root, r.Replace('/', Path.DirectorySeparatorChar)))).Where(x => Directory.Exists(x) || File.Exists(x))); }
+                catch (FileHeldException h) { throw new PackageException(ProblemKind.Locked, "Ripristino non avviato: " + h.Describe(L.Root) + ".\n\nNon è stato modificato nulla: chiudi il programma indicato o attendi la fine della scansione antivirus, poi riprova.", h); }
+                var before = PortPrint.Of(L, touched);
                 var tx = new Transaction(L, safety, log);
                 try
                 {
                     var copy = Path.Combine(L.Updates, "restore-" + stamp);
-                    CopyDir(Path.Combine(backupDir, "bin"), copy);
+                    CopyDir(Path.Combine(backupDir, "bin"), copy, link: true);
                     tx.SwapBin(copy);
                     var created = Path.Combine(backupDir, "created.txt");
                     if (File.Exists(created))
@@ -722,17 +1084,57 @@ namespace GimzzyLauncher.Packaging
                 }
                 catch (Exception e)
                 {
-                    try { tx.Rollback(); } catch (Exception r) { log("restore rollback failed: " + r); }
-                    throw new PackageException(ProblemKind.Install, "Ripristino non riuscito, la versione installata non è cambiata: " + e.Message, e);
+                    var rb = UndoAndVerify(tx, before, safety, log);
+                    var held = e as FileHeldException ?? e.InnerException as FileHeldException;
+                    throw new PackageException(held != null ? ProblemKind.Locked : ProblemKind.Install, "Ripristino non riuscito" + (held != null ? ": " + held.Describe(L.Root) : "") + ". " + rb + (held != null ? "" : "\n\nCausa: " + e.Message), e);
                 }
             }
         }
 
-        public static void CopyDir(string from, string to)
+        // Puts the previous version back, then checks every file of the port against the print taken before: the backup is
+        // removed only when they all match. Returns the sentence for the user.
+        static string UndoAndVerify(Transaction tx, PortPrint before, string backup, Action<string> log)
+        {
+            try { tx.Rollback(); }
+            catch (Exception r)
+            {
+                log("rollback failed: " + r);
+                var h = r as FileHeldException;
+                return "Il ripristino automatico non è riuscito" + (h != null ? " (" + h.Describe(before.Root) + ")" : "") + ": la versione precedente è intatta nella copia " + backup +
+                    ", da rimettere con Aggiornamenti > Backup e ripristino quando il file sarà libero.";
+            }
+            List<string> diff;
+            try { diff = before.Differences(); } catch (Exception v) { diff = new List<string> { "verifica non eseguita: " + v.Message }; }
+            if (diff.Count > 0)
+            {
+                log("rollback incomplete: " + string.Join("; ", diff));
+                return "La versione precedente è stata rimessa, ma " + diff.Count + (diff.Count == 1 ? " file non coincide" : " file non coincidono") + " con quelli di prima (" + string.Join(", ", diff.Take(3)) +
+                    (diff.Count > 3 ? ", …" : "") + "): la copia completa resta in " + backup + " per Aggiornamenti > Backup e ripristino.";
+            }
+            try { Directory.Delete(backup, true); } catch (Exception e) { log("backup after verified rollback not removed: " + e.Message); }
+            log("rollback verified: " + before.Count + " files");
+            return "La versione precedente è stata ripristinata e verificata: tutti i " + before.Count + " file del port coincidono, uno per uno, con quelli di prima.";
+        }
+
+        static long DirBytes(string dir) { try { return Directory.Exists(dir) ? new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length) : 0; } catch { return 0; } }
+
+        // link: files that may share their data with the copy (HardLinks.Linkable); every other file is a real copy.
+        public static void CopyDir(string from, string to, bool overwrite = true, bool link = false)
         {
             Directory.CreateDirectory(to);
             foreach (var d in Directory.EnumerateDirectories(from, "*", SearchOption.AllDirectories)) Directory.CreateDirectory(Path.Combine(to, d.Substring(from.Length + 1)));
-            foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories)) File.Copy(f, Path.Combine(to, f.Substring(from.Length + 1)), true);
+            foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+            {
+                var rel = f.Substring(from.Length + 1);
+                var target = Path.Combine(to, rel);
+                if (!overwrite && File.Exists(target)) continue;
+                if (link && HardLinks.Linkable(rel))
+                {
+                    if (File.Exists(target)) File.Delete(target);
+                    if (HardLinks.TryLink(f, target)) continue;
+                }
+                File.Copy(f, target, overwrite);
+            }
         }
 
         // Every change recorded so it can be undone: bin\ moved aside whole, other files copied before they are replaced.
@@ -749,16 +1151,16 @@ namespace GimzzyLauncher.Packaging
                 bool had = Directory.Exists(L.Bin);
                 if (had)
                 {
-                    Retry(() => Directory.Move(L.Bin, oldBin), "spostare bin\\ nel backup (un file del motore è in uso? chiudi il gioco e gli strumenti aperti su quella cartella)");
-                    undo.Add(() => { if (Directory.Exists(L.Bin)) Directory.Delete(L.Bin, true); Directory.Move(oldBin, L.Bin); });
+                    FileLocks.Retry(() => Directory.Move(L.Bin, oldBin), L.Bin);
+                    undo.Add(() => { SetAside(L.Bin); FileLocks.Retry(() => Directory.Move(oldBin, L.Bin), oldBin); });
                 }
-                else undo.Add(() => { if (Directory.Exists(L.Bin)) Directory.Delete(L.Bin, true); });
-                Retry(() => Directory.Move(newBin, L.Bin), "mettere al suo posto il nuovo bin\\");
+                else undo.Add(() => SetAside(L.Bin));
+                FileLocks.Retry(() => Directory.Move(newBin, L.Bin), newBin);
                 if (had && keepAddOns)
                     foreach (var keep in InstallLayout.KeepInBin)
                     {
                         var from = Path.Combine(oldBin, keep);
-                        if (Directory.Exists(from) && !Directory.Exists(Path.Combine(L.Bin, keep))) CopyDir(from, Path.Combine(L.Bin, keep));
+                        if (Directory.Exists(from)) CopyDir(from, Path.Combine(L.Bin, keep), overwrite: false);
                     }
             }
 
@@ -778,15 +1180,15 @@ namespace GimzzyLauncher.Packaging
                 {
                     var keep = Path.Combine(backup, "root", rel.Replace('/', Path.DirectorySeparatorChar));
                     Directory.CreateDirectory(Path.GetDirectoryName(keep));
-                    File.Copy(dst, keep, true);
-                    undo.Add(() => File.Copy(keep, dst, true));
+                    FileLocks.Retry(() => File.Copy(dst, keep, true), dst);
+                    undo.Add(() => FileLocks.Retry(() => File.Copy(keep, dst, true), dst));
                 }
-                else { created.Add(rel); undo.Add(() => { if (File.Exists(dst)) File.Delete(dst); }); }
+                else { created.Add(rel); undo.Add(() => FileLocks.Retry(() => { if (File.Exists(dst)) File.Delete(dst); }, dst)); }
                 var tmp = dst + ".nuovo";
                 try
                 {
                     File.Copy(src, tmp, true);
-                    Retry(() => { if (File.Exists(dst)) File.Delete(dst); File.Move(tmp, dst); }, "scrivere " + rel);
+                    FileLocks.Retry(() => { if (File.Exists(dst)) File.Delete(dst); File.Move(tmp, dst); }, dst);
                 }
                 finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
             }
@@ -797,9 +1199,9 @@ namespace GimzzyLauncher.Packaging
                 if (!File.Exists(dst)) return;
                 var keep = Path.Combine(backup, "root", rel.Replace('/', Path.DirectorySeparatorChar));
                 Directory.CreateDirectory(Path.GetDirectoryName(keep));
-                File.Copy(dst, keep, true);
-                File.Delete(dst);
-                undo.Add(() => File.Copy(keep, dst, true));
+                FileLocks.Retry(() => File.Copy(dst, keep, true), dst);
+                FileLocks.Retry(() => File.Delete(dst), dst);
+                undo.Add(() => FileLocks.Retry(() => File.Copy(keep, dst, true), dst));
             }
 
             // options.ini stays the user's: only keys the new package adds are appended, with their comments.
@@ -818,8 +1220,13 @@ namespace GimzzyLauncher.Packaging
                     comments.Clear();
                 }
                 if (add.Count == 0) return added;
+                // the user's file stays byte for byte as it is, line endings included: the new keys are appended after it
                 var tmp = Path.Combine(backup, "options.new.ini");
-                File.WriteAllLines(tmp, mine.Concat(new[] { "", "; Opzioni aggiunte dal pacchetto " + DateTime.Now.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) }).Concat(add), new UTF8Encoding(false));
+                var text = File.ReadAllText(L.OptionsIni);
+                var nl = text.Contains("\r\n") ? "\r\n" : "\n";
+                if (text.Length > 0 && !text.EndsWith("\n")) text += nl;
+                File.WriteAllText(tmp, text + string.Join(nl, new[] { "", "; Opzioni aggiunte dal pacchetto " + DateTime.Now.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) }.Concat(add)) + nl,
+                    new UTF8Encoding(File.ReadAllBytes(L.OptionsIni).Take(3).SequenceEqual(new byte[] { 0xEF, 0xBB, 0xBF })));
                 PutFile(tmp, "options.ini");
                 File.Delete(tmp);
                 return added;
@@ -853,7 +1260,17 @@ namespace GimzzyLauncher.Packaging
                     try { undo[i](); } catch (Exception e) { first = first ?? e; log("undo: " + e.Message); }
                 }
                 if (first != null) throw first;
-                try { Directory.Delete(backup, true); } catch { }
+            }
+
+            // A half-installed bin\ is moved out of the way (never deleted while something may still hold one of its files),
+            // then removed if it can be.
+            void SetAside(string dir)
+            {
+                if (!Directory.Exists(dir)) return;
+                var aside = Path.Combine(backup, "bin-non-installato");
+                if (Directory.Exists(aside)) Directory.Delete(aside, true);
+                FileLocks.Retry(() => Directory.Move(dir, aside), dir);
+                try { Directory.Delete(aside, true); } catch (Exception e) { log("set aside, not removed: " + e.Message); }
             }
 
             string Full(string rel)
@@ -862,17 +1279,40 @@ namespace GimzzyLauncher.Packaging
                 if (!SafeZip.IsUnder(full, L.Root)) throw new PackageException(ProblemKind.Security, "Percorso fuori dalla cartella del launcher: " + rel);
                 return full;
             }
+        }
+    }
 
-            // Antivirus scanners and Explorer briefly hold new files: a few short retries before giving up.
-            static void Retry(Action a, string what)
+    // The files an update can touch: all of bin\ and the package's files beside it, with their SHA-256 (absent ones too).
+    public sealed class PortPrint
+    {
+        public readonly string Root;
+        readonly FolderPrint bin;
+        readonly Dictionary<string, string> beside = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        PortPrint(string root, FolderPrint b) { Root = root; bin = b; }
+        public int Count => bin.Files.Count + beside.Count(kv => kv.Value != null);
+
+        public static PortPrint Of(InstallLayout L, IEnumerable<string> rels, CancellationToken ct = default(CancellationToken))
+        {
+            var p = new PortPrint(L.Root, FolderPrint.Of(L.Bin, ct));
+            foreach (var rel in rels.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                for (int i = 0; ; i++)
-                {
-                    try { a(); return; }
-                    catch (Exception e) when ((e is IOException || e is UnauthorizedAccessException) && i < 6) { Thread.Sleep(250 * (i + 1)); }
-                    catch (Exception e) { throw new IOException("Impossibile " + what + ": " + e.Message, e); }
-                }
+                var f = Path.Combine(L.Root, rel.Replace('/', Path.DirectorySeparatorChar));
+                p.beside[rel] = File.Exists(f) ? FileLocks.Retry(() => FolderPrint.Hash(f), f, ct) : null;
             }
+            return p;
+        }
+
+        public List<string> Differences()
+        {
+            var d = bin.Differences("bin" + Path.DirectorySeparatorChar);
+            foreach (var kv in beside)
+            {
+                var f = Path.Combine(Root, kv.Key.Replace('/', Path.DirectorySeparatorChar));
+                if (kv.Value == null) { if (File.Exists(f)) d.Add("in più " + kv.Key); }
+                else if (!File.Exists(f)) d.Add("manca " + kv.Key);
+                else if (FolderPrint.Hash(f) != kv.Value) d.Add("diverso " + kv.Key);
+            }
+            return d;
         }
     }
 
@@ -895,5 +1335,10 @@ namespace GimzzyLauncher.Packaging
             return new InstallLock(mutex);
         }
         public void Dispose() { try { m.ReleaseMutex(); } catch { } m.Dispose(); }
+        // True while an install, restore, fix or launcher update holds this folder (in this process or another one).
+        public static bool Busy(string root)
+        {
+            try { using (Take(root)) return false; } catch (PackageException) { return true; }
+        }
     }
 }

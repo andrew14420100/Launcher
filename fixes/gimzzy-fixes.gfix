@@ -6,6 +6,8 @@
 #   @replace  testo nuovo (con $1, ${nome} per @find)
 #   @done     riconosce la modifica già presente (la rende idempotente)
 # Un @op "optional" si applica solo se compatibile; "needs=<fix>" richiede quel fix.
+# "variant=<nome>" raggruppa gli @op di una generazione del motore: si usa l'unica variante che corrisponde.
+# "minimum: N" e' la versione piu' vecchia del fix che un motore gia' compilato puo' tenere.
 # Le righe che iniziano con @ alla colonna 0 sono direttive.
 
 @package GIMZZY-FIX
@@ -38,12 +40,14 @@ $1
 
 # ------------------------------------------------------------------
 @fix ps5-prompts
-version: 2
+version: 3
+minimum: 2
 name: Icone PlayStation
 group: Controller
 desc: Simboli PlayStation nelle indicazioni dei comandi, anche con il controller attivo.
 runtime: env LARP_PS5_PROMPTS
 integrated: apps/larp/src/run.rs | LARP_PROMPTS
+integrated: apps/larp/src/run.rs | prompts::hook::playstation_wanted\(\)
 @op apps/larp/src/run.rs
 @find
 (?m)^([ \t]*)if !larp_hle::modules::mouselook::enabled\(\)\s*\{\s*return;\s*\}
@@ -164,12 +168,14 @@ VK_F2 && crate::gimzzy::switch\("LARP_F2_RELEASE"\)
 
 # ------------------------------------------------------------------
 @fix mouse-capture
-version: 2
+version: 3
+minimum: 2
 name: Cattura del mouse
 group: Mouse
-desc: Il puntatore resta nella finestra anche giocando con il controller, sincronizzato con F2.
+desc: Il puntatore resta nella finestra e si libera con F2. Fino alla 3.x anche giocando con il solo controller; la V4 lo cattura in modo nativo con mouse e tastiera, e la cattura con il solo controller attende un adattamento dedicato.
 runtime: env LARP_MOUSE_CAPTURE
 requires: ps5-prompts, f2-mouse-release
+integrated: crates/larp-hle/src/mouselook.rs | std::env::var\("LARP_MOUSE_CAPTURE"\)
 @op crates/larp-hle/src/modules/mouselook.rs
 @find
 (?m)^(pub fn enabled\(\) -> bool\s*\{\s*\*ENABLED\s*\})(?!\s*pub fn start_capture_only\()
@@ -220,19 +226,29 @@ switch\("LARP_MOUSE_CAPTURE"\)
 
 # ------------------------------------------------------------------
 @fix window-title
-version: 1
+version: 2
+minimum: 1
 name: Titolo personalizzato della finestra
 group: Finestra
 desc: Sostituisce il titolo del motore (Americas, nome del motore, FPS) con quello scelto nel launcher, per tutta la sessione.
 runtime: launcher game_title
 requires: runtime-module
-@op crates/larp-gpu/src/host.rs|crates/larp-gpu/src/host/meter.rs
+# Build fino alla 3.x: il titolo nasce come testo.
+@op crates/larp-gpu/src/host.rs|crates/larp-gpu/src/host/meter.rs variant=classica
 @find
 let text = (?<e>format!\("Americas[^"]*"\)|"(?:Americas|Grand Theft)[^"]*"\.to_string\(\));
 @replace
 let text = crate::gimzzy::caption(${e});
 @done
 let text = crate::gimzzy::caption\(
+# V4: il titolo e' composto in UTF-16 con la didascalia del motore.
+@op crates/larp-gpu/src/host.rs variant=v4
+@find
+let mut text: Vec<u16> = caption.iter\(\).copied\(\).chain\(text.encode_utf16\(\)\).collect\(\);
+@replace
+let mut text: Vec<u16> = crate::gimzzy::caption(String::from_utf16_lossy(caption) + &text).encode_utf16().collect();
+@done
+let mut text: Vec<u16> = crate::gimzzy::caption\(
 @op crates/larp-gpu/src/host.rs
 @find
 (?<a>CreateWindowExW\(\s*WINDOW_EX_STYLE\(0\),\s*CLASS,\s*)(?<t>w!\("[^"]*"\))
@@ -243,7 +259,8 @@ crate::gimzzy::initial_title\(
 
 # ------------------------------------------------------------------
 @fix window-icons
-version: 1
+version: 2
+minimum: 1
 name: Icone personalizzate della finestra
 group: Finestra
 desc: Icona della barra del titolo, di Alt+Tab e della barra delle applicazioni scelte nel launcher (file .ico, nessuna ricompilazione).
@@ -262,7 +279,8 @@ hIcon: LoadIconW\(Some\(instance\.into\(\)\), PCWSTR\(1usize as \*const u16\)\)\
 
 # ------------------------------------------------------------------
 @fix engine-branding
-version: 1
+version: 2
+minimum: 1
 name: Icona e dati dell'eseguibile del motore
 group: Finestra
 desc: larp.exe con icona GIMZZY e descrizione "GIMZZY build (modified)" (attribuzione richiesta dalla licenza).
