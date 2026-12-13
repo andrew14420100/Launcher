@@ -30,6 +30,16 @@ prestazioni sono descritte nella PR.
 - Variabili d'ambiente dichiarate dal port, senza poter cambiare cartella dei salvataggi, cache o `PATH`.
 - Importazione da cartella e trascinamento di ZIP o cartelle sulla finestra.
 
+### Aggiornamenti dei port da GitHub
+- Ogni port si associa in modo permanente al proprio repository GitHub, anche se installato da ZIP.
+- *Controlla aggiornamenti* legge tutti i repository associati, confronta le versioni (tag diversi,
+  pre-release, numerazione del repository diversa da quella del motore), mostra le novità e sceglie da solo
+  il pacchetto UPDATE o FULL e la variante NVIDIA, AMD o Intel.
+- *Aggiorna* e *Aggiorna tutti*: download, verifica dello SHA-256 pubblicato, copia dei salvataggi,
+  installazione con ripristino automatico in caso di errore.
+- Controllo all'apertura (attivo, al massimo ogni 6 ore) e installazione automatica facoltativa (spenta),
+  limitata agli aggiornamenti che non richiedono decisioni.
+
 ### Download
 - Port dalle release GitHub: download ripristinabile con pausa, annullamento, limite di velocità e pausa
   durante il gioco; percentuale, quantità, velocità e tempo rimanente nella pagina Download; SHA-256

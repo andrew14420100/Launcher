@@ -2,6 +2,7 @@
 // pause while playing. When it is complete its SHA-256 is compared with the one GitHub published, then it goes through the
 // same preview and transactional install as a ZIP chosen by hand.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -39,12 +40,14 @@ namespace GimzzyLauncher
             });
         }
 
-        void DownloadRelease(string repo, GhRelease rel, GhAsset asset, string forPort)
+        // ready: what to do with the verified file instead of the preview (the one-click update of a port); failed: told
+        // when the download does not end with a file, so a queue of updates can go on
+        void DownloadRelease(string repo, GhRelease rel, GhAsset asset, string forPort, Action<string, string> ready = null, Action<string> failed = null)
         {
-            if (portDl != null) { Toast("Un download è già in corso: attendi che finisca o annullalo", "info"); Show("download"); return; }
+            if (portDl != null) { Toast("Un download è già in corso: attendi che finisca o annullalo", "info"); if (ready == null) Show("download"); failed?.Invoke("download già in corso"); return; }
             string path;
             try { path = PortSources.DownloadPath(P.Root, repo, asset.Name); }
-            catch (ArgumentException e) { Error("Download non avviato", e.Message); return; }
+            catch (ArgumentException e) { if (failed != null) { Note("err", "Download non avviato", e.Message, "ports"); failed(e.Message); } else Error("Download non avviato", e.Message); return; }
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             long have = File.Exists(path + ".part") ? new FileInfo(path + ".part").Length : 0;
             long free = PackageInstaller.FreeBytes(path);
@@ -52,13 +55,14 @@ namespace GimzzyLauncher
             long need = Math.Max(0, asset.Size - have) + asset.Size * 2;
             if (free >= 0 && free < need)
             {
-                Error("Spazio insufficiente", "Per scaricare e installare " + asset.Name + " servono circa " + Util.Size(need) + " liberi; ce ne sono " + Util.Size(free) + ". Non è stato scaricato nulla.");
+                var msg = "Per scaricare e installare " + asset.Name + " servono circa " + Util.Size(need) + " liberi; ce ne sono " + Util.Size(free) + ". Non è stato scaricato nulla.";
+                if (failed != null) { Note("err", "Spazio insufficiente", msg, "ports"); failed("spazio insufficiente"); } else Error("Spazio insufficiente", msg);
                 return;
             }
             var dl = new PortDownload { Repo = repo, Tag = rel.Tag, Asset = asset.Name, File = path, ForPort = forPort, Size = asset.Size, Published = asset.Sha256 };
             portDl = dl;
             Log.W("port download: " + repo + " " + rel.Tag + " " + asset.Name + " (" + asset.Size + " bytes" + (have > 0 ? ", resuming at " + have : "") + ")");
-            Show("download");
+            if (ready == null) Show("download");
             Task.Run(async () =>
             {
                 dl.Phase = have > 0 ? "Ripresa del download" : "Download";
@@ -83,6 +87,7 @@ namespace GimzzyLauncher
                     try { File.Delete(path + ".part"); } catch { }
                     RecordDownload(asset.Name, asset.Name, "annullato", null, from, asset.Size);
                     Toast("Download annullato", "info");
+                    failed?.Invoke("annullato");
                     return;
                 }
                 if (t.IsFaulted)
@@ -91,19 +96,26 @@ namespace GimzzyLauncher
                     Log.W("port download failed: " + e.Message);
                     bool kept = File.Exists(path + ".part");
                     RecordDownload(asset.Name, asset.Name, "non riuscito", e.Message, from, asset.Size);
-                    Error("Download non riuscito", e.Message + (kept ? "\n\nLa parte già scaricata resta: riavviando il download riprende da lì." : ""));
+                    if (failed != null) { Note("err", "Download non riuscito: " + asset.Name, e.Message + (kept ? " La parte già scaricata resta: riprovando riprende da lì." : ""), "ports"); failed(e.Message); }
+                    else Error("Download non riuscito", e.Message + (kept ? "\n\nLa parte già scaricata resta: riavviando il download riprende da lì." : ""));
                     return;
                 }
                 var sha = t.Result;
+                releaseOf[path] = rel.Tag;
                 RecordDownload(asset.Name, asset.Name, "scaricato", dl.Published != null ? "SHA-256 uguale a quello pubblicato da GitHub" : "GitHub non pubblica lo SHA-256 di questo file: controllalo nell'anteprima", from, asset.Size, sha);
                 if (Run.Running || Runner.EngineAlreadyRunning())
                 {
-                    Info("Download completato", asset.Name + " è scaricato. Chiudi il gioco, poi installalo da Gestione port › Importa: il file è in " + path + ".");
+                    if (failed != null) { Note("info", "Aggiornamento scaricato", asset.Name + " è pronto: si installa da Gestione port quando chiudi il gioco.", "ports"); failed("gioco in esecuzione"); }
+                    else Info("Download completato", asset.Name + " è scaricato. Chiudi il gioco, poi installalo da Gestione port › Importa: il file è in " + path + ".");
                     return;
                 }
+                if (ready != null) { ready(path, sha); return; }
                 Preview(path, dl.ForPort, null, dl.Published, from, repo, sha);
             })));
         }
+
+        // the release each downloaded file came from, so the port installed from it remembers its tag
+        readonly Dictionary<string, string> releaseOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         void PauseDownload(bool pause)
         {

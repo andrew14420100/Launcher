@@ -41,6 +41,8 @@ jobs:
         run: python tools/release/package.py ${{ steps.version.outputs.version }} out dist
       - name: Installazione da zero e self-test del launcher
         shell: pwsh
+        env:
+          GIMZZY_GITHUB_COLLAUDO: ${{ github.repository }}
         run: ./tools/release/collaudo.ps1 -Full (Get-Item dist/*-FULL-win-x64.zip).FullName -Report selftest.txt
       - name: Aggiornamento reale dalle versioni pubblicate, con il profilo di un utente
         shell: pwsh

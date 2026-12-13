@@ -80,8 +80,13 @@ namespace GimzzyLauncher
         {
             var reg = P.Ports; var a = reg.Active;
             var help = a == null ? "Nessun port installato." : "In uso: " + a.Display + " · " + PortState(a) + (reg.State.Ports.Count > 1 ? " · " + reg.State.Ports.Count + " port installati" : "");
-            return Card("Port", "Gli aggiornamenti dei port sono separati da quelli del launcher: si installano dal loro ZIP o dalla loro release.",
-                Row(a?.Display ?? "Port", help, Buttons(Btn("Gestione port", () => Show("ports"), true), Btn("Aggiorna da ZIP…", () => InstallFromFile(a?.Id)))));
+            var avail = portUpd.Values.Count(c => c.Available);
+            if (avail > 0) help += "\n" + (avail == 1 ? "1 aggiornamento disponibile" : avail + " aggiornamenti disponibili") + " dalle release GitHub";
+            var linked = reg.State.Ports.Any(p => p.Release != null);
+            return Card("Port", "Gli aggiornamenti dei port sono separati da quelli del launcher: arrivano dalle release GitHub dei repository associati, oppure da uno ZIP.",
+                Row(a?.Display ?? "Port", help, Buttons(Btn("Gestione port", () => Show("ports"), true),
+                    linked ? Btn(portUpdBusy ? "Controllo in corso…" : "Controlla aggiornamenti dei port", () => { if (!portUpdBusy) { CheckPortUpdates(false); Show("updates"); } }) : null,
+                    Btn("Aggiorna da ZIP…", () => InstallFromFile(a?.Id)))));
         }
 
         // Gioca: which port starts the game.
@@ -268,7 +273,8 @@ namespace GimzzyLauncher
             catch (Exception e) { Log.W("manual profile: " + e.Message); }
         }
 
-        void InstallPort(string file, string sha, PortProposal prop, string engine, string args, string release = null, bool authorize = false, Action<PortEntry> after = null)
+        // quiet: an update started by the launcher on its own; the outcome goes to the notifications, not to a dialog
+        void InstallPort(string file, string sha, PortProposal prop, string engine, string args, string release = null, bool authorize = false, Action<PortEntry> after = null, bool quiet = false, Action<Exception> failed = null)
         {
             if (Run.Running || Runner.EngineAlreadyRunning()) { Error("Gioco in esecuzione", "Chiudi il gioco prima di installare."); return; }
             pkgBusy = true;
@@ -289,6 +295,7 @@ namespace GimzzyLauncher
                 pkgBusy = false; PkgDone();
                 var (port, r) = done;
                 if (authorize && port.Runtime != null) P.Ports.GrantConsent(port);
+                if (release != null && releaseOf.TryGetValue(file, out var tag)) { P.Ports.SetReleaseTag(port, release, tag); releaseOf.Remove(file); portUpd.Remove(port.Id); }
                 bool isActive = P.Ports.Active == port;
                 var msg = prop.Existing == null
                     ? port.Display + " è installato in " + port.Root + ", accanto agli altri port."
@@ -299,7 +306,13 @@ namespace GimzzyLauncher
                 RecordDownload(port.Display, Path.GetFileName(file), "installato", (port.Kind == "update" ? "aggiornamento " : "versione ") + port.Version, release != null ? "GitHub " + release : "file locale", new FileInfo(file).Length, sha);
                 DropDownloaded(file);
                 VerifySoon(port);
-                if (isActive)
+                if (quiet)
+                {
+                    if (isActive) { EnsureEngineSettings(); if (Updater.GimzzyPort == port) FixAfterUpdate(); }
+                    Note("ok", port.Display + " aggiornato", msg, "ports");
+                    Toast(port.Display + " aggiornato", "ok");
+                }
+                else if (isActive)
                 {
                     EnsureEngineSettings();
                     Info(prop.Existing == null ? "Port installato" : "Aggiornamento completato", msg);
@@ -314,7 +327,12 @@ namespace GimzzyLauncher
             {
                 pkgBusy = false; PkgDone(); Show(back);
                 var pe = ex as PackageException;
-                if (pe != null && pe.Kind == ProblemKind.Locked)
+                if (quiet || failed != null)
+                {
+                    Note("err", "Aggiornamento di " + prop.Name + " non installato", ex.Message + " La versione installata è rimasta com'era.", "ports");
+                    failed?.Invoke(ex);
+                }
+                else if (pe != null && pe.Kind == ProblemKind.Locked)
                     Ask(pe.Title, pe.Message, ("Riprova", true, () => InstallPort(file, sha, prop, engine, args, release, authorize, after)), ("Annulla", false, null));
                 else PackageError(ex);
             });

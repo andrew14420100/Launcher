@@ -191,9 +191,32 @@ consenso il port si installa ma non si avvia. In Gestione port: *Autorizza…*, 
 
 ## Download dalle release GitHub
 
-- Solo repository aggiunti a mano, salvati in `UserData\port-sources.json`; solo file `.zip` delle release
-  pubblicate (mai bozze; pre-release no), scaricati da github.com.
-- Le release si leggono quando premi *Cerca aggiornamenti*, non in sottofondo.
+- Ogni port installato può essere associato al proprio repository (pulsante *Repository…* nella scheda
+  *Aggiornamenti dei port*), anche se è arrivato da uno ZIP o da una cartella. L'associazione resta nel
+  registro dei port (`UserData\ports.json`: `release`, `releaseTag`, `channel`, `gpuVariant`) e non
+  richiede modifiche al launcher per repository nuovi. Il repository indicato in `homepage` di `port.json`
+  viene proposto, mai associato da solo.
+- Solo file `.zip` di release pubblicate (mai bozze), scaricati da github.com. Le pre-release si leggono
+  solo per i port impostati su *Anche prerelease*.
+- *Controlla aggiornamenti* legge i repository di tutti i port associati e confronta la release installata
+  con quelle pubblicate. La versione si legge dal tag o dal titolo (`v1.2`, `1.2.3-beta.1`,
+  `release-2024.05`, `Build 2.1`…); per un port installato da release vale il tag, perché il numero del
+  motore può essere diverso da quello del repository.
+- Il pacchetto si sceglie dal nome degli asset: un aggiornamento per la versione installata
+  (`update`, `patch`, `incremental`, `from-1.2`) se c'è, altrimenti il completo (`full`, `complete`,
+  o senza indicazioni). Tra varianti per scheda video (`nvidia`, `amd`/`radeon`, `intel`/`arc`) prende
+  quella della scheda principale o quella scelta per il port; ignora sorgenti, simboli e build di debug.
+  Se l'aggiornamento non si applica alla versione installata, ripiega una volta sul completo della stessa
+  release.
+- *Aggiorna* mostra novità, file, dimensione e se GitHub pubblica lo SHA-256; poi scarica, verifica,
+  copia i salvataggi e installa con la stessa procedura transazionale dello ZIP: in caso di errore la
+  versione precedente torna al suo posto. Impostazioni del motore modificate dall'utente restano.
+- All'apertura il launcher controlla (al massimo ogni 6 ore; disattivabile). L'installazione automatica è
+  spenta di base; se attiva, installa solo aggiornamenti con SHA-256 pubblicato, dello stesso port, con
+  motore riconosciuto, senza dipendenze mancanti né conflitti e non precedenti a quello installato, e mai
+  durante una partita. Gli altri restano in attesa di conferma, con una notifica.
+- I repository aggiunti come fonte senza un port installato restano elencati con *Installa*.
+- L'importazione manuale degli ZIP resta disponibile in ogni caso.
 - Il download riprende da dove si è fermato, si mette in pausa, si annulla e rispetta il limite di
   velocità e la pausa durante il gioco di *Opzioni di download*. La pagina Download mostra percentuale,
   quantità, velocità e tempo rimanente.

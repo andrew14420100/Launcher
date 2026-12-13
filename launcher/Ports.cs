@@ -78,6 +78,9 @@ namespace GimzzyLauncher.Porting
         [DataMember] public string RuntimeConsent;      // fingerprint of the runtime description the user allowed
         [DataMember] public string SaveFormat;          // ports with the same format may share saves
         [DataMember] public string SavesMode;           // shared | isolated; null: shared (ports installed before 2.0)
+        [DataMember] public string ReleaseTag;          // the GitHub release the version in place came from
+        [DataMember] public string Channel;             // null: stable releases only; "prerelease": pre-releases too
+        [DataMember] public string GpuVariant;          // null: this PC's card; nvidia | amd | intel | generic
         public bool Builtin => Root == ".";
         public string Display => Name + (string.IsNullOrEmpty(Version) ? "" : " " + Version);
         // Settings written for one engine are not left to another: a different port or version is a different signature.

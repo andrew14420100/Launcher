@@ -47,7 +47,7 @@ namespace GimzzyLauncher.Porting
         [DataMember(Name = "html_url")] public string Page;
         [DataMember(Name = "assets")] public List<GhAsset> Assets = new List<GhAsset>();
 
-        public string Version => (Tag ?? "").Trim().TrimStart('v', 'V');
+        public string Version => ReleaseVersions.Of(this) ?? (Tag ?? "").Trim().TrimStart('v', 'V');
         public string Title => string.IsNullOrWhiteSpace(Name) ? Tag : Name.Trim();
         public IEnumerable<GhAsset> Packages => Assets.Where(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
     }

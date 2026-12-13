@@ -19,7 +19,6 @@ namespace GimzzyLauncher
     {
         string portsSel;                                    // the port whose versions are shown
         Dictionary<string, List<GhRelease>> releasesSeen;   // read on request, kept while the launcher is open
-        string releasesError;
 
         UIElement PortsPage()
         {
@@ -186,78 +185,6 @@ namespace GimzzyLauncher
                         var dir = Path.Combine(P.Root, "UserData", "port-profiles"); Directory.CreateDirectory(dir);
                         try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + dir + "\"") { UseShellExecute = true }); } catch (Exception e) { Error("Cartella non aperta", e.Message); }
                     })));
-        }
-
-        Border PortReleasesCard()
-        {
-            var sources = PortSources.Load(P.Root);
-            var body = new StackPanel();
-            if (sources.Count == 0)
-            {
-                body.Children.Add(T("Nessuna fonte. Aggiungi il repository GitHub di un port in «Importa un port»: le sue release compaiono qui, con le novità e il pulsante per installarle.", "Muted"));
-                return Card("Release dei port", null, body);
-            }
-            Action fill = null;
-            fill = () =>
-            {
-                body.Children.Clear();
-                if (releasesError != null) body.Children.Add(T(releasesError, "Muted"));
-                foreach (var repo in sources)
-                {
-                    var rr = repo;
-                    var installed = P.Ports.State.Ports.FirstOrDefault(x => string.Equals(x.Release, repo, StringComparison.OrdinalIgnoreCase));
-                    List<GhRelease> rels = null; releasesSeen?.TryGetValue(repo, out rels);
-                    string help;
-                    var acts = new List<UIElement>();
-                    if (rels == null) help = installed != null ? "Installato: " + installed.Display : "Non ancora letto";
-                    else if (rels.Count == 0) help = "Nessuna release pubblicata con un file ZIP";
-                    else
-                    {
-                        var newer = installed != null ? PortSources.Newer(rels, installed.Version) : null;
-                        var target = installed == null ? rels[0] : newer;
-                        help = installed == null ? "Ultima release: " + rels[0].Title + " · non installato"
-                            : newer != null ? "Disponibile " + newer.Title + " · installato " + installed.Version
-                            : "Aggiornato · " + installed.Display;
-                        if (target != null)
-                        {
-                            var asset = PortSources.Pick(target, installed != null);
-                            var tg = target;
-                            help += "\n" + asset.Name + " · " + Util.Size(asset.Size) + (asset.Sha256 != null ? " · SHA-256 pubblicato da GitHub" : " · GitHub non pubblica lo SHA-256 di questo file");
-                            acts.Add(Btn(installed == null ? "Installa" : "Aggiorna", () => DownloadRelease(rr, tg, asset, installed?.Id), true));
-                            acts.Add(Btn("Novità", () => ShowDialog(tg.Title, rr, new ScrollViewer { MaxHeight = 380, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = T(string.IsNullOrWhiteSpace(tg.Body) ? "La release non ha note." : tg.Body.Trim(), "Body") }, 680, ("Chiudi", "GhostButton", null))));
-                        }
-                        if (rels.Count > 1) acts.Add(Btn("Altre versioni", () => ChooseRelease(rr, rels, installed)));
-                    }
-                    acts.Add(Btn("Rimuovi la fonte", () =>
-                    {
-                        PortSources.Save(P.Root, PortSources.Load(P.Root).Where(x => !string.Equals(x, rr, StringComparison.OrdinalIgnoreCase)));
-                        releasesSeen?.Remove(rr); Show("ports");
-                    }));
-                    body.Children.Add(Row(repo, help, Buttons(acts.ToArray())));
-                }
-            };
-            fill();
-            var check = Btn("Cerca aggiornamenti", null, true);
-            check.Click += (s, e) =>
-            {
-                check.IsEnabled = false; check.Content = "Lettura delle release…";
-                Bg(() =>
-                {
-                    var found = new Dictionary<string, List<GhRelease>>(StringComparer.OrdinalIgnoreCase); var errors = new List<string>();
-                    foreach (var r in sources)
-                    {
-                        try { found[r] = PortSources.Releases(r, false, CancellationToken.None).GetAwaiter().GetResult(); }
-                        catch (Exception ex) { errors.Add(r + ": " + ex.Message); }
-                    }
-                    return (found, errors);
-                }, res =>
-                {
-                    releasesSeen = res.found; releasesError = res.errors.Count > 0 ? string.Join("\n", res.errors) : null;
-                    check.IsEnabled = true; check.Content = "Cerca aggiornamenti";
-                    fill();
-                }, ex => { check.IsEnabled = true; check.Content = "Cerca aggiornamenti"; Error("Release non lette", ex.Message); });
-            };
-            return Card("Release dei port", "Le release si leggono quando lo chiedi, non in sottofondo. Gli aggiornamenti dei port sono separati da quelli del launcher.", body, Buttons(check));
         }
 
         void ChooseRelease(string repo, List<GhRelease> rels, PortEntry installed)

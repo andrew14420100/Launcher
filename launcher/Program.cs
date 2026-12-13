@@ -316,6 +316,7 @@ namespace GimzzyLauncher
             Try("salvataggi", () => SavesTests(testRoot));
             Try("gestione fix", () => FixTests(testRoot));
             Try("port multipli", () => PortTests(testRoot));
+            Try("aggiornamento dei port da GitHub", () => GitHubPortUpdateTests(testRoot));
             string customBefore = null; int savesBefore = 0;
             try { customBefore = CustomDump(); savesBefore = Saves.Current(Saves.DefaultTitle).Slots.Count; } catch { }
             if (!opts.Contains("--no-update")) Try("aggiornamenti", () => UpdateTests(testRoot));
