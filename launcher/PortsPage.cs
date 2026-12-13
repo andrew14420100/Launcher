@@ -107,7 +107,7 @@ namespace GimzzyLauncher
                 {
                     var vv = v;
                     var when = v.Date.HasValue ? v.Date.Value.ToString("d MMM yyyy, HH:mm") : null;
-                    var help = v.Current ? "Installata e in uso da questo port" : string.Join(" · ", new[] { "Copia conservata", when, ReasonText(v.Reason) }.Where(x => !string.IsNullOrEmpty(x)));
+                    var help = v.Current ? "Installata e in uso da questo port" + (p.ReleaseTag != null ? " · release " + p.ReleaseTag + " di github.com/" + p.Release : "") : string.Join(" · ", new[] { "Copia conservata", when, ReasonText(v.Reason) }.Where(x => !string.IsNullOrEmpty(x)));
                     var acts = new List<UIElement> { Btn("Changelog", () => ShowChangelog(p, vv.Version)) };
                     if (!v.Current)
                     {
