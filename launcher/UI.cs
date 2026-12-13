@@ -1127,10 +1127,21 @@ namespace GimzzyLauncher
             File.WriteAllLines(file, lines);
         }
 
-        public void RenderAll(string outDir, int w, int h)
+        // w x h are screen pixels; scale is Windows' display scaling (1.25 = 125 %): the window is laid out in w/scale x h/scale
+        // logical units and drawn at 96 x scale DPI, as WPF does on such a screen. What spills out of the window is listed in
+        // layout.txt, one line per page and size.
+        public void RenderAll(string outDir, int w, int h, double scale = 1)
         {
             Directory.CreateDirectory(outDir);
-            W.Width = w; W.Height = h; W.UpdateLayout(); HideSplash();
+            string tag = w + "x" + h + (scale != 1 ? "@" + Math.Round(scale * 100) : "");
+            double dpi = 96 * scale;
+            W.Width = w / scale; W.Height = h / scale; W.UpdateLayout(); HideSplash();
+            Func<Visual, int, int, System.Windows.Media.Imaging.RenderTargetBitmap> draw = (v, pw, ph) =>
+            {
+                var b = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(pw * scale), (int)Math.Ceiling(ph * scale), dpi, dpi, PixelFormats.Pbgra32);
+                b.Render(v); return b;
+            };
+            var layout = new List<string>();
             foreach (var p in Pages)
             {
                 Show(p.key);
@@ -1140,13 +1151,13 @@ namespace GimzzyLauncher
                 if (p.key == Pages[0].key) settle = 5000;
                 for (var until = DateTime.Now.AddMilliseconds(settle); DateTime.Now < until; ) { Pump(); Thread.Sleep(30); }
                 Pump();
-                var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)W.ActualWidth, (int)W.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-                rtb.Render((Visual)W.Content);
+                var rtb = draw((Visual)W.Content, (int)W.ActualWidth, (int)W.ActualHeight);
                 var enc = new System.Windows.Media.Imaging.PngBitmapEncoder(); enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
-                using (var f = File.Create(System.IO.Path.Combine(outDir, w + "x" + h + "-" + p.key + ".png"))) enc.Save(f);
+                using (var f = File.Create(System.IO.Path.Combine(outDir, tag + "-" + p.key + ".png"))) enc.Save(f);
+                layout.Add(tag + " " + p.key + ": " + Spills(pageHost));
                 // the whole scrolling page as well, to check what is below the fold
                 var sv = pageHost.Children.OfType<UIElement>().SelectMany(c => new[] { c }.Concat(Descendants(c))).OfType<ScrollViewer>().FirstOrDefault();
-                if (sv != null && sv.Content is FrameworkElement ce && sv.ExtentHeight > sv.ViewportHeight + 4)
+                if (scale == 1 && sv != null && sv.Content is FrameworkElement ce && sv.ExtentHeight > sv.ViewportHeight + 4)
                 {
                     int fw = (int)Math.Ceiling(ce.ActualWidth), fh = (int)Math.Ceiling(ce.ActualHeight);
                     var dv = new DrawingVisual();
@@ -1163,10 +1174,9 @@ namespace GimzzyLauncher
             Action<string> snap = name =>
             {
                 Pump(); Thread.Sleep(400); Pump();
-                var rb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)W.ActualWidth, (int)W.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-                rb.Render((Visual)W.Content);
+                var rb = draw((Visual)W.Content, (int)W.ActualWidth, (int)W.ActualHeight);
                 var en = new System.Windows.Media.Imaging.PngBitmapEncoder(); en.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rb));
-                using (var f = File.Create(System.IO.Path.Combine(outDir, w + "x" + h + "-" + name + ".png"))) en.Save(f);
+                using (var f = File.Create(System.IO.Path.Combine(outDir, tag + "-" + name + ".png"))) en.Save(f);
             };
             searchBox.Text = "dlss"; RunSearch(); snap("search-dlss");
             searchBox.Text = "salvataggi backup"; RunSearch(); snap("search-salvataggi");
@@ -1176,11 +1186,28 @@ namespace GimzzyLauncher
             ((Button)W.FindName("BtnNotes")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); snap("notes"); ((Border)W.FindName("NotesPanel")).Visibility = Visibility.Collapsed;
             AskStyled("Arresto forzato", "Prova di rendering della finestra di conferma con testo lungo che deve andare a capo senza essere troncato. Vengono chiusi solo i processi avviati da questo launcher per il gioco.", ("Termina subito", "DangerButton", null), ("Annulla", "BaseButton", null));
             snap("dialog-confirm"); CloseDialog(); Pump();
+            File.AppendAllLines(System.IO.Path.Combine(outDir, "layout.txt"), layout);
 
         }
         // Lets the window work as it would with nobody touching it: everything queued runs, down to the idle work WPF keeps
         // for when the window is still (stopping at ContextIdle left that work queued for the whole soak, and the pages it
         // refers to looked held when a still window lets them go)
+        // Visible text and controls of the page that end beyond its right edge (cut off, since pages scroll only down)
+        static string Spills(FrameworkElement host)
+        {
+            var found = new List<string>();
+            double right = host.ActualWidth + 1;
+            foreach (var fe in new[] { (DependencyObject)host }.Concat(Descendants(host)).OfType<FrameworkElement>())
+            {
+                if (!(fe is TextBlock || fe is Control) || !fe.IsVisible || fe.ActualWidth < 1) continue;
+                Rect r;
+                try { r = fe.TransformToAncestor(host).TransformBounds(new Rect(0, 0, fe.ActualWidth, fe.ActualHeight)); } catch (InvalidOperationException) { continue; }
+                if (r.Right > right && r.Left < host.ActualWidth)
+                    found.Add((fe is TextBlock t ? "«" + (t.Text.Length > 40 ? t.Text.Substring(0, 40) + "…" : t.Text) + "»" : fe.GetType().Name) + " +" + Math.Round(r.Right - host.ActualWidth) + " px");
+            }
+            return found.Count == 0 ? "ok" : found.Count + " fuori dal bordo: " + string.Join("; ", found.Take(6));
+        }
+
         static void Pump()
         {
             for (int i = 0; i < 6; i++)

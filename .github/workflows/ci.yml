@@ -79,9 +79,14 @@ jobs:
           $pers = Join-Path $root 'UserData\Personalizzazione'; New-Item -ItemType Directory -Force $pers | Out-Null
           Set-Content -LiteralPath (Join-Path $pers 'personalizzazione.ini') -Encoding UTF8 -Value @('game_name = Grand Theft Auto VI', 'game_title = Grand Theft Auto VI', 'launcher_name = Grand Theft Auto VI', 'sidebar_name = Grand Theft Auto VI', 'launcher_title = Grand Theft Auto VI')
           $out = Join-Path $PWD 'schermate'
-          $p = Start-Process -FilePath (Join-Path $root 'GIMZZY Launcher.exe') -ArgumentList @('--render', "`"$out`"", '1440x900', '1920x1080', '1280x720', '1044x788', '--open') -WorkingDirectory $root -PassThru
-          if (-not $p.WaitForExit(2100000)) { $p.Kill(); throw 'Schermate non completate entro 35 minuti' }
+          $p = Start-Process -FilePath (Join-Path $root 'GIMZZY Launcher.exe') -ArgumentList @('--render', "`"$out`"", '1920x1080', '2560x1440', '3840x2160', '1920x1080@125', '1920x1080@150', '2560x1440@125', '2560x1440@150', '3840x2160@150', '3840x2160@200', '1440x900', '1280x720', '1044x788', '--open') -WorkingDirectory $root -PassThru
+          if (-not $p.WaitForExit(3000000)) { $p.Kill(); throw 'Schermate non completate entro 50 minuti' }
           Get-ChildItem $out | ForEach-Object { "$($_.Name)  $($_.Length)" }
+          # a size or a scale with nothing drawn fails; what spills past the window's edge is listed for review
+          foreach ($t in '1920x1080', '2560x1440', '3840x2160', '1920x1080@125', '1920x1080@150', '2560x1440@125', '2560x1440@150', '3840x2160@150', '3840x2160@200') {
+            if (-not (Test-Path (Join-Path $out "$t-home.png"))) { throw "Schermata $t-home.png mancante" }
+          }
+          Get-Content (Join-Path $out 'layout.txt') | Where-Object { $_ -notmatch ': ok$' } | ForEach-Object { "::warning::$_" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

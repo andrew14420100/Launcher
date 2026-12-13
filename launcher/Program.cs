@@ -106,7 +106,12 @@ namespace GimzzyLauncher
                         shell.W.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
                         {
                             Thread.Sleep(2500);
-                            foreach (var sz in sizes) { var p = sz.Split('x'); shell.RenderAll(dir, int.Parse(p[0]), int.Parse(p[1])); }
+                            // WxH or WxH@percent (Windows display scaling)
+                            foreach (var sz in sizes)
+                            {
+                                var at = sz.Split('@'); var p = at[0].Split('x');
+                                shell.RenderAll(dir, int.Parse(p[0]), int.Parse(p[1]), at.Length > 1 ? int.Parse(at[1]) / 100.0 : 1);
+                            }
                             app.Shutdown(0);
                         }));
                     };
