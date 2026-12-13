@@ -4,6 +4,41 @@ Versioni del **launcher** (GIMZZY Launcher, GIMZZY Updater, APPLICA-FIX). Le ver
 motore contenuto in `bin` sono indipendenti e compaiono nella pagina Aggiornamenti.
 Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazione [SemVer](https://semver.org/lang/it/).
 
+## [2.0.1] - da pubblicare
+
+Correzioni emerse dal collaudo dopo la 2.0.0. Dettagli e limiti delle verifiche in `docs/COLLAUDO-2.0.1.md`.
+
+### Aggiornamenti dei port
+- La coda di *Aggiorna tutti* non resta più ferma se il gioco viene avviato durante gli aggiornamenti:
+  il port saltato viene segnalato e la coda prosegue.
+- Pre-release confrontate come le legge una persona: `rc2` precede `rc10`, `beta` precede `rc`, la
+  versione finale segue tutte le pre-release; `rc1`, `RC-1` e `rc_1` sono la stessa versione.
+- *Versioni* sceglie il pacchetto UPDATE o FULL e la variante della scheda video con le stesse regole
+  dell'aggiornamento automatico, e spiega perché quando nessun pacchetto è adatto.
+- Quando GitHub limita le richieste, il controllo si ferma, indica l'ora in cui riprovare e non segna
+  il controllo come eseguito.
+
+### Download e installazione
+- Un download interrotto riprende correttamente; se il server rifiuta la ripresa, ricomincia da capo
+  invece di segnalare un file danneggiato. Un errore del server non viene più scambiato per un file corrotto.
+- Ogni installazione tiene un registro dei passaggi su disco: dopo un'interruzione improvvisa (crash,
+  chiusura forzata, mancanza di corrente) il launcher, alla riapertura, rimette il port com'era.
+- Lo stesso vale per i salvataggi durante un'importazione interrotta.
+- L'aggiornamento del launcher attende la fine del download o dell'aggiornamento di un port.
+- Chiudendo la finestra durante un'installazione viene chiesto se attendere.
+- Impostazioni, elenco dei port e cronologia si scrivono in modo atomico, anche quando un antivirus
+  tiene il file aperto per un istante.
+
+### Interfaccia e controller
+- Cambiare port non blocca più la finestra durante la copia dei salvataggi.
+- Aggiornare la pagina aperta mantiene la posizione di scorrimento e il testo che si sta scrivendo.
+- Stato nella barra laterale leggibile anche quando il testo è lungo.
+- Schede video: Intel Arc riconosciute come dedicate, Radeon integrate (Vega, serie M) come integrate;
+  con più schede viene scelta quella dedicata.
+- DualShock 4 con adattatore wireless riconosciuto; le scorciatoie si aggiornano quando si collega un
+  controller; nessun tasto resta premuto quando la finestra perde il fuoco.
+- Nomi dei tasti per controller PlayStation corretti nelle scorciatoie.
+
 ## [2.0.0] - 2026-12-13
 
 Nuova interfaccia, gestione di più port con aggiornamenti dalle loro release GitHub, controller PlayStation
