@@ -176,7 +176,7 @@ namespace GimzzyLauncher
             var layouts = P.Ports.State.Ports.Select(p => P.Ports.LayoutOf(p)).Concat(new[] { Updater.Layout })
                 .GroupBy(l => l.Root, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
                 .Where(l => System.IO.File.Exists(PackageInstaller.JournalOf(l))).ToList();
-            try { var s = Saves.RecoverSwap(Saves.TitleOf(Game)); if (s != null) Note("ok", "Salvataggi", s, "saves"); }
+            try { var s = Saves.Recover(true); if (s != null) Note(s.Contains("non è leggibile") ? "warn" : "ok", "Salvataggi", s, "saves"); }
             catch (Exception e) { Log.W("saves recovery: " + e.Message); }
             if (layouts.Count == 0) return;
             pkgBusy = true;
