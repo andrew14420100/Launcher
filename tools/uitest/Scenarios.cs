@@ -355,7 +355,7 @@ namespace UiTest
         {
             // vetro liquido in every variant but the opaque one: the material of Qualità massima, whatever this machine would pick
             var variants = new[] { ("liquido", "tutto attivo"), ("liquido,still", "senza animazioni"), ("liquido,noworldfx", "senza shader dello sfondo"), ("liquido,nolens", "senza shader del vetro"),
-                ("liquido,noblur", "senza sfocature"), ("opaco", "superfici opache"), ("liquido,cache", "sfondo in cache bitmap"),
+                ("liquido,noblur", "senza sfocature"), ("opaco", "superfici opache"), ("liquido,nocache", "sfondo senza cache bitmap"),
                 ("liquido,perfpause", "letture di Prestazioni ferme") };
             var pages = new[] { "home", "perf", "updates" };
             var table = new List<string>();
@@ -390,14 +390,19 @@ namespace UiTest
             {
                 if (U.ById("nav-" + k) == null) continue;
                 Go(k);
-                Thread.Sleep(2500);
+                // past the page's entrance and the scene's change of colour, and past the frames still being drawn for them
+                Thread.Sleep(8000);
                 L.Read(); int seen = L.Seen.Count;
                 var s = Measure("pagina «" + k + "», inattivo 12 s", 12);
                 L.Read();
                 var builds = L.Seen.Skip(seen).Count(l => l.StartsWith("uitest build "));
-                report.Add(k + " " + s.CpuPct.ToString("0.00") + "% CPU, " + builds + " ricostruzioni");
+                report.Add(k + " " + s.CpuPct.ToString("0.00") + "% CPU del processo, interfaccia " + s.UiPct.ToString("0.0") + "%, " + s.Frames.ToString("0.0") + " fotogrammi/s, " + builds + " ricostruzioni");
                 if (builds > 0) bad.Add("la pagina «" + k + "» è stata ricostruita " + builds + " volte senza che nulla cambiasse (" + s.Work + ")");
-                if (s.CpuPct >= 5) bad.Add("pagina «" + k + "»: CPU a riposo " + s.CpuPct.ToString("0.00") + "% (" + s.Work + ")");
+                // what holds on any hardware: the interface thread does (almost) nothing and a still page draws no frames.
+                // The process's CPU is reported, not judged: on this machine it includes the graphics card's work done by
+                // Direct3D in software (WARP), which a real card does itself.
+                if (s.UiPct >= 2) bad.Add("pagina «" + k + "»: il thread dell'interfaccia lavora a riposo, " + s.UiPct.ToString("0.0") + "% di un processore (" + s.Work + ")");
+                if (k != "perf" && s.Frames >= 1) bad.Add("pagina «" + k + "»: " + s.Frames.ToString("0.0") + " fotogrammi al secondo senza nulla che cambi (" + s.Work + ")");
             }
             Say(string.Join(" · ", report));
             Check(bad.Count == 0, string.Join("; ", bad));

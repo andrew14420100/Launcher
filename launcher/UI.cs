@@ -249,7 +249,8 @@ namespace GimzzyLauncher
                 foreach (var d in now.Distinct()) counts[d] = (counts.TryGetValue(d, out var n) ? n : 0) + 1;
                 if (samples < 10) return;
                 double secs = Math.Max(.5, (DateTime.UtcNow - opsSince).TotalSeconds); opsSince = DateTime.UtcNow;
-                Log.W("uitest dispatcher " + current + ": " + (ops.Values.Sum() / secs).ToString("0.0") + "/s · " +
+                double frames = ops.Where(kv => kv.Key.StartsWith("MediaContext.RenderMessageHandler") || kv.Key.StartsWith("MediaContext.AnimatedRenderMessageHandler")).Sum(kv => kv.Value) / secs;
+                Log.W("uitest dispatcher " + current + ": " + (ops.Values.Sum() / secs).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "/s, fotogrammi " + frames.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "/s · " +
                     string.Join(", ", ops.OrderByDescending(kv => kv.Value).Take(6).Select(kv => kv.Key + " " + (kv.Value / secs).ToString("0.0") + "/s")));
                 ops.Clear();
                 var line = counts.Count == 0 ? "nessuno" : string.Join(", ", counts.OrderByDescending(kv => kv.Value).Select(kv => kv.Key + " (" + kv.Value + "/" + samples + ")"));

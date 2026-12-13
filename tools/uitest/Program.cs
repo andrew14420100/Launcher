@@ -74,6 +74,7 @@ namespace UiTest
     {
         public string When, Work;
         public double WorkingMb, PrivateMb, CpuPct;
+        public double UiPct = double.NaN, Frames = double.NaN;   // the interface thread's share of one processor; frames drawn a second
         public int Handles, Threads, Gdi, User;
     }
 
@@ -247,7 +248,7 @@ namespace UiTest
             var p = U.Proc; p.Refresh();
             double pct = 0;
             L.Read(); int mark = L.Seen.Count;
-            string threads = null, where = null;
+            string threads = null, where = null; double uiPct = double.NaN, frames = double.NaN;
             if (cpuSeconds > 0)
             {
                 var before = ThreadTimes(p);
@@ -264,15 +265,24 @@ namespace UiTest
                 var after = ThreadTimes(p);
                 var busy = after.Select(kv => (id: kv.Key, ms: kv.Value.ms - (before.TryGetValue(kv.Key, out var b) ? b.ms : 0), where: kv.Value.where))
                     .Where(x => x.ms >= 50).OrderByDescending(x => x.ms).Take(4).ToList();
+                int ui = UiThread();
+                if (ui > 0 && after.TryGetValue(ui, out var ua)) uiPct = (ua.ms - (before.TryGetValue(ui, out var ub) ? ub.ms : 0)) / c.Elapsed.TotalMilliseconds * 100;
+                // frames drawn in the window, from the launcher's own count of what its interface thread ran
+                L.Read();
+                var fr = L.Seen.Skip(mark).Where(x => x.StartsWith("uitest dispatcher ")).Select(x => System.Text.RegularExpressions.Regex.Match(x, @"fotogrammi ([0-9.]+)/s"))
+                    .Where(m => m.Success).Select(m => double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+                if (fr.Count > 0) frames = fr.Average();
                 if (busy.Count > 0) threads = string.Join(", ", busy.Select(x => (x.id == UiThread() ? "interfaccia" : x.where) + " " + (x.ms / c.Elapsed.TotalMilliseconds * 100).ToString("0") + "% di un processore"));
             }
             var s = new Sample { When = when, WorkingMb = p.WorkingSet64 / 1048576.0, PrivateMb = p.PrivateMemorySize64 / 1048576.0, CpuPct = pct,
-                Handles = p.HandleCount, Threads = p.Threads.Count, Gdi = GetGuiResources(p.Handle, 0), User = GetGuiResources(p.Handle, 1) };
+                Handles = p.HandleCount, Threads = p.Threads.Count, Gdi = GetGuiResources(p.Handle, 0), User = GetGuiResources(p.Handle, 1), UiPct = uiPct, Frames = frames };
             L.Read();
             var work = L.Seen.Skip(mark).Where(l => l.StartsWith("uitest bg ") || l.StartsWith("uitest build ")).Select(l => l.Substring(7)).ToList();
             if (cpuSeconds > 0)
             {
                 s.Work = work.Count == 0 ? "nessun lavoro in corso" : string.Join(", ", work.Take(8)) + (work.Count > 8 ? " (+" + (work.Count - 8) + ")" : "");
+                if (!double.IsNaN(uiPct)) s.Work += " · thread dell'interfaccia " + uiPct.ToString("0.0") + "% di un processore";
+                if (!double.IsNaN(frames)) s.Work += " · " + frames.ToString("0.0") + " fotogrammi/s";
                 var anim = L.Seen.LastOrDefault(l => l.StartsWith("uitest clocks "));
                 if (anim != null) s.Work += " · animazioni attive (" + anim.Substring(14) + ")";
                 if (threads != null) s.Work += " · thread: " + threads;

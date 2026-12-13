@@ -115,7 +115,6 @@ namespace GimzzyLauncher
             shadeHost.Children.Add(new Rectangle { Fill = Css(0, (0, A(.78)), (.42, A(0))) });
             shadeHost.Children.Add(new Rectangle { Fill = Css(180, (0, A(.5)), (.12, A(0))) });
             scene.Children.Add(shadeHost);
-            if (Trial("cache")) scene.CacheMode = new BitmapCache(1);
 
             backdrop.Children.Add(blurHosts);
             backdrop.Children.Add(scene);
@@ -239,6 +238,12 @@ namespace GimzzyLauncher
             if (tintFx != null) tintFx.Size = new Point4D(w, h, tintFx.Size.Z, 0);
             if (grainFx != null) grainFx.Size = new Point4D(w, h, 0, oled ? 0 : .07);
             LayoutArtImage(w, h);
+            // the world composed once and reused until it changes: a reading that changes on a page then redraws that page,
+            // not the picture's, the tint's and the grain's shaders over the whole window. Up to the size a texture can have
+            // (the field reaches 10% past the window on each side).
+            var dpi = VisualTreeHelper.GetDpi(scene);
+            bool cache = w * 1.2 * dpi.DpiScaleX <= 8192 && h * 1.2 * dpi.DpiScaleY <= 8192 && !Trial("nocache");
+            if (cache != scene.CacheMode is BitmapCache) scene.CacheMode = cache ? new BitmapCache(1) : null;
             // the blurred copies: a margin of 3 sigma around the window keeps the edges from fading to black
             foreach (var host in blurHosts.Children.OfType<Grid>())
             {
