@@ -224,6 +224,8 @@ namespace GimzzyLauncher
             {
                 double need = control is FrameworkElement cf ? (double.IsNaN(cf.Width) ? cf.DesiredSize.Width : cf.Width) : 0;
                 bool stack = e.NewSize.Width > 0 && e.NewSize.Width - need < 260;
+                // under the label a control of fixed width (a path field, say) is never wider than the row
+                if (control is FrameworkElement fm) fm.MaxWidth = stack ? e.NewSize.Width : double.PositiveInfinity;
                 if (stack == stacked) return; stacked = stack;
                 Grid.SetColumn(control, stack ? 0 : 1); Grid.SetRow(control, stack ? 1 : 0);
                 if (control is FrameworkElement f2) { f2.HorizontalAlignment = HorizontalAlignment.Left; f2.Margin = stack ? new Thickness(0, 10, 0, 0) : new Thickness(0); }
@@ -1136,6 +1138,14 @@ namespace GimzzyLauncher
             string tag = w + "x" + h + (scale != 1 ? "@" + Math.Round(scale * 100) : "");
             double dpi = 96 * scale;
             W.Width = w / scale; W.Height = h / scale; W.UpdateLayout(); HideSplash();
+            // Windows keeps a window within the screen (plus its frame) while it is sized; a size beyond the screen of the
+            // machine that renders is set directly, without that check
+            if (W.ActualWidth < w / scale - 1 || W.ActualHeight < h / scale - 1)
+            {
+                var src = PresentationSource.FromVisual(W); double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1, sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1;
+                SetWindowPos(new System.Windows.Interop.WindowInteropHelper(W).Handle, IntPtr.Zero, 0, 0, (int)Math.Round(w / scale * sx), (int)Math.Round(h / scale * sy), 0x0002 | 0x0004 | 0x0010 | 0x0400);
+                Pump(); W.UpdateLayout();
+            }
             Func<Visual, int, int, System.Windows.Media.Imaging.RenderTargetBitmap> draw = (v, pw, ph) =>
             {
                 var b = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(pw * scale), (int)Math.Ceiling(ph * scale), dpi, dpi, PixelFormats.Pbgra32);
@@ -1192,6 +1202,13 @@ namespace GimzzyLauncher
         // Lets the window work as it would with nobody touching it: everything queued runs, down to the idle work WPF keeps
         // for when the window is still (stopping at ContextIdle left that work queued for the whole soak, and the pages it
         // refers to looked held when a still window lets them go)
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+        static IEnumerable<DependencyObject> Ancestors(DependencyObject d, DependencyObject stop)
+        {
+            for (var p = VisualTreeHelper.GetParent(d); p != null && p != stop; p = VisualTreeHelper.GetParent(p)) yield return p;
+        }
+
         // Visible text and controls of the page that end beyond its right edge (cut off, since pages scroll only down)
         static string Spills(FrameworkElement host)
         {
@@ -1200,6 +1217,8 @@ namespace GimzzyLauncher
             foreach (var fe in new[] { (DependencyObject)host }.Concat(Descendants(host)).OfType<FrameworkElement>())
             {
                 if (!(fe is TextBlock || fe is Control) || !fe.IsVisible || fe.ActualWidth < 1) continue;
+                // what scrolls sideways on purpose (the sections strip) is not cut off
+                if (Ancestors(fe, host).OfType<ScrollViewer>().Any(s => s.HorizontalScrollBarVisibility != ScrollBarVisibility.Disabled)) continue;
                 Rect r;
                 try { r = fe.TransformToAncestor(host).TransformBounds(new Rect(0, 0, fe.ActualWidth, fe.ActualHeight)); } catch (InvalidOperationException) { continue; }
                 if (r.Right > right && r.Left < host.ActualWidth)

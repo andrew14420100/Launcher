@@ -71,7 +71,7 @@ jobs:
         run: |
           # the runner's screen is 1024x768 and Windows caps windows at the screen: ask for 1920x1080 where the image allows it
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "Risoluzione dello schermo non cambiata: $($_.Exception.Message)" }
-          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           Write-Host "Schermo: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size)"
           $dest = Join-Path $env:RUNNER_TEMP 'schermate'
           Expand-Archive -Path (Get-Item dist/*-FULL-win-x64.zip).FullName -DestinationPath $dest
@@ -84,7 +84,10 @@ jobs:
           Get-ChildItem $out | ForEach-Object { "$($_.Name)  $($_.Length)" }
           # a size or a scale with nothing drawn fails; what spills past the window's edge is listed for review
           foreach ($t in '1920x1080', '2560x1440', '3840x2160', '1920x1080@125', '1920x1080@150', '2560x1440@125', '2560x1440@150', '3840x2160@150', '3840x2160@200') {
-            if (-not (Test-Path (Join-Path $out "$t-home.png"))) { throw "Schermata $t-home.png mancante" }
+            $png = Join-Path $out "$t-home.png"
+            if (-not (Test-Path $png)) { throw "Schermata $t-home.png mancante" }
+            $img = [System.Drawing.Image]::FromFile($png); $got = "$($img.Width)x$($img.Height)"; $img.Dispose()
+            if ($got -ne $t.Split('@')[0]) { throw "Schermata $t disegnata a $got" }
           }
           Get-Content (Join-Path $out 'layout.txt') | Where-Object { $_ -notmatch ': ok$' } | ForEach-Object { "::warning::$_" }
       - uses: actions/upload-artifact@v4
