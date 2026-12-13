@@ -1138,14 +1138,16 @@ namespace GimzzyLauncher
             string tag = w + "x" + h + (scale != 1 ? "@" + Math.Round(scale * 100) : "");
             double dpi = 96 * scale;
             W.Width = w / scale; W.Height = h / scale; W.UpdateLayout(); HideSplash();
-            // Windows keeps a window within the screen (plus its frame) while it is sized; a size beyond the screen of the
-            // machine that renders is set directly, without that check
+            // Windows keeps a window within the screen (plus its frame) while it is sized, and says so a moment later; a size
+            // beyond the screen of the machine that renders is then set directly, without that check
+            Pump(); W.UpdateLayout();
             if (W.ActualWidth < w / scale - 1 || W.ActualHeight < h / scale - 1)
             {
                 var src = PresentationSource.FromVisual(W); double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1, sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1;
                 SetWindowPos(new System.Windows.Interop.WindowInteropHelper(W).Handle, IntPtr.Zero, 0, 0, (int)Math.Round(w / scale * sx), (int)Math.Round(h / scale * sy), 0x0002 | 0x0004 | 0x0010 | 0x0400);
                 Pump(); W.UpdateLayout();
             }
+            File.AppendAllText(System.IO.Path.Combine(outDir, "layout.txt"), tag + " finestra: " + Math.Round(W.ActualWidth) + "x" + Math.Round(W.ActualHeight) + " unità logiche\r\n");
             Func<Visual, int, int, System.Windows.Media.Imaging.RenderTargetBitmap> draw = (v, pw, ph) =>
             {
                 var b = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(pw * scale), (int)Math.Ceiling(ph * scale), dpi, dpi, PixelFormats.Pbgra32);

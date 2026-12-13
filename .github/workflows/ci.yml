@@ -89,7 +89,7 @@ jobs:
             $img = [System.Drawing.Image]::FromFile($png); $got = "$($img.Width)x$($img.Height)"; $img.Dispose()
             if ($got -ne $t.Split('@')[0]) { throw "Schermata $t disegnata a $got" }
           }
-          Get-Content (Join-Path $out 'layout.txt') | Where-Object { $_ -notmatch ': ok$' } | ForEach-Object { "::warning::$_" }
+          Get-Content (Join-Path $out 'layout.txt') | Where-Object { $_ -notmatch ': ok$' -and $_ -notmatch ' finestra: ' } | ForEach-Object { "::warning::$_" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
