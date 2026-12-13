@@ -62,10 +62,10 @@ namespace GimzzyLauncher
                 }
                 else
                 {
-                    // the hero takes the whole view (58 below it), then Stato and the tiles side by side (one column up to 1100 px)
+                    // .hero: min-height 100% with 58 below its content, so Stato starts just past the fold; then Stato and the tiles side by side (one column up to 1100 px)
                     var stack = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
                     hero.MaxWidth = double.PositiveInfinity; hero.HorizontalAlignment = HorizontalAlignment.Stretch; hero.Margin = new Thickness(0, 0, 0, 58); hero.VerticalAlignment = VerticalAlignment.Bottom;
-                    stack.Children.Add(new Grid { MinHeight = Math.Max(0, root.ActualHeight - 58), Children = { hero } });
+                    stack.Children.Add(new Grid { MinHeight = root.ActualHeight, Children = { hero } });
                     var below = new Grid { Margin = new Thickness(0, 6, 0, 64) };
                     stato.Margin = new Thickness(0); tiles.Margin = new Thickness(0);
                     if (ww > 1100)

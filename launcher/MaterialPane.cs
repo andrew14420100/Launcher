@@ -68,7 +68,8 @@ namespace GimzzyLauncher
             ((Button)grid.Children[grid.Children.Count - 1]).Margin = new Thickness(0);
             grid.SizeChanged += (s, e) =>
             {
-                int cols = e.NewSize.Width < 620 ? 2 : options.Length;
+                // .mats.m4: two columns below a 1280 px window, as in the prototype
+                int cols = e.NewSize.Width < 620 || W.ActualWidth < 1280 ? 2 : options.Length;
                 if (grid.Columns == cols) return;
                 grid.Columns = cols;
                 for (int i = 0; i < grid.Children.Count; i++) ((Button)grid.Children[i]).Margin = new Thickness(0, 0, (i + 1) % cols == 0 ? 0 : 12, cols < options.Length && i < cols ? 12 : 0);
