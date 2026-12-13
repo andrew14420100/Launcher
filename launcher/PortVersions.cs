@@ -116,6 +116,67 @@ namespace GimzzyLauncher.Porting
             finally { if (tmp != null) try { File.Delete(tmp); } catch { } }
         }
 
+        // ---------- a runtime already on disk ----------
+        // A folder with the engine (bin\<program>, or the program at its top) is packed as it is, without compression, into a
+        // ZIP under UserData\updates: from there it follows the same path as any archive (analysis, staging, transaction).
+        // The launcher's own folders, the user's data and the game's content are never taken.
+        static readonly string[] NotTaken = { "UserData", "cache", "Game", "ports", "logs", "launcher-update" };
+        public string PackFolder(string folder, Action<long, long> progress = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken))
+        {
+            folder = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar);
+            if (!Directory.Exists(folder)) throw new PackageException(ProblemKind.Structure, "La cartella non esiste più.");
+            if (SafeZip.IsUnder(folder, Root) || SafeZip.IsUnder(Root, folder)) throw new PackageException(ProblemKind.Structure, "Questa cartella è quella del launcher o la contiene: scegli la cartella del port da importare.");
+            var engines = PackageInspector.KnownEngines;
+            bool hasBin = Directory.Exists(Path.Combine(folder, "bin"));
+            string source = hasBin ? Path.Combine(folder, "bin") : folder;
+            bool anyProgram = Directory.EnumerateFiles(source, "*.exe", SearchOption.TopDirectoryOnly).Any(f => !PackageInspector.IsTool(Path.GetFileName(f)));
+            if (!anyProgram) throw new PackageException(ProblemKind.Structure, "Nella cartella " + (hasBin ? "bin\\ " : "") + "non c'è il programma di un motore. Scegli la cartella che contiene bin\\ oppure il programma del motore.");
+            var files = new List<(string full, string rel)>();
+            foreach (var f in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+            {
+                var rel = f.Substring(folder.Length + 1).Replace(Path.DirectorySeparatorChar, '/');
+                var first = rel.Split('/')[0];
+                if (rel.Contains("/") && NotTaken.Contains(first, StringComparer.OrdinalIgnoreCase)) continue;
+                if (hasBin && rel.Contains("/") && !first.Equals("bin", StringComparison.OrdinalIgnoreCase) && !first.Equals("docs", StringComparison.OrdinalIgnoreCase)) continue;
+                var attr = File.GetAttributes(f);
+                if ((attr & FileAttributes.ReparsePoint) != 0) continue;   // links can point anywhere: not followed
+                files.Add((f, rel));
+            }
+            long total = files.Sum(x => new FileInfo(x.full).Length), done = 0;
+            if (total > SafeZip.MaxTotalBytes) throw new PackageException(ProblemKind.Structure, "La cartella contiene " + PackageInstaller.Size(total) + ": troppo per essere il motore di un port. Contiene forse i file del gioco?");
+            var dir = Path.Combine(UserData, "updates"); Directory.CreateDirectory(dir);
+            long free = PackageInstaller.FreeBytes(dir);
+            if (free >= 0 && free < total + (64L << 20)) throw new PackageException(ProblemKind.Space, "Servono " + PackageInstaller.Size(total) + " liberi per preparare l'importazione, ce ne sono " + PackageInstaller.Size(free) + ".");
+            var zip = Path.Combine(dir, "import-" + Regex.Replace(Path.GetFileName(folder), "[^0-9A-Za-z._-]", "_") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".zip");
+            var top = Regex.Replace(Path.GetFileName(folder), @"[\\/:*?""<>|]", "_");
+            try
+            {
+                using (var fs = new FileStream(zip, FileMode.CreateNew))
+                using (var z = new ZipArchive(fs, ZipArchiveMode.Create))
+                {
+                    var buf = new byte[1 << 20];
+                    foreach (var (full, rel) in files)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var e = z.CreateEntry(top + "/" + rel, CompressionLevel.NoCompression);
+                        e.LastWriteTime = File.GetLastWriteTime(full);
+                        using (var src = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var dst = e.Open())
+                            for (int n; (n = src.Read(buf, 0, buf.Length)) > 0;) { dst.Write(buf, 0, n); done += n; progress?.Invoke(done, total); }
+                    }
+                }
+                return zip;
+            }
+            catch { try { File.Delete(zip); } catch { } throw; }
+        }
+
+        // Archives packed from folders that an install or a closed preview left behind.
+        public void CleanPacked()
+        {
+            var dir = Path.Combine(UserData, "updates");
+            if (!Directory.Exists(dir)) return;
+            foreach (var f in Directory.GetFiles(dir, "import-*.zip")) try { File.Delete(f); } catch { }
+        }
+
         // ---------- versions ----------
         public List<PortVersion> Versions(PortEntry p)
         {

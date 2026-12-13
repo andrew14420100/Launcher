@@ -659,6 +659,8 @@ namespace GimzzyLauncher
             // A variable an engine does not read is ignored by it (unlike an unknown option, which stops it): GIMZZY engines get
             // them all, so fixes installed later find them; other engines only those they name.
             foreach (var kv in named) if (prof == null || prof.Gimzzy || prof.HasEnv(kv.Key)) env[kv.Key] = kv.Value;
+            // what the port's profile or its package's manifest asks for, with this port's own folders
+            if (P.Port?.Env != null) foreach (var kv in PortCatalog.ExtraEnv(P.Port.Env, P.EngineRoot, P.Bin)) env[kv.Key] = kv.Value;
             return env;
         }
 

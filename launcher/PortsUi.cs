@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using GimzzyLauncher.Packaging;
@@ -144,76 +145,144 @@ namespace GimzzyLauncher
                 ("Annulla", "GhostButton", null));
         }
 
-        // What the archive is: new port or update, the version against the installed one, and for an unknown engine how to start it.
-        void ShowPortPlan(string file, PackagePlan plan, string forPort, string engine)
+        // What the archive is: new port or update, the version against the installed one, where it comes from, what it needs,
+        // and for an unknown engine how to start it (with the choice to keep that as a profile for the next packages).
+        void ShowPortPlan(string file, PackagePlan plan, string forPort, string engine, PortAnalysis a = null, string release = null)
         {
             var reg = P.Ports;
-            var prop = reg.Propose(plan, forPort);
+            var prop = reg.Propose(plan, plan.IsUpdate ? reg.UpdateTarget(a?.Manifest, forPort)?.Id : forPort, a);
             var sp = new StackPanel();
-            sp.Children.Add(Check(true, "SHA-256 calcolato dal launcher", plan.Sha256 + "\nL'installazione userà esattamente questo file: se cambia dopo l'anteprima, si ferma. Installa solo ZIP di cui conosci la provenienza."));
-            sp.Children.Add(Check(true, "Port: " + prop.Name, "Nome da " + prop.NameSource + " · programma " + plan.EngineName + (plan.Version != null ? " · versione " + plan.Version + " (da " + plan.VersionSource + ")" : " · versione non dichiarata")));
+            if (a != null)
+                sp.Children.Add(Check(a.Provenance != Provenance.Unknown, a.Provenance == Provenance.Official ? "Pacchetto ufficiale verificato" : a.Provenance == Provenance.Published ? "Corrisponde all'hash pubblicato" : "Provenienza sconosciuta",
+                    char.ToUpper(a.ProvenanceNote[0]) + a.ProvenanceNote.Substring(1) + ".\nSHA-256 " + plan.Sha256 + (a.Provenance == Provenance.Unknown ? "\nInstalla solo pacchetti di cui conosci la fonte." : ""), a.Provenance == Provenance.Unknown));
+            else sp.Children.Add(Check(true, "SHA-256 calcolato dal launcher", plan.Sha256));
+            var family = a?.Family != null ? " · famiglia " + a.Family + " (" + a.FamilySource + ")" : "";
+            sp.Children.Add(Check(true, "Port: " + prop.Name, "Nome da " + prop.NameSource + family + " · programma " + plan.EngineName + (a?.Arch != null ? " (" + a.Arch + ")" : "") +
+                (plan.Version != null ? " · versione " + plan.Version + " (da " + plan.VersionSource + ")" : " · versione non dichiarata")));
 
-            // install as: a new port, or the update of one already there
-            var targets = new List<(string, string)> { ("", "Nuovo port: " + prop.Name) };
-            targets.AddRange(reg.State.Ports.Select(p => (p.Id, "Aggiornamento di " + p.Display)));
             var matchBox = new StackPanel();
-            Action<string> describe = target =>
+            bool blocked = a != null && a.Conflicts.Count > 0;
+            if (plan.IsUpdate)
             {
-                prop = reg.Propose(plan, string.IsNullOrEmpty(target) ? null : target);
-                matchBox.Children.Clear();
-                if (prop.Existing == null) matchBox.Children.Add(Check(true, "Nuovo port", "Installato in ports\\" + prop.Id + ", accanto ai port già presenti, che restano come sono."));
-                else matchBox.Children.Add(Check(prop.Match != PortMatch.Older,
-                    prop.Match == PortMatch.Update ? "Aggiornamento di " + prop.Existing.Name + ": " + prop.Existing.Version + " → " + plan.Version
-                    : prop.Match == PortMatch.Reinstall ? "Stessa versione di " + prop.Existing.Name + " (" + prop.Existing.Version + "): verrà reinstallata"
-                    : "Versione precedente di " + prop.Existing.Name + ": " + prop.Existing.Version + " → " + plan.Version,
-                    "Prima viene salvata una copia della versione installata; se qualcosa non va, torna al suo posto da sola.", prop.Match == PortMatch.Older));
-            };
-            var initial = prop.Existing?.Id ?? "";
-            var asCombo = Combo(targets, initial, v => describe(v), 360);
-            sp.Children.Add(Row("Installa come", "Il launcher propone la scelta in base al nome del port: cambiala se il pacchetto è un aggiornamento con un nome diverso.", asCombo));
-            describe(initial);
-            sp.Children.Add(matchBox);
+                // an incremental package has one target: the port it was read against
+                var t = prop.Existing;
+                matchBox.Children.Add(t == null
+                    ? Check(false, "Aggiornamento incrementale senza port da aggiornare", "Questo pacchetto contiene solo i file che cambiano. Installa prima il pacchetto completo (FULL) del port.")
+                    : Check(true, "Aggiornamento incrementale di " + t.Name + ": " + t.Version + " → " + (plan.Version ?? "versione non dichiarata"),
+                        plan.BinFiles.Count + " file sostituiti o aggiunti" + (a?.Manifest?.Delete.Count > 0 ? ", " + a.Manifest.Delete.Count + " rimossi" : "") +
+                        ". Viene applicato a una copia della versione installata; la versione attuale resta tra le versioni del port."));
+                blocked |= t == null || plan.Version == null;
+                if (plan.Version == null) matchBox.Children.Add(Check(false, "Versione di arrivo non dichiarata", "Senza version.ini o port.json il launcher non può sapere quale versione otterrai: l'aggiornamento non viene applicato."));
+                sp.Children.Add(matchBox);
+            }
+            else
+            {
+                // install as: a new port, or the update of one already there
+                var targets = new List<(string, string)> { ("", "Nuovo port: " + prop.Name) };
+                targets.AddRange(reg.State.Ports.Select(p => (p.Id, "Aggiornamento di " + p.Display)));
+                Action<string> describe = target =>
+                {
+                    prop = reg.Propose(plan, string.IsNullOrEmpty(target) ? null : target, a);
+                    matchBox.Children.Clear();
+                    if (prop.Existing == null) matchBox.Children.Add(Check(true, "Nuovo port", "Installato in ports\\" + prop.Id + ", accanto ai port già presenti, che restano come sono."));
+                    else matchBox.Children.Add(Check(prop.Match != PortMatch.Older,
+                        prop.Match == PortMatch.Update ? "Aggiornamento di " + prop.Existing.Name + ": " + prop.Existing.Version + " → " + plan.Version
+                        : prop.Match == PortMatch.Reinstall ? "Stessa versione di " + prop.Existing.Name + " (" + prop.Existing.Version + "): verrà reinstallata"
+                        : "Versione precedente di " + prop.Existing.Name + ": " + prop.Existing.Version + " → " + plan.Version,
+                        "La versione installata resta tra le versioni del port: puoi tornarci da Gestione port.", prop.Match == PortMatch.Older));
+                };
+                var initial = prop.Existing?.Id ?? "";
+                var asCombo = Combo(targets, initial, v => describe(v), 360);
+                sp.Children.Add(Row("Installa come", "Il launcher propone la scelta dal manifest o dal nome del port: cambiala se il pacchetto è un aggiornamento con un nome diverso.", asCombo));
+                describe(initial);
+                sp.Children.Add(matchBox);
+            }
 
             sp.Children.Add(Check(true, "Struttura verificata", (plan.Container != null ? "Cartella \"" + plan.Container + "\" · " : plan.BinOnly ? "Solo i file del motore · " : "") +
                 plan.BinFiles.Count + " file del motore" + (plan.RootFiles.Count > 0 ? " · " + plan.RootFiles.Count + " file accanto" : "") + ". Nessun file di gioco: il launcher installa solo motori."));
+            if (a != null)
+            {
+                foreach (var c in a.Conflicts) sp.Children.Add(Check(false, "Non installabile", char.ToUpper(c[0]) + c.Substring(1) + "."));
+                if (a.MissingDependencies.Count > 0)
+                    sp.Children.Add(Check(false, "Dipendenze da installare", "Il motore usa " + string.Join(", ", a.MissingDependencies) + ", che non sono nel pacchetto né in Windows. " +
+                        (a.MissingDependencies.Any(d => d.StartsWith("vcruntime", StringComparison.OrdinalIgnoreCase) || d.StartsWith("msvcp", StringComparison.OrdinalIgnoreCase)) ? "Servono i Visual C++ Redistributable x64 di Microsoft. " : "") +
+                        "Puoi installare il port, ma non partirà finché non ci sono.", true));
+                else if (a.Imports.Count > 0) sp.Children.Add(Check(true, "Dipendenze presenti", a.Imports.Count + " librerie richieste dal motore, tutte nel pacchetto o in Windows."));
+            }
             foreach (var w in plan.Warnings) sp.Children.Add(Check(false, "Da sapere", w, true));
             if (plan.Ignored.Count > 0) sp.Children.Add(Check(true, plan.Ignored.Count + " elementi non installati", string.Join("\n", plan.Ignored.Take(5).Select(i => i.path + ": " + i.why)) + (plan.Ignored.Count > 5 ? "\n…" : "")));
 
             // a program the launcher does not know: how it is started, never declared compatible before a session proves it
-            TextBox args = null;
+            TextBox args = null; CheckBox keepProfile = null;
             if (!prop.Recognized)
             {
-                var h = T("Motore non riconosciuto", "Body"); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 12, 0, 4); sp.Children.Add(h);
-                sp.Children.Add(T("Il launcher non conosce il modo di avviare " + plan.EngineName + ". Scrivi gli argomenti come li indica chi distribuisce il port: {game_exe} è l'eseguibile del gioco, {game_dir} la sua cartella. Le impostazioni compariranno quando il motore le descrive (settings-template.ini) o le legge. Il port resta «da verificare» finché una partita non dura almeno un minuto.", "Muted"));
+                var h = T("Motore non riconosciuto: configurazione guidata", "Body"); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 12, 0, 4); sp.Children.Add(h);
+                sp.Children.Add(T("Nessun profilo descrive " + plan.EngineName + ". Scrivi gli argomenti come li indica chi distribuisce il port: {game_exe} è l'eseguibile del gioco, {game_dir} la sua cartella. Le impostazioni compariranno quando il motore le descrive (settings-template.ini) o le legge. Il port resta «da verificare» finché una partita non dura almeno un minuto.", "Muted"));
                 args = new TextBox { Text = prop.Existing?.Args ?? "\"{game_exe}\"", Margin = new Thickness(0, 8, 0, 0), MaxWidth = 600, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 360 };
                 sp.Children.Add(args);
+                keepProfile = new CheckBox { Content = "Ricorda questo motore: i prossimi pacchetti con la stessa struttura si avvieranno così", IsChecked = true, Margin = new Thickness(0, 10, 0, 0), Foreground = (System.Windows.Media.Brush)W.FindResource("TextBrush") };
+                sp.Children.Add(keepProfile);
             }
-            if (plan.Notes.Count > 0)
+            var notes = plan.Notes.Count > 0 ? plan.Notes : (a?.Changelog != null ? a.Changelog.Replace("\r", "").Split('\n').ToList() : new List<string>());
+            if (notes.Count > 0)
             {
-                var h = T("Novità (" + plan.NotesSource + ")", "Body"); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 10, 0, 4); sp.Children.Add(h);
-                sp.Children.Add(new ScrollViewer { MaxHeight = 170, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = T(string.Join("\n", plan.Notes), "Muted") });
+                var h = T("Novità (" + (plan.Notes.Count > 0 ? plan.NotesSource : "port.json") + ")", "Body"); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 10, 0, 4); sp.Children.Add(h);
+                sp.Children.Add(new ScrollViewer { MaxHeight = 170, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = T(string.Join("\n", notes), "Muted") });
             }
             var keep = T("Restano come sono: salvataggi, preferenze del launcher, personalizzazioni, contenuti del gioco, shader compilati e gli altri port. Se installi una versione diversa del port in uso, le sue impostazioni del motore ripartono dai valori predefiniti della nuova versione, con una copia delle precedenti.", "Muted");
             keep.Margin = new Thickness(0, 12, 0, 0); sp.Children.Add(keep);
             var body = new ScrollViewer { Content = sp, MaxHeight = Math.Max(260, W.ActualHeight - 280), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            ShowDialog(prop.Name + (plan.Version != null ? " " + plan.Version : ""), Path.GetFileName(file), body, 780,
-                ("Installa", "PrimaryButton", () => InstallPort(file, plan.Sha256, prop, engine, args?.Text)),
-                ("Annulla", "GhostButton", null));
+            Action cancel = () => P.Ports.CleanPacked();
+            if (blocked)
+                ShowDialog(prop.Name + (plan.Version != null ? " " + plan.Version : ""), Path.GetFileName(file), body, 780, ("Chiudi", "PrimaryButton", cancel));
+            else
+                ShowDialog(prop.Name + (plan.Version != null ? " " + plan.Version : ""), Path.GetFileName(file), body, 780,
+                    (plan.IsUpdate ? "Aggiorna" : "Installa", "PrimaryButton", () =>
+                    {
+                        if (keepProfile?.IsChecked == true) SaveManualProfile(prop, plan, args?.Text);
+                        InstallPort(file, plan.Sha256, prop, engine, args?.Text, release);
+                    }),
+                    ("Annulla", "GhostButton", cancel));
         }
 
-        void InstallPort(string file, string sha, PortProposal prop, string engine, string args)
+        // The guided setup's answer kept as a profile: the engine's name and two files beside it identify the next packages
+        // of this port, which then start the same way without asking.
+        void SaveManualProfile(PortProposal prop, PackagePlan plan, string args)
+        {
+            try
+            {
+                var id = Regex.Replace((prop.Id ?? "port").ToLowerInvariant(), "[^a-z0-9-]", "-").Trim('-');
+                if (id.Length == 0) id = "port";
+                var marks = plan.BinFiles.Select(f => f.rel).Where(r => !r.Equals(plan.EngineName, StringComparison.OrdinalIgnoreCase) && !r.Contains("/") && !r.EndsWith(".ini", StringComparison.OrdinalIgnoreCase) && !r.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(r => r, StringComparer.OrdinalIgnoreCase).Take(2).ToList();
+                Func<string, string> q = x => "\"" + (x ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+                var json = "{\n  \"id\": " + q("utente-" + id) + ",\n  \"name\": " + q(prop.Name) + ",\n  \"family\": " + q(prop.Analysis?.Family ?? prop.Name) +
+                    ",\n  \"engines\": [" + q(plan.EngineName) + "],\n  \"files\": [" + string.Join(", ", marks.Select(q)) + "],\n  \"contract\": \"custom\",\n  \"args\": " + q(args) +
+                    ",\n  \"priority\": 30,\n  \"note\": \"Creato dalla configurazione guidata il " + DateTime.Now.ToString("d MMMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("it-IT")) + "\"\n}\n";
+                var dir = PortCatalog.UserDir(P.Root); Directory.CreateDirectory(dir);
+                if (marks.Count == 0) { Log.W("manual profile not kept: no file identifies " + prop.Name); return; }
+                File.WriteAllText(Path.Combine(dir, "utente-" + id + ".json"), json, new System.Text.UTF8Encoding(false));
+                P.Ports.Load();
+                Log.W("manual profile kept: utente-" + id);
+            }
+            catch (Exception e) { Log.W("manual profile: " + e.Message); }
+        }
+
+        void InstallPort(string file, string sha, PortProposal prop, string engine, string args, string release = null)
         {
             if (Run.Running || Runner.EngineAlreadyRunning()) { Error("Gioco in esecuzione", "Chiudi il gioco prima di installare."); return; }
             pkgBusy = true;
-            Show("updates");
+            var back = current == "ports" ? "ports" : "updates";
+            Show(back);
             var report = PkgReporter();
             Bg(() =>
             {
-                try { return P.Ports.Install(file, sha, prop, engine, args, Runner.EngineAlreadyRunning, report); }
+                try { return P.Ports.Install(file, sha, prop, engine, args, Runner.EngineAlreadyRunning, report, default(System.Threading.CancellationToken), release); }
                 catch (PackageException ex) when (ex.Kind == ProblemKind.Integrity)
                 {
                     throw new PackageException(ProblemKind.Integrity, "Lo ZIP è cambiato dopo l'anteprima o non è più leggibile. Selezionalo di nuovo: non è stato installato nulla.", ex);
                 }
+                finally { P.Ports.CleanPacked(); }
             }, done =>
             {
                 pkgBusy = false; PkgDone();
@@ -221,10 +290,12 @@ namespace GimzzyLauncher
                 bool isActive = P.Ports.Active == port;
                 var msg = prop.Existing == null
                     ? port.Display + " è installato in " + port.Root + ", accanto agli altri port."
-                    : "È installata la versione " + r.Version + " di " + port.Name + " (prima: " + r.PreviousVersion + "). Copia della versione precedente: " + Path.GetFileName(r.BackupDir) + ".";
+                    : "È installata la versione " + r.Version + " di " + port.Name + " (prima: " + r.PreviousVersion + "). La versione precedente resta tra le versioni del port, in Gestione port.";
                 if (r.KeptUserFiles.Count > 0) msg += "\n\nConservati i tuoi file del motore: " + string.Join(", ", r.KeptUserFiles) + ".";
                 msg += "\n\nSalvataggi, preferenze del launcher, contenuti del gioco e shader compilati non sono stati toccati.";
-                Log.W("port installed: " + port.Signature + " from " + Path.GetFileName(file));
+                Log.W("port installed: " + port.Signature + " from " + Path.GetFileName(file) + " (" + (port.Kind ?? "full") + ", " + (port.Provenance ?? "?") + ")");
+                RecordDownload(port.Display, Path.GetFileName(file), "installato", (port.Kind == "update" ? "aggiornamento " : "versione ") + port.Version, release != null ? "GitHub " + release : "file locale", new FileInfo(file).Length, sha);
+                DropDownloaded(file);
                 VerifySoon(port);
                 if (isActive)
                 {
@@ -235,13 +306,13 @@ namespace GimzzyLauncher
                 else
                     Ask(prop.Existing == null ? "Port installato" : "Aggiornamento completato", msg + "\n\nVuoi giocare con " + port.Display + "?",
                         ("Usa " + port.Name, true, () => SwitchPort(port.Id)), ("Più tardi", false, null));
-                Show("updates");
+                Show(back);
             }, ex =>
             {
-                pkgBusy = false; PkgDone(); Show("updates");
+                pkgBusy = false; PkgDone(); Show(back);
                 var pe = ex as PackageException;
                 if (pe != null && pe.Kind == ProblemKind.Locked)
-                    Ask(pe.Title, pe.Message, ("Riprova", true, () => InstallPort(file, sha, prop, engine, args)), ("Annulla", false, null));
+                    Ask(pe.Title, pe.Message, ("Riprova", true, () => InstallPort(file, sha, prop, engine, args, release)), ("Annulla", false, null));
                 else PackageError(ex);
             });
         }

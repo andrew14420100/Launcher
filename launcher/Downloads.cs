@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -32,7 +33,13 @@ namespace GimzzyLauncher
 
             var luRow = ActivityRow(out var luTitle, out var luText, out var luBar);
             var pkRow = ActivityRow(out var pkTitle, out var pkText, out var pkBar);
-            list.Children.Add(luRow); list.Children.Add(pkRow);
+            var pdRow = ActivityRow(out var pdTitle, out var pdText, out var pdBar);
+            Button pdPause = null;
+            pdPause = Btn("Pausa", () => { var dl = portDl; if (dl != null) { PauseDownload(!dl.Paused); pdPause.Content = dl.Paused ? "Riprendi" : "Pausa"; } });
+            var pdButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+            pdButtons.Children.Add(pdPause); pdButtons.Children.Add(Btn("Annulla", CancelDownload));
+            ((Panel)pdRow.Children[1]).Children.Add(pdButtons);
+            list.Children.Add(pdRow); list.Children.Add(luRow); list.Children.Add(pkRow);
 
             // .avail: what can be installed now, each with its button
             var avail = new StackPanel();
@@ -53,6 +60,25 @@ namespace GimzzyLauncher
             };
             fillAvail();
             var availCard = Card("Pacchetti disponibili", "Il launcher arriva firmato; di ogni ZIP vedi contenuto e SHA-256 prima di installarlo", avail);
+
+            // .history: what was downloaded and installed, newest first, read off the UI thread
+            var hist = new StackPanel();
+            int seenRev = historyRev;
+            Action fillHistory = () => Bg(() => History.List().Take(12).ToList(), items =>
+            {
+                hist.Children.Clear();
+                if (items.Count == 0) { hist.Children.Add(Row("Ancora nessun download", "Qui compaiono i port scaricati e installati, con esito, origine e SHA-256.", new Border())); return; }
+                foreach (var h in items)
+                {
+                    var facts = new[] { h.When.ToString("d MMM yyyy, HH:mm"), h.Outcome, h.Size > 0 ? Util.Size(h.Size) : null, h.Source, h.Note, h.Sha256 != null ? "SHA-256 " + h.Sha256.Substring(0, 12) + "…" : null };
+                    var row = Row(h.Name, string.Join(" · ", facts.Where(x => !string.IsNullOrEmpty(x))), new Border());
+                    if (h.Sha256 != null && row is FrameworkElement fr) fr.ToolTip = h.Sha256;
+                    hist.Children.Add(row);
+                }
+            });
+            fillHistory();
+            var histCard = Card("Cronologia", "Gli ultimi download e installazioni dei port. Salvataggi e file scaricati non vengono toccati se la svuoti.", hist,
+                Btn("Svuota la cronologia", () => Bg(() => { History.Clear(); return 0; }, _ => fillHistory())));
 
             bool hadLauncherUpdate = luAvail != null; var lastPending = PendingUpdate;
             Action refresh = () =>
@@ -75,7 +101,25 @@ namespace GimzzyLauncher
                     pkText.Text = pkgNow;
                     pkBar.IsIndeterminate = pkgPct < 0; if (pkgPct >= 0) { pkBar.Maximum = 100; pkBar.Value = pkgPct; }
                 }
-                empty.Visibility = luOn || pkOn ? Visibility.Collapsed : Visibility.Visible;
+                var dl = portDl;
+                pdRow.Visibility = dl != null ? Visibility.Visible : Visibility.Collapsed;
+                if (dl != null)
+                {
+                    pdTitle.Text = dl.Title;
+                    var pr = dl.Progress;
+                    if (dl.HashPct >= 0) { pdText.Text = "Verifica dell'integrità · SHA-256 " + (int)dl.HashPct + "%"; pdBar.IsIndeterminate = false; pdBar.Value = dl.HashPct; }
+                    else if (dl.Paused || (dlPauseInGame && Run.Running && pr != null))
+                    { pdText.Text = (dl.Paused ? "In pausa" : "In pausa mentre giochi") + (pr != null ? " · " + Util.Size(pr.Done) + " di " + Util.Size(pr.Total) : ""); pdBar.IsIndeterminate = false; }
+                    else if (pr == null) { pdText.Text = dl.Phase + " · " + Util.Size(dl.Size); pdBar.IsIndeterminate = true; }
+                    else
+                    {
+                        pdText.Text = pr.Percent + "% · " + Util.Size(pr.Done) + " di " + Util.Size(pr.Total) + " · " + Util.Size((long)pr.BytesPerSecond) + "/s" + (Eta(pr) is string eta ? " · mancano " + eta : "");
+                        pdBar.IsIndeterminate = false; pdBar.Maximum = 100; pdBar.Value = pr.Percent;
+                    }
+                    pdButtons.Visibility = dl.HashPct >= 0 ? Visibility.Collapsed : Visibility.Visible;
+                }
+                empty.Visibility = luOn || pkOn || dl != null ? Visibility.Collapsed : Visibility.Visible;
+                if (historyRev != seenRev) { seenRev = historyRev; fillHistory(); }
                 if ((luAvail != null) != hadLauncherUpdate || !ReferenceEquals(PendingUpdate, lastPending)) { hadLauncherUpdate = luAvail != null; lastPending = PendingUpdate; fillAvail(); }
             };
             refresh();
@@ -87,7 +131,7 @@ namespace GimzzyLauncher
                 Row("Metti in pausa mentre giochi", "Riprende da dove era rimasto quando chiudi il gioco.",
                     Toggle(Cfg.Flag("download_pause_in_game", true), v => { Cfg.SetFlag("download_pause_in_game", v); ReadDownloadOptions(); })));
             Wide(actPane);
-            var page = PageOf("Download", "Pacchetti da scaricare e installare. Mentre scarica e installa puoi continuare a usare il launcher.", actPane, availCard, opts);
+            var page = PageOf("Download", "Pacchetti da scaricare e installare. Mentre scarica e installa puoi continuare a usare il launcher.", actPane, availCard, opts, histCard);
             if (page is FrameworkElement fe) { fe.Loaded += (s, e) => timer.Start(); fe.Unloaded += (s, e) => timer.Stop(); }
             return page;
         }

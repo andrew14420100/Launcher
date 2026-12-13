@@ -268,5 +268,41 @@ namespace Launcher.Tests
             }
             finally { PortRegistry.KeepVersions = 4; }
         }
+    
+        [Fact]
+        public void A_runtime_already_on_disk_is_imported_through_the_same_checks()
+        {
+            var f = new Fixture();
+            var r = Registry(f);
+            var src = Path.Combine(f.Dir, "LarpCity 1.2.0");
+            Directory.CreateDirectory(Path.Combine(src, "bin", "fsr"));
+            File.WriteAllBytes(Path.Combine(src, "bin", "larp.exe"), LarpLike("city"));
+            File.WriteAllText(Path.Combine(src, "bin", "version.ini"), "version = 1.2.0\nname = LarpCity\n");
+            File.WriteAllText(Path.Combine(src, "bin", "fsr", "loader.dll"), "fsr");
+            File.WriteAllText(Path.Combine(src, "options.ini"), "frame_rate = 60\n");
+            // what is not the engine stays where it is
+            Directory.CreateDirectory(Path.Combine(src, "UserData")); File.WriteAllText(Path.Combine(src, "UserData", "segreto.ini"), "x");
+            Directory.CreateDirectory(Path.Combine(src, "Game")); File.WriteAllText(Path.Combine(src, "Game", "MicrosoftGame.Config"), "<Game/>");
+            var zip = r.PackFolder(src);
+            Assert.StartsWith(Path.Combine(f.Root, "UserData", "updates"), zip);
+            using (var z = System.IO.Compression.ZipFile.OpenRead(zip))
+            {
+                var names = z.Entries.Select(e => e.FullName).OrderBy(x => x).ToList();
+                Assert.Equal(new[] { "LarpCity 1.2.0/bin/fsr/loader.dll", "LarpCity 1.2.0/bin/larp.exe", "LarpCity 1.2.0/bin/version.ini", "LarpCity 1.2.0/options.ini" }, names);
+            }
+            var (p, _) = Import(r, zip);
+            Assert.Equal("LarpCity", p.Name); Assert.Equal("1.2.0", p.Version);
+            Assert.Equal("LarpCity", p.Family); Assert.Equal("larp", p.ProfileId);
+            Assert.Contains("non verificato", p.FamilySource);
+            Assert.True(File.Exists(Path.Combine(r.BinOf(p), "fsr", "loader.dll")));
+            Assert.True(File.Exists(Path.Combine(src, "bin", "larp.exe")));          // the source folder is untouched
+            r.CleanPacked();
+            Assert.False(File.Exists(zip));
+
+            // the launcher's own folder, or one without an engine, is refused
+            Assert.Throws<PackageException>(() => r.PackFolder(f.Root));
+            var empty = Path.Combine(f.Dir, "vuota"); Directory.CreateDirectory(empty); File.WriteAllText(Path.Combine(empty, "note.txt"), "x");
+            Assert.Throws<PackageException>(() => r.PackFolder(empty));
+        }
     }
 }

@@ -150,6 +150,7 @@ namespace GimzzyLauncher.SelfUpdate
         public Func<int, TimeSpan> Backoff = i => TimeSpan.FromSeconds(2 << i);
         public Func<long> MaxBytesPerSecond = () => 0;   // 0: no limit; read again at every chunk, so a change applies at once
         public Func<bool> Paused = () => false;          // while true the download waits (the game is running, for example)
+        public string NotFoundMessage = "Nessuna versione del launcher è ancora pubblicata.";
 
         public Http(UpdateSource source, HttpMessageHandler handler = null)
         {
@@ -201,7 +202,7 @@ namespace GimzzyLauncher.SelfUpdate
             {
                 using (var res = await Send(url, 0, ct).ConfigureAwait(false))
                 {
-                    if (res.StatusCode == HttpStatusCode.NotFound) throw new UpdateException(UpdateProblem.Network, "Nessuna versione del launcher è ancora pubblicata.");
+                    if (res.StatusCode == HttpStatusCode.NotFound) throw new UpdateException(UpdateProblem.Network, NotFoundMessage);
                     if (!res.IsSuccessStatusCode) throw new IOException("Risposta " + (int)res.StatusCode + " dal server degli aggiornamenti.");
                     using (var s = await res.Content.ReadAsStreamAsync().ConfigureAwait(false))
                     using (var ms = new MemoryStream())

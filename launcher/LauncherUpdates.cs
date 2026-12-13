@@ -13,6 +13,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using GimzzyLauncher.Packaging;
+using GimzzyLauncher.Porting;
 using GimzzyLauncher.SelfUpdate;
 using WinForms = System.Windows.Forms;
 
@@ -404,17 +405,30 @@ namespace GimzzyLauncher
         }
 
         // The SHA-256 is computed here, once: the install that follows uses exactly the file shown in this preview.
-        void Preview(string file, string forPort, string engine)
+        // published: the checksum the source published for this file (a GitHub release), compared before anything else.
+        void Preview(string file, string forPort, string engine, string published = null, string publishedBy = null, string release = null, string knownSha = null)
         {
             pkgBusy = true;
-            Show("updates");
+            Show(current == "ports" ? "ports" : "updates");
             var report = PkgReporter();
             Bg(() =>
             {
-                var fingerprint = Sha256Text.OfFile(file, (d, t) => report(new InstallProgress("Calcolo dello SHA-256", d, t)));
+                // a file the launcher has just downloaded and hashed is not read a second time
+                var fingerprint = knownSha ?? Sha256Text.OfFile(file, (d, t) => report(new InstallProgress("Calcolo dello SHA-256", d, t)));
                 report(new InstallProgress("Lettura del pacchetto"));
-                using (var z = PackageInstaller.OpenZip(file)) { return PackageInstaller.Prepare(file, z, fingerprint, engine); }
-            }, plan => { pkgBusy = false; PkgDone(); ShowPortPlan(file, plan, forPort, engine); },
+                string updateOf = null;
+                using (var z = PackageInstaller.OpenZip(file))
+                {
+                    // an incremental package is read against the port it updates: the one its manifest names, else the chosen one
+                    var (m, hasEngine) = PortRegistry.Peek(z);
+                    if (engine == null && (m?.IsUpdate == true || !hasEngine)) updateOf = P.Ports.UpdateTarget(m, forPort)?.Engine;
+                }
+                PackagePlan plan;
+                using (var z = PackageInstaller.OpenZip(file)) plan = PackageInstaller.Prepare(file, z, fingerprint, engine, updateOf);
+                report(new InstallProgress("Analisi del motore"));
+                var analysis = P.Ports.Analyze(file, plan, published, publishedBy);
+                return (plan, analysis);
+            }, r => { pkgBusy = false; PkgDone(); ShowPortPlan(file, r.plan, forPort, engine, r.analysis, release); },
             ex =>
             {
                 pkgBusy = false; PkgDone();
