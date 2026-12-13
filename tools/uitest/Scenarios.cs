@@ -343,7 +343,8 @@ namespace UiTest
         {
             // vetro liquido in every variant but the opaque one: the material of Qualità massima, whatever this machine would pick
             var variants = new[] { ("liquido", "tutto attivo"), ("liquido,still", "senza animazioni"), ("liquido,noworldfx", "senza shader dello sfondo"), ("liquido,nolens", "senza shader del vetro"),
-                ("liquido,noblur", "senza sfocature"), ("opaco", "superfici opache"), ("liquido,cache", "sfondo in cache bitmap") };
+                ("liquido,noblur", "senza sfocature"), ("opaco", "superfici opache"), ("liquido,cache", "sfondo in cache bitmap"),
+                ("liquido,perfpause", "letture di Prestazioni ferme") };
             var pages = new[] { "home", "perf", "updates" };
             var table = new List<string>();
             foreach (var (fx, label) in variants)

@@ -277,7 +277,7 @@ namespace GimzzyLauncher
         static string Describe(Timeline tl)
         {
             string range = tl is DoubleAnimation da ? " " + (da.From?.ToString("0.##") ?? "") + "→" + (da.To?.ToString("0.##") ?? "") : tl is ColorAnimation ca ? " →" + ca.To : "";
-            return tl.GetType().Name + range + " " + (tl.Duration.HasTimeSpan ? tl.Duration.TimeSpan.TotalMilliseconds.ToString("0") + " ms" : tl.Duration.ToString()) + (tl.RepeatBehavior == RepeatBehavior.Forever ? " sempre" : "") + (Timeline.GetDesiredFrameRate(tl) is int fps ? " @" + fps : "");
+            return tl.GetType().Name + range + " " + (tl.Duration.HasTimeSpan ? tl.Duration.TimeSpan.TotalMilliseconds.ToString("0") + " ms" : tl.Duration.ToString()) + (tl.RepeatBehavior == RepeatBehavior.Forever ? " sempre" : "") + (Timeline.GetDesiredFrameRate(tl) is int fps ? " @" + fps : "") + (string.IsNullOrEmpty(tl.Name) ? "" : " [" + tl.Name + "]");
         }
 
         // --uitest: every page built is written to the log, so the tests can tell a refresh from a needless rebuild

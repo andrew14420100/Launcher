@@ -294,7 +294,7 @@ namespace GimzzyLauncher.Porting
             // two ports whose engines would share a folder, or an update for a version that is not installed
             if (installed != null && manifest?.IsUpdate == true && manifest.Base != null)
             {
-                var target = installed.FirstOrDefault(p => p.Id == (manifest.Id ?? PortIdentity.IdOf(manifest.Name)));
+                var target = PortIdentity.Match(installed, manifest);
                 if (target == null) a.Conflicts.Add("aggiornamento per " + (manifest.Name ?? manifest.Id) + ", che non è installato");
                 else if (Semver.Compare(target.Version, manifest.Base) != 0) a.Conflicts.Add("aggiornamento per la versione " + manifest.Base + ", installata è la " + target.Version);
             }

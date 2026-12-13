@@ -120,6 +120,17 @@ namespace GimzzyLauncher.Porting
         static readonly Regex Version = new Regex(@"[-_ .]*v?\d+(\.\d+){0,3}.*$", RegexOptions.IgnoreCase);
         static readonly Regex Noise = new Regex(@"[-_ .]+(win(dows)?(64|32)?|x64|x86|amd64|full|release|portable|build|setup|pkg|package|port)$", RegexOptions.IgnoreCase);
 
+        // The installed port a manifest speaks of: ports are registered under IdOf(name), so a declared id such as
+        // "collaudo-alfa" is read the same way, then the name; null when none is installed.
+        public static PortEntry Match(IEnumerable<PortEntry> installed, PortManifest m)
+        {
+            if (m == null || installed == null) return null;
+            var list = installed as IList<PortEntry> ?? installed.ToList();
+            foreach (var id in new[] { m.Id, IdOf(m.Id), IdOf(m.Name) })
+                if (!string.IsNullOrEmpty(id) && list.FirstOrDefault(p => p.Id == id) is PortEntry e) return e;
+            return null;
+        }
+
         public static string IdOf(string name)
         {
             var id = Regex.Replace((name ?? "").ToLowerInvariant(), "[^a-z0-9]", "");
@@ -410,7 +421,7 @@ namespace GimzzyLauncher.Porting
             var (name, from) = PortIdentity.Of(plan);
             var m = analysis?.Manifest;
             if (!string.IsNullOrWhiteSpace(m?.Name)) { name = m.Name.Trim(); from = m.Path; }
-            if (asPortId == null && m != null && (m.Id != null || plan.IsUpdate)) asPortId = Find(m.Id ?? PortIdentity.IdOf(name))?.Id;
+            if (asPortId == null && m != null && (m.Id != null || plan.IsUpdate)) asPortId = (PortIdentity.Match(State.Ports, m) ?? Find(PortIdentity.IdOf(name) ?? ""))?.Id;
             var id = PortIdentity.IdOf(name) ?? "port";
             var prop = new PortProposal { Id = id, Name = name, NameSource = from };
             prop.Existing = asPortId != null ? Find(asPortId) : Find(id);

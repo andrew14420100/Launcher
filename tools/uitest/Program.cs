@@ -276,6 +276,17 @@ namespace UiTest
             return s;
         }
 
+        // the address the thread's own code starts at: Process.Threads gives the loader's common entry point (ntdll) for all
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr OpenThread(int access, bool inherit, int id);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("ntdll.dll")] static extern int NtQueryInformationThread(IntPtr thread, int cls, out IntPtr info, int size, IntPtr returned);
+        static long? StartAddress(int id)
+        {
+            var h = OpenThread(0x0040, false, id);   // THREAD_QUERY_INFORMATION
+            if (h == IntPtr.Zero) return null;
+            try { return NtQueryInformationThread(h, 9, out var a, IntPtr.Size, IntPtr.Zero) == 0 ? (long)a : (long?)null; }   // ThreadQuerySetWin32StartAddress
+            finally { CloseHandle(h); }
+        }
         static int UiThread()
         {
             var l = L.Seen.LastOrDefault(x => x.StartsWith("uitest ui thread "));
@@ -293,7 +304,7 @@ namespace UiTest
             {
                 try
                 {
-                    long a = (long)t.StartAddress;
+                    long a = StartAddress(t.Id) is long w && w != 0 ? w : (long)t.StartAddress;
                     var m = mods.FirstOrDefault(x => a >= x.from && a < x.to).name ?? "?";
                     r[t.Id] = (t.TotalProcessorTime.TotalMilliseconds, "thread " + t.Id + " (" + m + ")");
                 }

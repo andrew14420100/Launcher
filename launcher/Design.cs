@@ -355,6 +355,7 @@ namespace GimzzyLauncher
                 Data = Geometry.Parse("M 9,1.5 A 7.5,7.5 0 1 1 1.5,9"), RenderTransformOrigin = new Point(0.5, 0.5), VerticalAlignment = VerticalAlignment.Center };
             var rt = new RotateTransform(); arc.RenderTransform = rt;
             var a = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.9)) { RepeatBehavior = RepeatBehavior.Forever }; Timeline.SetDesiredFrameRate(a, 30);
+            if (UiTest) a.Name = "spinner_" + System.Text.RegularExpressions.Regex.Replace(text, "[^A-Za-z0-9]+", "_").Trim('_');
             // an endless clock keeps what it turns alive: it runs only while the spinner is on screen and the window is not minimised
             bool turning = false;
             Action sync = () =>

@@ -257,7 +257,7 @@ namespace GimzzyLauncher
             // readings only while the page is on screen: leaving it stops the timer, the counters and nvidia-smi
             if (page is FrameworkElement fe)
             {
-                fe.Loaded += (s, e) => { if (!timer.IsEnabled) { timer.Start(); smi?.Start(); Task.Run(() => live.Read()); } };
+                fe.Loaded += (s, e) => { if (!timer.IsEnabled && !Trial("perfpause")) { timer.Start(); smi?.Start(); Task.Run(() => live.Read()); } };
                 fe.Unloaded += (s, e) => { timer.Stop(); smi?.Dispose(); Task.Run(() => live.Dispose()); };
             }
             return page;

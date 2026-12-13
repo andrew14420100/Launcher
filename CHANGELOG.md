@@ -18,6 +18,9 @@ Correzioni emerse dal collaudo dopo la 2.0.0. Dettagli e limiti delle verifiche 
 - Quando GitHub limita le richieste, il controllo si ferma, indica l'ora in cui riprovare e non segna
   il controllo come eseguito. Il limite vale anche per i controlli successivi, manuali o automatici,
   finché GitHub non lo toglie: nessuna richiesta viene sprecata nel frattempo.
+- Un pacchetto UPDATE il cui `port.json` dichiara l'id con trattini o maiuscole (`collaudo-alfa`)
+  veniva rifiutato come «aggiornamento per un port che non è installato», anche con il port presente:
+  ora l'id dichiarato si confronta come quello registrato (`collaudoalfa`).
 
 ### Download e installazione
 - Un download interrotto riprende correttamente; se il server rifiuta la ripresa, ricomincia da capo
@@ -44,10 +47,12 @@ Correzioni emerse dal collaudo dopo la 2.0.0. Dettagli e limiti delle verifiche 
   leggero, 60 fotogrammi, letture di Prestazioni ogni 2 secondi, sfondo fermo sotto il mouse). Il design
   è lo stesso in tutti e tre.
 - *Prestazioni e hardware* legge l'uso della scheda video con una sola interrogazione al secondo, come
-  Gestione attività, invece di un contatore per ogni processo e motore della GPU: a riposo il
-  processore non viene più occupato dalla pagina stessa.
+  Gestione attività, invece di un contatore per ogni processo e motore della GPU, il cui costo cresceva
+  con il numero di processi aperti.
 - Le barre di Prestazioni si muovono senza ricalcolare l'impaginazione della pagina, e anelli e barre
   non ridisegnano nulla quando la lettura non cambia.
+- La barra animata della schermata iniziale si ferma anche quando la sua dissolvenza viene interrotta:
+  prima poteva restare in moto, invisibile, per tutta la sessione.
 - Dopo la chiusura del gioco l'indicatore «Effetti sospesi mentre giochi» non continua più ad animarsi
   di nascosto; con il launcher ridotto a icona si fermano le animazioni continue e le letture dal vivo,
   che riprendono quando la finestra torna sullo schermo.

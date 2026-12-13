@@ -61,6 +61,37 @@ namespace Launcher.Tests
             return r.Install(zip, sha, prop, null, null, () => false, null);
         }
 
+        // A port registers under its name made into an id ("collaudoalfa"); a manifest may declare the id with dashes.
+        // 2.0.0 compared the two as text and called the update "for a port that is not installed".
+        [Fact]
+        public void An_update_finds_its_port_when_the_manifest_id_has_dashes()
+        {
+            using (var f = new Fixture())
+            {
+                var r = Registry(f);
+                var full = f.Zip("Alfa-1.0.0-full.zip", new (string, object)[]
+                {
+                    ("A/bin/larp.exe", LarpLike("alfa")), ("A/bin/version.ini", "version = 1.0.0\n"), ("A/bin/dati.txt", "1.0.0"),
+                    ("A/port.json", @"{ ""schema"": 1, ""id"": ""collaudo-alfa"", ""name"": ""Collaudo Alfa"", ""version"": ""1.0.0"", ""type"": ""full"", ""contract"": ""larp"" }"),
+                });
+                var (p, _) = Import(r, full);
+                Assert.Equal("collaudoalfa", p.Id);
+
+                var upd = f.Zip("Alfa-1.1.0-update-from-1.0.0.zip", new (string, object)[]
+                {
+                    ("port.json", @"{ ""schema"": 1, ""id"": ""collaudo-alfa"", ""name"": ""Collaudo Alfa"", ""version"": ""1.1.0"", ""type"": ""update"", ""base"": ""1.0.0"" }"),
+                    ("bin/version.ini", "version = 1.1.0\n"), ("bin/dati.txt", "1.1.0"),
+                });
+                var (_, a) = r.Read(upd, Sha256Text.OfFile(upd), null);
+                Assert.DoesNotContain(a.Conflicts, c => c.Contains("non è installato"));
+                Assert.Same(p, r.UpdateTarget(a.Manifest, null));
+                var (p2, _) = Import(r, upd);
+                Assert.Same(p, p2);
+                Assert.Equal("1.1.0", p.Version);
+                Assert.Equal("1.1.0", File.ReadAllText(Path.Combine(r.BinOf(p), "dati.txt")));
+            }
+        }
+
         [Fact]
         public void The_built_in_catalog_names_the_families_and_matches_only_by_structure()
         {

@@ -105,7 +105,7 @@ namespace GimzzyLauncher
             else ((TextBlock)W.FindName("SplashLetter")).Text = Custom.SidebarName.Length > 0 ? Custom.SidebarName.Substring(0, 1).ToUpperInvariant() : "G";
             ((TextBlock)W.FindName("SplashName")).Text = Custom.LauncherName;
             sp.Visibility = Visibility.Visible; sp.Opacity = 1;
-            ((TranslateTransform)W.FindName("SplashBarShift")).BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-80, 220, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = RepeatBehavior.Forever });
+            ((TranslateTransform)W.FindName("SplashBarShift")).BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-80, 220, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = RepeatBehavior.Forever, Name = "splash" });
             var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
             var st = new ScaleTransform(1, 1); var box = (Border)W.FindName("SplashLogoBox"); box.RenderTransformOrigin = new Point(0.5, 0.5); box.RenderTransform = st;
             st.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.86, 1, TimeSpan.FromMilliseconds(700)) { EasingFunction = ease });
@@ -113,6 +113,10 @@ namespace GimzzyLauncher
             var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(450)) { BeginTime = TimeSpan.FromMilliseconds(1150), EasingFunction = ease };
             fade.Completed += (s, e) => HideSplash();
             sp.BeginAnimation(UIElement.OpacityProperty, fade);
+            // the endless bar must not outlive the splash: if the fade is replaced or its end never arrives, stop it anyway
+            var stop = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2400) };
+            stop.Tick += (s, e) => { stop.Stop(); if (sp.Visibility == Visibility.Visible) { Log.W("splash: fade did not end, hidden"); HideSplash(); } };
+            stop.Start();
         }
         void HideSplash()
         {
