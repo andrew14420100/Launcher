@@ -186,6 +186,25 @@ namespace GimzzyLauncher.Packaging
         }
     }
 
+    // A file written whole under another name, then put in place of the old one. ReplaceFile is refused by some drives
+    // (exFAT or FAT32 sticks, some network shares) and by a file an antivirus holds for a moment: then a plain copy over it.
+    public static class SafeWrite
+    {
+        public static void Commit(string tmp, string path)
+        {
+            if (!File.Exists(path)) { File.Move(tmp, path); return; }
+            for (int i = 0; ; i++)
+            {
+                try { File.Replace(tmp, path, null); return; }
+                catch (Exception e) when ((e is IOException || e is UnauthorizedAccessException || e is PlatformNotSupportedException) && i < 3)
+                {
+                    try { File.Copy(tmp, path, true); File.Delete(tmp); return; }
+                    catch (Exception) when (i < 2) { System.Threading.Thread.Sleep(150 * (i + 1)); }
+                }
+            }
+        }
+    }
+
     public static class SafeZip
     {
         public const int MaxEntries = 250000;

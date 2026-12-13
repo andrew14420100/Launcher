@@ -43,7 +43,6 @@ namespace GimzzyLauncher
         DateTime padRepeat;
         readonly Dictionary<IntPtr, ushort> hidPads = new Dictionary<IntPtr, ushort>();   // device, product id (0: not ours)
         PadFamily padFamily;
-        public event Action PadFamilyChanged;
 
         void SetupPad()
         {
@@ -60,7 +59,7 @@ namespace GimzzyLauncher
             }
             catch (Exception e) { Log.W("controller: lettura HID non disponibile (" + e.Message + ")"); }
             W.Activated += (s, e) => { padMissed = 0; sync(); };
-            W.Deactivated += (s, e) => padTimer.Stop();
+            W.Deactivated += (s, e) => { padTimer.Stop(); hidButtons = 0; };
             Run.StateChanged += () => W.Dispatcher.BeginInvoke(sync);
             sync();
         }
@@ -125,7 +124,8 @@ namespace GimzzyLauncher
         {
             if (f == padFamily) return;
             padFamily = f;
-            PadFamilyChanged?.Invoke();
+            // the shortcuts sheet open on screen names the buttons of the controller now in hand
+            if (dialog?.Tag as string == "keys") ShowKeys();
         }
 
         void PadTick()

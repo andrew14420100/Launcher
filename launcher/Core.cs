@@ -257,7 +257,7 @@ namespace GimzzyLauncher
             Directory.CreateDirectory(Path.GetDirectoryName(Path_));
             string tmp = Path_ + ".new";
             File.WriteAllLines(tmp, Lines, new UTF8Encoding(false));
-            if (File.Exists(Path_)) File.Replace(tmp, Path_, null); else File.Move(tmp, Path_);
+            SafeWrite.Commit(tmp, Path_);
         }
     }
 
@@ -524,7 +524,7 @@ namespace GimzzyLauncher
     {
         public string Cpu = "?", Os = "?"; public int Cores, Threads; public long Ram; public List<Gpu> Gpus = new List<Gpu>();
         public int ScreenW, ScreenH;
-        public Gpu Main => Gpus.OrderByDescending(g => g.Vendor == "NVIDIA" || g.Vendor == "AMD" ? 1 : 0).ThenByDescending(g => g.Vram).FirstOrDefault();
+        public Gpu Main => Gpus.OrderByDescending(g => GpuKinds.Rank(g.Vendor, g.Name, g.Vram)).ThenByDescending(g => g.Vram).FirstOrDefault();
 
         public static Hw Read()
         {
@@ -586,7 +586,7 @@ namespace GimzzyLauncher
                     string conn = id.Contains("{00001124") || id.Contains("BTH") ? "Bluetooth" : "USB";
                     string kind = null, name = null;
                     if (id.Contains("054C") && (id.Contains("0CE6") || id.Contains("0DF2"))) { kind = "dualsense"; name = id.Contains("0DF2") ? "DualSense Edge" : "DualSense (PS5)"; }
-                    else if (id.Contains("054C") && (id.Contains("05C4") || id.Contains("09CC"))) { kind = "ds4"; name = "DualShock 4 (PS4)"; }
+                    else if (id.Contains("054C") && (id.Contains("05C4") || id.Contains("09CC") || id.Contains("0BA0"))) { kind = "ds4"; name = "DualShock 4 (PS4)"; }
                     else if (id.Contains("VID_045E") || id.Contains("045E&PID") || id.Contains("VID&02045E")) { kind = "xbox"; name = "Controller Xbox"; }
                     if (kind == null) continue;
                     string keyId = kind + conn;
@@ -1042,7 +1042,7 @@ namespace GimzzyLauncher
             bool nvapi = File.Exists(Path.Combine(Environment.SystemDirectory, "nvapi64.dll"));
             if (vendor == "NVIDIA") r.Add(("Driver NVIDIA (nvapi64.dll)", nvapi, nvapi ? "installato" : "driver NVIDIA non trovato"));
             if (vendor == "AMD") r.Add(("Driver AMD", File.Exists(Path.Combine(Environment.SystemDirectory, "amdxc64.dll")) || File.Exists(Path.Combine(Environment.SystemDirectory, "atidxx64.dll")), "driver Adrenalin"));
-            r.Add(("Scheda video dedicata", vendor == "NVIDIA" || vendor == "AMD", main == null ? "nessuna rilevata" : main.Name + (vendor == "AMD" ? " - il motore è sviluppato su NVIDIA: su AMD funziona nei limiti del motore (FSR)" : "")));
+            r.Add(("Scheda video dedicata", main != null && GpuKinds.Discrete(main.Vendor, main.Name, main.Vram), main == null ? "nessuna rilevata" : main.Name + (vendor == "AMD" ? " - il motore è sviluppato su NVIDIA: su AMD funziona nei limiti del motore (FSR)" : "")));
             r.Add(("Memoria video ≥ 8 GB", main != null && main.Vram >= (7L << 30), main == null ? "?" : Util.Size(main.Vram) + (main.Vram < (7L << 30) ? " - usa un budget di streaming più basso" : "")));
             r.Add(("Memoria di sistema ≥ 16 GB", hw.Ram >= (15L << 30), Util.Size(hw.Ram)));
             return r;

@@ -94,7 +94,7 @@ namespace GimzzyLauncher.Porting
             var tmp = f + ".tmp";
             using (var s = System.IO.File.Create(tmp))
                 new DataContractJsonSerializer(typeof(List<string>)).WriteObject(s, repos.Select(Normalize).Where(x => x != null).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
-            if (System.IO.File.Exists(f)) System.IO.File.Replace(tmp, f, null); else System.IO.File.Move(tmp, f);
+            SafeWrite.Commit(tmp, f);
         }
 
         // The API answers lists; the files come from github.com and its storage hosts, the same ones the launcher's own update uses.
@@ -185,7 +185,7 @@ namespace GimzzyLauncher.Porting
                 var tmp = file + ".tmp";
                 using (var s = System.IO.File.Create(tmp))
                     new DataContractJsonSerializer(typeof(List<DownloadRecord>)).WriteObject(s, list);
-                if (System.IO.File.Exists(file)) System.IO.File.Replace(tmp, file, null); else System.IO.File.Move(tmp, file);
+                SafeWrite.Commit(tmp, file);
             }
         }
 

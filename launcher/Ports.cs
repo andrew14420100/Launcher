@@ -322,7 +322,7 @@ namespace GimzzyLauncher.Porting
             using (var s = File.Create(tmp))
             using (var w = JsonReaderWriterFactory.CreateJsonWriter(s, Encoding.UTF8, true, true, "  "))
                 new DataContractJsonSerializer(typeof(PortsState)).WriteObject(w, State);
-            if (File.Exists(File_)) File.Replace(tmp, File_, null); else File.Move(tmp, File_);
+            SafeWrite.Commit(tmp, File_);
         }
 
         // The package's own bin\ and every ports\<id>\bin\ are ports, listed or not; listed ports whose folder is gone are dropped.

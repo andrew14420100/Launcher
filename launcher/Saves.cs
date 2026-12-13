@@ -259,6 +259,18 @@ namespace GimzzyLauncher
             if (Directory.Exists(aside)) Directory.Delete(aside, true);
         }
 
+        // An import cut short between its two renames leaves the saves only in the ".prima-" folder beside: put back at start.
+        public static string RecoverSwap(string titleId)
+        {
+            var dst = Root(titleId); var parent = Path.GetDirectoryName(dst);
+            if (Directory.Exists(dst) || parent == null || !Directory.Exists(parent)) return null;
+            var aside = Directory.GetDirectories(parent, Path.GetFileName(dst) + ".prima-*").OrderByDescending(x => x, StringComparer.Ordinal).FirstOrDefault();
+            if (aside == null) return null;
+            Directory.Move(aside, dst);
+            Log.W("saves: interrupted import undone, " + aside + " back in place");
+            return "Un'importazione dei salvataggi era stata interrotta: i salvataggi di prima sono stati rimessi al loro posto.";
+        }
+
         public enum ImportMode { Replace, NewProfile }
         public static string Import(SaveSet set, string titleId, ImportMode mode, string profileName = null)
         {

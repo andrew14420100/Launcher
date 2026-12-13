@@ -51,15 +51,23 @@ namespace GimzzyLauncher
             if (reg.Active?.Id == id) return;
             if (Run.Running || Runner.EngineAlreadyRunning()) { Error("Gioco in esecuzione", "Chiudi il gioco prima di cambiare port."); Show(current); return; }
             var p = reg.Find(id); if (p == null) return;
-            BackupSavesBefore("prima del passaggio a " + p.Display);
-            try { reg.Activate(id); }
-            catch (Exception e) { Error("Port non selezionato", e.Message); return; }
-            Log.W("port chosen: " + p.Signature);
-            EnsureEngineSettings();
-            VerifySoon(p);
-            Toast(p.Display + " pronto per giocare", "ok");
-            Show(current);
+            if (pkgBusy || switching) { Toast("Attendi la fine dell'operazione in corso", "info"); return; }
+            // the copy of the saves can take a while with many slots: off the window's thread, and one switch at a time
+            switching = true;
+            Bg(() => { BackupSavesBefore("prima del passaggio a " + p.Display); return true; }, _ =>
+            {
+                switching = false;
+                if (Run.Running || Runner.EngineAlreadyRunning()) { Error("Gioco in esecuzione", "Chiudi il gioco prima di cambiare port."); return; }
+                try { reg.Activate(id); }
+                catch (Exception e) { Error("Port non selezionato", e.Message); return; }
+                Log.W("port chosen: " + p.Signature);
+                EnsureEngineSettings();
+                VerifySoon(p);
+                Toast(p.Display + " pronto per giocare", "ok");
+                Show(current);
+            }, e => { switching = false; Error("Port non selezionato", e.Message); });
         }
+        bool switching;
 
         // larp family: "<engine> --version" must answer. Other engines are verified by the first session that lasts.
         void VerifySoon(PortEntry p)

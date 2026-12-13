@@ -15,6 +15,31 @@ namespace GimzzyLauncher
         public bool Matches(Func<string, string> current) { return Settings.Count > 0 && Settings.All(s => current(s.key) == s.value); }
     }
 
+    // Which card does the work: a laptop has the processor's graphics beside its own card, a desktop may have an Intel Arc
+    // with an AMD processor. Names decide only between known families; memory decides the rest.
+    public static class GpuKinds
+    {
+        public static bool Discrete(string vendor, string name, long vram)
+        {
+            var n = name ?? "";
+            switch (vendor)
+            {
+                case "NVIDIA": return true;
+                // "Intel(R) Arc(TM) A770 Graphics", "Arc B580" are cards; "Intel(R) Arc(TM) Graphics" is a Core Ultra's own
+                case "Intel": return Regex.IsMatch(n, @"\bArc(\(TM\))?\s+[AB]\d{3}", RegexOptions.IgnoreCase);
+                // "Radeon RX 7800 XT", "Radeon Pro W7600", "Radeon VII" are cards; "Radeon(TM) Graphics", "780M", "Vega 8" are not
+                case "AMD":
+                    if (Regex.IsMatch(n, @"\bRX\s*\d|Radeon\s*(\(TM\)\s*)?(Pro|VII)\b", RegexOptions.IgnoreCase)) return true;
+                    if (Regex.IsMatch(n, @"Radeon\s*(\(TM\)\s*)?(Graphics|\d{3}M\b)|Vega\s*\d", RegexOptions.IgnoreCase)) return false;
+                    return vram >= (3L << 30);
+                default: return false;
+            }
+        }
+
+        // order: the card that does the work first
+        public static int Rank(string vendor, string name, long vram) => (Discrete(vendor, name, vram) ? 2 : 0) + (vendor == "NVIDIA" || vendor == "AMD" || vendor == "Intel" ? 1 : 0);
+    }
+
     public static class GraphicsProfiles
     {
         // declared(key) gives the values the engine accepts for that option, or null when it has no such option

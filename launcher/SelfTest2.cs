@@ -246,6 +246,14 @@ namespace GimzzyLauncher
             Ok(Saves.List().Count(x => x.Auto) == 2, "conservati solo gli ultimi backup automatici", Saves.List().Count(x => x.Auto) + " automatici, " + Saves.List().Count(x => !x.Auto) + " manuali");
             Saves.Set("backup_auto_keep", "10");
             Ok(!Saves.Busy(null), "nessun gioco in esecuzione rilevato");
+
+            // An import cut between its two renames: the saves are only in the ".prima-" folder, the next start puts them back.
+            var root = Saves.Root(T);
+            var aside = root + ".prima-20261213120000000";
+            Directory.Move(root, aside);
+            var told = Saves.RecoverSwap(T);
+            Ok(told != null && Directory.Exists(root) && !Directory.Exists(aside) && File.ReadAllText(player) == "partita vecchia" && Saves.RecoverSwap(T) == null,
+                "importazione interrotta: salvataggi rimessi al loro posto all'avvio");
         }
 
         static void FixTests(string testRoot)
