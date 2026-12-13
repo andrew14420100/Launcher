@@ -17,6 +17,7 @@ namespace UiTest
             using (var z = ZipFile.Open(file, ZipArchiveMode.Create))
             {
                 z.CreateEntryFromFile(engine, top + "/bin/larp.exe", CompressionLevel.Optimal);
+                Libraries(z, engine, top);
                 Add(z, top + "/bin/version.ini", "version = " + version + "\n");
                 Add(z, top + "/bin/collaudo.txt", name + " " + version + "\n");
                 Add(z, top + "/port.json", "{ \"schema\": 1, \"id\": \"" + id + "\", \"name\": \"" + name + "\", \"version\": \"" + version + "\", \"type\": \"full\", \"contract\": \"larp\" }\n");
@@ -47,6 +48,7 @@ namespace UiTest
             using (var z = ZipFile.Open(file, ZipArchiveMode.Create))
             {
                 z.CreateEntryFromFile(engine, top + "/bin/larp.exe", CompressionLevel.Optimal);
+                Libraries(z, engine, top);
                 Add(z, top + "/bin/version.ini", "version = " + version + "\n");
                 Add(z, top + "/port.json", "{ \"schema\": 1, \"id\": \"" + id + "\", \"name\": \"" + name + "\", \"version\": \"" + version + "\", \"type\": \"full\", \"contract\": \"larp\" }\n");
                 for (int f = 0; f < megabytes / 32; f++)
@@ -54,6 +56,13 @@ namespace UiTest
                         for (int i = 0; i < 32; i++) { rnd.NextBytes(buf); s.Write(buf, 0, buf.Length); }
             }
             return file;
+        }
+
+        // the libraries beside the engine (SDL3 and the others it loads): without them the launcher rightly asks before installing
+        static void Libraries(ZipArchive z, string engine, string top)
+        {
+            foreach (var dll in Directory.GetFiles(Path.GetDirectoryName(engine), "*.dll"))
+                z.CreateEntryFromFile(dll, top + "/bin/" + Path.GetFileName(dll), CompressionLevel.Optimal);
         }
 
         static void Add(ZipArchive z, string name, string text)

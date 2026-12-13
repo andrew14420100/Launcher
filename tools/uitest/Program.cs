@@ -72,7 +72,7 @@ namespace UiTest
 
     sealed class Sample
     {
-        public string When;
+        public string When, Work;
         public double WorkingMb, PrivateMb, CpuPct;
         public int Handles, Threads, Gdi, User;
     }
@@ -132,21 +132,29 @@ namespace UiTest
         // A Windows message box of the launcher (an error it could not show in its own window): its text goes into the
         // report as an error, and it is closed so the next scenarios are not blocked behind it.
         public static List<string> SystemBoxes = new List<string>();
+        // A file or folder chooser is closed with Annulla and counted in `choosers`; anything else is a message box.
+        public static int Choosers;
         public static void CloseSystemBoxes()
         {
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < 6; i++)
             {
                 var box = U.FileDialog();
                 if (box == null) return;
-                var text = string.Join(" ", box.FindAll(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.Text))
-                    .Cast<System.Windows.Automation.AutomationElement>().Select(t => t.Current.Name).Where(t => !string.IsNullOrWhiteSpace(t)));
-                SystemBoxes.Add(text);
-                Notes.Add("Finestra di messaggio di Windows: " + text);
-                var ok = box.FindAll(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.Button))
-                    .Cast<System.Windows.Automation.AutomationElement>().FirstOrDefault();
-                if (ok != null && ok.TryGetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern, out var p)) ((System.Windows.Automation.InvokePattern)p).Invoke();
-                else U.Keys("{ESC}");
-                Thread.Sleep(500);
+                Func<System.Windows.Automation.ControlType, List<System.Windows.Automation.AutomationElement>> all = t => box.FindAll(System.Windows.Automation.TreeScope.Descendants,
+                    new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, t)).Cast<System.Windows.Automation.AutomationElement>().ToList();
+                bool chooser = all(System.Windows.Automation.ControlType.Edit).Count > 0 || all(System.Windows.Automation.ControlType.Tree).Count > 0;
+                if (chooser) Choosers++;
+                else
+                {
+                    var text = string.Join(" ", all(System.Windows.Automation.ControlType.Text).Select(t => t.Current.Name).Where(t => !string.IsNullOrWhiteSpace(t)));
+                    SystemBoxes.Add(text);
+                    Notes.Add("Finestra di messaggio di Windows: " + text);
+                }
+                var buttons = all(System.Windows.Automation.ControlType.Button);
+                var cancel = buttons.FirstOrDefault(b => b.Current.AutomationId == "2") ?? (chooser ? null : buttons.FirstOrDefault());
+                if (cancel != null && cancel.TryGetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern, out var p)) ((System.Windows.Automation.InvokePattern)p).Invoke();
+                else { try { box.SetFocus(); } catch (Exception) { } System.Windows.Forms.SendKeys.SendWait("{ESC}"); }
+                Thread.Sleep(600);
             }
         }
 
@@ -236,6 +244,7 @@ namespace UiTest
         {
             var p = U.Proc; p.Refresh();
             double pct = 0;
+            L.Read(); int mark = L.Seen.Count;
             if (cpuSeconds > 0)
             {
                 var t0 = p.TotalProcessorTime; var c = Stopwatch.StartNew();
@@ -245,6 +254,9 @@ namespace UiTest
             }
             var s = new Sample { When = when, WorkingMb = p.WorkingSet64 / 1048576.0, PrivateMb = p.PrivateMemorySize64 / 1048576.0, CpuPct = pct,
                 Handles = p.HandleCount, Threads = p.Threads.Count, Gdi = GetGuiResources(p.Handle, 0), User = GetGuiResources(p.Handle, 1) };
+            L.Read();
+            var work = L.Seen.Skip(mark).Where(l => l.StartsWith("uitest bg ") || l.StartsWith("uitest build ")).Select(l => l.Substring(7)).ToList();
+            if (cpuSeconds > 0) s.Work = work.Count == 0 ? "nessun lavoro in corso" : string.Join(", ", work.Take(8)) + (work.Count > 8 ? " (+" + (work.Count - 8) + ")" : "");
             Samples.Add(s);
             return s;
         }
@@ -265,7 +277,8 @@ namespace UiTest
             foreach (var s in Samples)
                 sb.AppendLine("  " + s.When.PadRight(52) + s.WorkingMb.ToString("0.0").PadLeft(9) + " MB" + s.PrivateMb.ToString("0.0").PadLeft(7) + " MB" +
                     (s.CpuPct > 0 || s.When.Contains("inattivo") ? s.CpuPct.ToString("0.00").PadLeft(6) + "%" : "      -") +
-                    s.Handles.ToString().PadLeft(8) + s.Threads.ToString().PadLeft(8) + s.Gdi.ToString().PadLeft(5) + s.User.ToString().PadLeft(6));
+                    s.Handles.ToString().PadLeft(8) + s.Threads.ToString().PadLeft(8) + s.Gdi.ToString().PadLeft(5) + s.User.ToString().PadLeft(6) +
+                    (s.Work != null ? "\n      nel frattempo: " + s.Work : ""));
             sb.AppendLine();
             sb.AppendLine("Note");
             foreach (var n in Notes) sb.AppendLine("  " + n);

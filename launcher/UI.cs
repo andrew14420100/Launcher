@@ -192,7 +192,7 @@ namespace GimzzyLauncher
             // field being typed in and in one the user left to click elsewhere (a field the action itself emptied is empty in both)
             if (now.Count == texts.Count)
                 for (int i = 0; i < now.Count; i++)
-                    if (!now[i].IsReadOnly && string.IsNullOrEmpty(now[i].Text) && !string.IsNullOrEmpty(texts[i]) && (i == focused || Typed.TryGetValue(boxes[i], out _))) now[i].Text = texts[i];
+                    if (!now[i].IsReadOnly && string.IsNullOrEmpty(now[i].Text) && !string.IsNullOrEmpty(texts[i]) && (i == focused || Typed.TryGetValue(boxes[i], out _))) { now[i].Text = texts[i]; Mark(now[i]); }
             W.Dispatcher.BeginInvoke(new Action(() =>
             {
                 var views = Descendants(page).OfType<ScrollViewer>().ToList();
@@ -367,9 +367,11 @@ namespace GimzzyLauncher
             Grid.SetColumn(sp, 1); g.Children.Add(sp);
             return g;
         }
-        void Bg<TR>(Func<TR> work, Action<TR> done, Action<Exception> fail = null)
+        void Bg<TR>(Func<TR> work, Action<TR> done, Action<Exception> fail = null, [System.Runtime.CompilerServices.CallerMemberName] string caller = null)
         {
             if (indexing) return; // pages drawn only to index the settings search load nothing
+            // --uitest: each piece of background work with its length, so the CPU the tests measure can be put down to it
+            if (UiTest) { var inner = work; work = () => { var c = Stopwatch.StartNew(); try { return inner(); } finally { if (c.ElapsedMilliseconds >= 200) Log.W("uitest bg " + caller + " " + c.ElapsedMilliseconds + " ms"); } }; }
             Task.Run(work).ContinueWith(t =>
             {
                 if (t.IsFaulted) { var ex = t.Exception.GetBaseException(); Log.W("bg: " + ex); if (fail != null) fail(ex); else Error("Operazione non riuscita", ex.Message); }

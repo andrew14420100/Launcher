@@ -39,11 +39,27 @@ namespace GimzzyLauncher
             t.Start();
         }
 
+        // until when GitHub refuses this connection's requests, with the message it gave: shared by every check
+        static (DateTime? until, string why) ghLimit;
+        static bool GhLimited(out string why)
+        {
+            var l = ghLimit; why = l.why;
+            return l.until != null && DateTime.Now < l.until.Value;
+        }
+
         void CheckPortUpdates(bool auto, Action done = null)
         {
             var ports = P.Ports.State.Ports.Where(p => p.Release != null).ToList();
             if (ports.Count == 0) { if (!auto) Info("Nessun repository associato", "Associa il repository GitHub di un port (pulsante Repository… accanto al port) per ricevere i suoi aggiornamenti."); done?.Invoke(); return; }
             if (portUpdBusy) { done?.Invoke(); return; }
+            // GitHub's limit still in force: asking again would only push its end further away
+            if (GhLimited(out var still))
+            {
+                portUpd = ports.ToDictionary(p => p.Id, p => new PortUpdateCheck { Port = p, Repo = p.Release, Error = still });
+                Log.W("port updates: not asked, " + still);
+                if (current == "ports" || current == "updates") Show(current);
+                done?.Invoke(); return;
+            }
             portUpdBusy = true;
             var gpus = ports.ToDictionary(p => p.Id, GpuOf);
             Bg(() =>
@@ -63,7 +79,7 @@ namespace GimzzyLauncher
                     catch (Exception e)
                     {
                         res[p.Id] = new PortUpdateCheck { Port = p, Repo = p.Release, Error = e.Message };
-                        if (e is GimzzyLauncher.SelfUpdate.UpdateException ue && ue.Kind == GimzzyLauncher.SelfUpdate.UpdateProblem.Busy) limited = e.Message;
+                        if (e is GimzzyLauncher.SelfUpdate.UpdateException ue && ue.Kind == GimzzyLauncher.SelfUpdate.UpdateProblem.Busy) { limited = e.Message; ghLimit = (ue.Until, e.Message); }
                     }
                 }
                 return res;
@@ -272,8 +288,13 @@ namespace GimzzyLauncher
             var check = Btn(portUpdBusy ? "Controllo in corso…" : "Controlla aggiornamenti", () =>
             {
                 CheckPortUpdates(false);
-                if (sources.Count > 0)
-                    Bg(() => sources.ToDictionary(s => s, s => { try { return PortSources.Releases(s, false, CancellationToken.None).GetAwaiter().GetResult(); } catch { return new List<GhRelease>(); } }, StringComparer.OrdinalIgnoreCase),
+                if (sources.Count > 0 && !GhLimited(out _))
+                    Bg(() => sources.ToDictionary(s => s, s =>
+                    {
+                        try { return GhLimited(out _) ? new List<GhRelease>() : PortSources.Releases(s, false, CancellationToken.None).GetAwaiter().GetResult(); }
+                        catch (GimzzyLauncher.SelfUpdate.UpdateException ue) when (ue.Kind == GimzzyLauncher.SelfUpdate.UpdateProblem.Busy) { ghLimit = (ue.Until, ue.Message); return new List<GhRelease>(); }
+                        catch { return new List<GhRelease>(); }
+                    }, StringComparer.OrdinalIgnoreCase),
                         r => { releasesSeen = r; if (current == "ports") Show("ports"); }, e => { });
                 Show("ports");
             }, true);

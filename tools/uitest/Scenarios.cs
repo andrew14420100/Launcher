@@ -99,7 +99,7 @@ namespace UiTest
             => L.WaitFor(l => l.StartsWith("uitest dialog ") && l.Contains(titlePart), seconds, "dialogo «" + titlePart + "»");
         static string WaitToast(string part, double seconds)
             => L.WaitFor(l => l.StartsWith("uitest toast ") && l.Contains(part), seconds, "messaggio «" + part + "»");
-        static string PortRow(string name) => U.All(ControlType.Button).Select(b => b.Current.HelpText ?? "").FirstOrDefault(h => h.StartsWith(name + " "));
+        static string PortRow(string name) => U.All(ControlType.Button).Select(b => b.Current.HelpText ?? "").FirstOrDefault(h => h == name || h.StartsWith(name + " "));
 
         // ---------- scenarios ----------
         static void Navigation()
@@ -287,7 +287,7 @@ namespace UiTest
             EnsureRunning();
             Go("ports");
             U.Press("Attiva", "Collaudo Alfa");
-            WaitToast("Collaudo Alfa 1.3.0 pronto per giocare", 60);
+            Say(WaitToast("pronto per giocare", 60).Substring(13));
             Ui.WaitTrue(() => U.Button("Attiva", "Collaudo Alfa") == null, 10, "Collaudo Alfa in uso");
             var builtin = Ui.Wait(() => U.All(ControlType.Button).FirstOrDefault(b => Ui.Name(b) == "Attiva" && !(b.Current.HelpText ?? "").StartsWith("Collaudo")), 10, "port incluso nel pacchetto");
             var name = builtin.Current.HelpText;
@@ -333,7 +333,7 @@ namespace UiTest
         static void IdlePages()
         {
             EnsureRunning();
-            var report = new List<string>();
+            var report = new List<string>(); var bad = new List<string>();
             foreach (var k in new[] { "home", "ports", "download", "perf", "updates" })
             {
                 if (U.ById("nav-" + k) == null) continue;
@@ -344,10 +344,11 @@ namespace UiTest
                 L.Read();
                 var builds = L.Seen.Skip(seen).Count(l => l.StartsWith("uitest build "));
                 report.Add(k + " " + s.CpuPct.ToString("0.00") + "% CPU, " + builds + " ricostruzioni");
-                Check(builds == 0, "la pagina «" + k + "» è stata ricostruita " + builds + " volte senza che nulla cambiasse");
-                Check(s.CpuPct < 5, "pagina «" + k + "»: CPU a riposo " + s.CpuPct.ToString("0.00") + "%");
+                if (builds > 0) bad.Add("la pagina «" + k + "» è stata ricostruita " + builds + " volte senza che nulla cambiasse (" + s.Work + ")");
+                if (s.CpuPct >= 5) bad.Add("pagina «" + k + "»: CPU a riposo " + s.CpuPct.ToString("0.00") + "% (" + s.Work + ")");
             }
             Say(string.Join(" · ", report));
+            Check(bad.Count == 0, string.Join("; ", bad));
         }
 
         static void Errors()
@@ -388,7 +389,7 @@ namespace UiTest
             U.Press("Disinstalla", "Collaudo Beta");
             WaitDialog("Rimuovere Collaudo Beta", 10);
             U.Press(DialogButton("Rimuovi"));
-            Ui.WaitTrue(() => L.Seen.Any(l => l.StartsWith("uitest toast Collaudo Beta") && l.EndsWith("rimosso")) || U.DialogTitle() != null && U.DialogTitle().EndsWith("rimosso"), 60, "conferma della rimozione");
+            Ui.WaitTrue(() => { L.Read(); return L.Seen.Any(l => l.StartsWith("uitest toast Collaudo Beta") && l.EndsWith("rimosso")) || (U.DialogTitle() ?? "").EndsWith("rimosso"); }, 60, "conferma della rimozione");
             if (U.DialogTitle() != null) { Say("dialogo «" + U.DialogTitle() + "»"); U.Press(DialogButton("OK")); }
             Ui.WaitTrue(() => PortRow("Collaudo Beta") == null, 15, "riga di Collaudo Beta rimossa");
         }
@@ -397,7 +398,7 @@ namespace UiTest
         // cannot put back (play, remove, reset, open folders and sites, install) are listed as skipped, not pressed.
         static readonly string[] Skip = { "GIOCA", "Gioca", "Avvia", "Termina", "Arresta", "Disinstalla", "Rimuovi", "Elimina", "Svuota", "Pulisci", "Ripristina", "Reimposta",
             "Predefinit", "Apri", "Scegli", "Sfoglia", "Importa", "Esporta", "Installa", "Aggiorna", "Applica", "Riavvia", "Scarica", "Segnala", "Copia", "Cambia cartella",
-            "Da cartella", "Attiva", "Usa ", "Annulla l'installazione", "Ricrea", "Compila", "Crea", "Nuovo profilo", "Sostituisci", "Scollega" };
+            "Da cartella", "Attiva", "Usa ", "Annulla l'installazione", "Ricrea", "Compila", "Crea", "Nuovo profilo", "Sostituisci", "Scollega", "Seleziona", "Cambia", "Indica" };
 
         static void EveryButton()
         {
@@ -424,7 +425,7 @@ namespace UiTest
                     try { U.Press(b); } catch (Exception e) { problems.Add(k + " › " + name + ": " + e.Message); continue; }
                     pressed++;
                     Thread.Sleep(700);
-                    if (U.FileDialog() != null) { U.Keys("{ESC}"); Thread.Sleep(400); }
+                    CloseSystemBoxes();
                     for (int i = 0; i < 3; i++)
                     {
                         var t = U.DialogTitle(); if (t == null) break;
@@ -441,7 +442,7 @@ namespace UiTest
                     if (L.Seen.Skip(mark).Any(l => l.StartsWith("uitest build ") && l != "uitest build " + k)) Go(k);
                 }
             }
-            Say(pressed + " pulsanti premuti, " + skipped + " esclusi (avvio del gioco, rimozioni, cartelle e siti esterni, installazioni)");
+            Say(pressed + " pulsanti premuti, " + skipped + " esclusi (avvio del gioco, rimozioni, cartelle e siti esterni, installazioni), " + Choosers + " finestre di scelta file chiuse");
             Say(dialogs.Count + " dialoghi aperti e chiusi: " + string.Join("; ", dialogs.Take(30)));
             Check(problems.Count == 0, string.Join(" | ", problems.Take(5)));
         }

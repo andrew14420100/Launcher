@@ -101,6 +101,7 @@ namespace GimzzyLauncher.SelfUpdate
     public class UpdateException : Exception
     {
         public readonly UpdateProblem Kind;
+        public DateTime? Until;   // Busy: when GitHub lifts its limit
         public UpdateException(UpdateProblem kind, string message, Exception inner = null) : base(message, inner) { Kind = kind; }
     }
 
@@ -294,7 +295,8 @@ namespace GimzzyLauncher.SelfUpdate
             else if (res.Headers.RetryAfter?.Delta is TimeSpan d) until = DateTime.Now + d;
             if (code == 403 && Header("X-RateLimit-Remaining") != "0" && res.Headers.RetryAfter == null) return;
             throw new UpdateException(UpdateProblem.Busy, "GitHub ha raggiunto il limite di richieste per questa connessione" +
-                (until != null ? ": riprova dopo le " + until.Value.ToString("HH:mm") + "." : ": riprova tra un'ora.") + " Non è stato scaricato nulla.");
+                (until != null ? ": riprova dopo le " + until.Value.ToString("HH:mm") + "." : ": riprova tra un'ora.") + " Non è stato scaricato nulla.")
+                { Until = until ?? DateTime.Now.AddHours(1) };
         }
 
         async Task WhilePaused(CancellationToken ct) { while (Paused()) await Task.Delay(1000, ct).ConfigureAwait(false); }
