@@ -307,11 +307,12 @@ namespace GimzzyLauncher
         {
             var sp = new StackPanel { Orientation = Orientation.Horizontal };
             var text = new TextBlock { Text = "—", FontSize = 13, Foreground = Ink2, MinWidth = 64, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-            var track = new Border { Width = 180, Height = 8, CornerRadius = new CornerRadius(4), Background = TrackBrush, VerticalAlignment = VerticalAlignment.Center };
-            // the fill is always full width and shown through a rounded clip: moving the clip redraws the bar alone, where
-            // animating the width would lay the page out again on every frame
-            var clip = new RectangleGeometry(new Rect(0, 0, 0, 8), 4, 4);
-            var fill = new Border { Width = 180, CornerRadius = new CornerRadius(4), Background = BarBrush, HorizontalAlignment = HorizontalAlignment.Left, Clip = clip };
+            // the fill is a full-width rounded bar sliding in from the left under the track's rounded clip: a transform only
+            // redraws, where animating its width or its clip (InvalidateVisual) would lay the page out again on every frame
+            var track = new Border { Width = 180, Height = 8, CornerRadius = new CornerRadius(4), Background = TrackBrush, VerticalAlignment = VerticalAlignment.Center,
+                Clip = new RectangleGeometry(new Rect(0, 0, 180, 8), 4, 4) };
+            var shift = new TranslateTransform(-180, 0);
+            var fill = new Border { Width = 180, CornerRadius = new CornerRadius(4), Background = BarBrush, HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = shift };
             track.Child = fill;
             sp.Children.Add(text); sp.Children.Add(track);
             double shown = 0;
@@ -321,9 +322,8 @@ namespace GimzzyLauncher
                 double w = double.IsNaN(v) ? 0 : 180 * Math.Min(1, Math.Max(0, v));
                 if (Math.Abs(w - shown) < .5) return;   // the same reading: nothing moves, nothing is drawn
                 shown = w;
-                var to = new Rect(0, 0, w, 8);
-                if (Motion.Still) { clip.BeginAnimation(RectangleGeometry.RectProperty, null); clip.Rect = to; }
-                else clip.BeginAnimation(RectangleGeometry.RectProperty, new RectAnimation(to, Motion.Ms(400)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                if (Motion.Still) { shift.BeginAnimation(TranslateTransform.XProperty, null); shift.X = w - 180; }
+                else shift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(w - 180, Motion.Ms(400)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
             };
             return (sp, set);
         }
