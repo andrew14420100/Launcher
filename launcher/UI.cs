@@ -150,12 +150,102 @@ namespace GimzzyLauncher
 
         // ---------- navigation ----------
         bool closeAnyway;
+        // Building a page is the expensive part of changing section (every card, every glass surface, the
+        // masonry measure), and it used to run inside the click: the rail, the title and the button itself
+        // could not even repaint until the new page existed, so a click felt ignored and then the section
+        // jumped. Now the chrome answers at once and the build is queued behind input and rendering
+        // (DispatcherPriority.Background): the page on screen stays until the new one is ready, and clicking
+        // through several sections builds only the last one asked for. A page built moments ago is kept and
+        // shown again as it was (see the cache below), which makes going back and forth immediate.
+        int navGen; string pendingKey;               // the section being built in the background, if any
+        string shownKey; UIElement shownPage;        // what is actually in the host (current moves first)
+        DateTime shownAt; string shownStamp; bool shownOk;
+        // Pages kept for a quick return: at most a handful, only for half a minute from when they were
+        // built, and only while nothing they show can have changed. The stamp covers the state a page
+        // reads at build time (active port, game state, an install/fix/check running, a pending update);
+        // anything that announces a change by refreshing the page on screen (Show(current), Refresh,
+        // Rebuild) empties the cache, because the change may concern another section too. The live pages
+        // are never kept: Prestazioni and Download start and stop (and dispose) their readings with
+        // Loaded/Unloaded, and Shader e cache owns the liveTimer that Show stops.
+        static readonly HashSet<string> NeverCached = new HashSet<string> { "perf", "download", "cache", "search" };
+        readonly Dictionary<string, (UIElement page, DateTime builtAt, string stamp, double w, double h)> pageCache =
+            new Dictionary<string, (UIElement, DateTime, string, double, double)>();
+        readonly List<string> cacheOrder = new List<string>();   // oldest first
+        string StateStamp()
+        {
+            try { return string.Join("|", P.Port?.Id, Run.State, pkgBusy, luBusy, fixBusy, portUpdBusy, PendingUpdate != null, Game != null && Game.Ok); }
+            catch { return "?"; }
+        }
+        bool TryCached(string key, out (UIElement page, DateTime builtAt, string stamp, double w, double h) hit)
+        {
+            hit = default;
+            if (NeverCached.Contains(key) || !pageCache.TryGetValue(key, out hit)) return false;
+            pageCache.Remove(key); cacheOrder.Remove(key);
+            // half a minute from the build (not from the last showing, so two sections cannot keep each
+            // other fresh for ever), same state, and a window size the page was laid out for
+            return DateTime.Now - hit.builtAt < TimeSpan.FromSeconds(30) && hit.stamp == StateStamp()
+                && Math.Abs(pageHost.ActualWidth - hit.w) <= 40 && Math.Abs(pageHost.ActualHeight - hit.h) <= 60;
+        }
+        void CacheShown()
+        {
+            if (shownKey == null || !shownOk || NeverCached.Contains(shownKey)) return;
+            if (pageHost.Children.Count == 0 || !ReferenceEquals(pageHost.Children[0], shownPage)) return;   // search results took its place
+            if (DateTime.Now - shownAt >= TimeSpan.FromSeconds(30) || shownStamp != StateStamp()) return;
+            pageCache[shownKey] = (shownPage, shownAt, shownStamp, pageHost.ActualWidth, pageHost.ActualHeight);
+            cacheOrder.Remove(shownKey); cacheOrder.Add(shownKey);
+            while (cacheOrder.Count > 5) { pageCache.Remove(cacheOrder[0]); cacheOrder.RemoveAt(0); }
+        }
+        void SwapPage(string key, UIElement page, DateTime builtAt, string stamp, bool ok, bool entrance, bool world, bool cacheOld)
+        {
+            // only a plain change of section keeps the page being left: a refresh or a rebuild means
+            // something changed, and the page on screen is exactly the one that may be out of date
+            if (cacheOld && key != shownKey) CacheShown();
+            pageHost.Children.Clear(); pageHost.Children.Add(page);
+            shownKey = key; shownPage = page; shownAt = builtAt; shownStamp = stamp; shownOk = ok;
+            if (world) ApplyWorld(key, true);
+            // a kept page may still carry the tail of its last entrance: start from rest either way
+            page.BeginAnimation(UIElement.OpacityProperty, null); page.Opacity = 1;
+            if (page.RenderTransform is TranslateTransform old) { old.BeginAnimation(TranslateTransform.YProperty, null); old.Y = 0; }
+            // The entrance animates the whole glass page (opacity and a slide): on a liquid-glass window
+            // with a real graphics card that is the design, and it stays. In Risparmio, with light or
+            // opaque glass, or when Windows draws in software, every frame of it repaints every blurred
+            // surface, so the page simply appears; reduced motion keeps a short fade, as everywhere else.
+            bool cheap = Eco || Material != "liquido" || (RenderCapability.Tier >> 16) < 2;
+            if (!entrance || cheap || Motion.Still || !Cfg.Flag("animations", true)) return;
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            if (!Motion.Full) { page.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, Motion.Ms(140)) { EasingFunction = ease }); return; }
+            page.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+            var tt = new TranslateTransform(); page.RenderTransform = tt;
+            tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(280)) { EasingFunction = ease });
+        }
+        void BuildAndSwap(string key, bool entrance, bool world, bool keepOldOnError, bool cacheOld)
+        {
+            liveTimer?.Stop();   // before the build: the new page may start its own
+            UIElement page; bool ok = true;
+            try { page = Build(key); }
+            catch (Exception e)
+            {
+                Log.W("page " + key + ": " + e);
+                if (keepOldOnError) return;
+                ok = false; page = PageOf("Errore", "La sezione non è stata caricata.", Card(T(e.Message, "Body")));
+            }
+            SwapPage(key, page, DateTime.Now, StateStamp(), ok, entrance, world, cacheOld);
+        }
         public void Show(string key)
         {
             if (key == "search") { RunSearch(); return; }
             // the page already on screen, shown again because something changed (a check finished, a port was verified):
             // redrawn in place, where the user had scrolled to and with what they were typing, without the entrance
-            if (key == current && pageHost.Children.Count > 0) { Refresh(); return; }
+            if (key == current && pageHost.Children.Count > 0)
+            {
+                if (pendingKey == key)
+                {
+                    // the change arrived before the section itself: build it fresh, now, and keep nothing
+                    navGen++; pendingKey = null; pageCache.Clear(); cacheOrder.Clear();
+                    BuildAndSwap(key, false, true, false, false); return;
+                }
+                Refresh(); return;
+            }
             ((Border)W.FindName("NotesPanel")).Visibility = Visibility.Collapsed;
             Remember(current, key);
             current = key;
@@ -164,19 +254,23 @@ namespace GimzzyLauncher
             var grp = Pages.First(p => p.key == RailKey(key)).group;
             SetTopTitle(key == "home" ? null : label, grp == null ? null : grp.Substring(0, 1) + grp.Substring(1).ToLowerInvariant());
             RailFootFor(key); FitChrome();
-            liveTimer?.Stop();
-            UIElement page;
-            try { page = Build(key); }
-            catch (Exception e) { Log.W("page " + key + ": " + e); page = PageOf("Errore", "La sezione non è stata caricata.", Card(T(e.Message, "Body"))); }
-            pageHost.Children.Clear(); pageHost.Children.Add(page);
-            ApplyWorld(key, true);
-            if (Cfg.Flag("animations", true))
+            if (TryCached(key, out var hit))
             {
-                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-                page.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
-                var tt = new TranslateTransform(); page.RenderTransform = tt;
-                tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(280)) { EasingFunction = ease });
+                navGen++; pendingKey = null; liveTimer?.Stop();
+                Log.W("page " + key + " from cache (" + (DateTime.Now - hit.builtAt).TotalSeconds.ToString("0") + " s old)");
+                SwapPage(key, hit.page, hit.builtAt, hit.stamp, true, true, true, true);
+                if (UiTest) Log.W("uitest build " + key);   // the collaudo waits for this line on every navigation
+                return;
             }
+            int gen = ++navGen;
+            if (pageHost.Children.Count == 0) { BuildAndSwap(key, true, true, false, true); return; }   // the first page: nothing to keep on screen meanwhile
+            pendingKey = key;
+            W.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (gen != navGen || current != key) return;   // a newer section was asked for (or search took over)
+                pendingKey = null;
+                BuildAndSwap(key, true, true, false, true);
+            }));
         }
         // the fields the user has typed in (keys or paste), so a refresh keeps only their text, never a value set by the page
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextBox, object> Typed = new System.Runtime.CompilerServices.ConditionalWeakTable<TextBox, object>();
@@ -191,6 +285,9 @@ namespace GimzzyLauncher
         static void Mark(object s) { if (s is TextBox t && !Typed.TryGetValue(t, out _)) Typed.Add(t, null); }
         void Refresh()
         {
+            // something changed: no kept page can be trusted to show it, whichever section it concerns
+            pageCache.Clear(); cacheOrder.Clear();
+            if (pendingKey != null || shownKey != current) { navGen++; pendingKey = null; BuildAndSwap(current, false, true, false, false); return; }
             var old = pageHost.Children[0];
             var scroll = Descendants(old).OfType<ScrollViewer>().Select(v => (v.VerticalOffset, v.HorizontalOffset)).ToList();
             var boxes = Descendants(old).OfType<TextBox>().ToList();
@@ -218,9 +315,8 @@ namespace GimzzyLauncher
         void Rebuild()
         {
             if (current == null || current == "search") return;
-            UIElement page;
-            try { page = Build(current); } catch (Exception e) { Log.W("page " + current + ": " + e); return; }
-            pageHost.Children.Clear(); pageHost.Children.Add(page);
+            navGen++; pendingKey = null; pageCache.Clear(); cacheOrder.Clear();
+            BuildAndSwap(current, false, false, true, false);
         }
         // --uitest: the elements with an animation running, written when the set changes, so the CPU the tests measure at
         // rest can be put down to what keeps the window redrawing
@@ -303,26 +399,32 @@ namespace GimzzyLauncher
         internal static bool Trial(string what) => UiTest && Array.IndexOf(fxTrial, what) >= 0;
         UIElement Build(string key)
         {
-            if (UiTest && !indexing) Log.W("uitest build " + key);
+            var clock = Stopwatch.StartNew();
+            UIElement page;
             switch (key)
             {
-                case "home": return HomePage();
-                case "play": return PlayPage();
-                case "graphics": return GraphicsPage();
-                case "input": return InputPage();
-                case "files": return FilesPage();
-                case "cache": return CachePage();
-                case "updates": return UpdatesPage();
-                case "diag": return DiagPage();
-                case "perf": return PerfPage();
-                case "download": return DownloadPage();
-                case "ports": return PortsPage();
-                case "saves": return SavesPage();
-                case "fixes": return FixPage();
-                case "custom": return CustomPage();
-                case "about": return AboutPage();
-                default: return GeneralPage();
+                case "home": page = HomePage(); break;
+                case "play": page = PlayPage(); break;
+                case "graphics": page = GraphicsPage(); break;
+                case "input": page = InputPage(); break;
+                case "files": page = FilesPage(); break;
+                case "cache": page = CachePage(); break;
+                case "updates": page = UpdatesPage(); break;
+                case "diag": page = DiagPage(); break;
+                case "perf": page = PerfPage(); break;
+                case "download": page = DownloadPage(); break;
+                case "ports": page = PortsPage(); break;
+                case "saves": page = SavesPage(); break;
+                case "fixes": page = FixPage(); break;
+                case "custom": page = CustomPage(); break;
+                case "about": page = AboutPage(); break;
+                default: page = GeneralPage(); break;
             }
+            // after the build, not before: the collaudo waits for this line to know the page is there
+            if (UiTest && !indexing) Log.W("uitest build " + key);
+            // how long a section takes to build, so a slow change of section can be read in the log
+            if (!indexing && clock.ElapsedMilliseconds >= 40) Log.W("page " + key + " built in " + clock.ElapsedMilliseconds + " ms");
+            return page;
         }
 
         // ---------- building blocks ----------
@@ -504,8 +606,20 @@ namespace GimzzyLauncher
             if (dialog == null) return;
             var d = dialog; dialog = null;
             ((UIElement)W.FindName("Layout")).Effect = null;
-            if (Cfg.Flag("animations", true)) { var a = new DoubleAnimation(0, TimeSpan.FromMilliseconds(120)); a.Completed += (s, e) => rootGrid.Children.Remove(d); d.IsHitTestVisible = false; d.BeginAnimation(UIElement.OpacityProperty, a); }
-            else rootGrid.Children.Remove(d);
+            // a closing dialog must not answer any more, mouse or automation: its buttons go dead at once,
+            // even while the card is still fading out over the page
+            d.IsHitTestVisible = false; d.IsEnabled = false;
+            if (!Cfg.Flag("animations", true)) { rootGrid.Children.Remove(d); return; }
+            // the fade removes the overlay when it completes; a timer removes it anyway if the animation
+            // clock is starved under load, so a closed dialog never lingers invisibly in the tree
+            var gone = false;
+            void Remove() { if (!gone) { gone = true; rootGrid.Children.Remove(d); } }
+            var a = new DoubleAnimation(0, TimeSpan.FromMilliseconds(120));
+            a.Completed += (s, e) => Remove();
+            d.BeginAnimation(UIElement.OpacityProperty, a);
+            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            t.Tick += (s, e) => { t.Stop(); Remove(); };
+            t.Start();
         }
         public void Error(string title, string text) { Ask(title, text, ("OK", true, null)); }
         public void Info(string title, string text) { Ask(title, text, ("OK", true, null)); }
@@ -836,8 +950,28 @@ namespace GimzzyLauncher
             refresh();
             var detected = Card("Controller rilevati", null, pads, Buttons(Btn("Aggiorna", refresh, false, "")));
 
+            // The fix states come from reading the whole engine program (EngineReport): the first read
+            // takes seconds, so it runs in the background and fills the hero and this card when it lands.
+            // Building the page itself must stay immediate, also the very first time it is opened.
+            var fixBox = new StackPanel(); fixBox.Children.Add(T("Lettura dello stato nel motore…", "Muted"));
+            Bg(() => EngineReport(), rep =>
+            {
+                hero.report(rep);
+                fixBox.Children.Clear();
+                foreach (var r in rep.Where(r => r.Def.Group == "Controller" || r.Def.Group == "Mouse"))
+                {
+                    bool present = r.State == GimzzyFix.FixState.Applied || r.State == GimzzyFix.FixState.Integrated;
+                    bool off = present && r.Def.HasSwitch && SwitchUsable(r) && !FixSwitches.On(Cfg, r.Def.Id);
+                    fixBox.Children.Add(Check(present && !off, r.Def.Name + (off ? " (disattivata)" : present ? "" : " · " + GimzzyFix.FixText.It(r.State)), r.Def.Desc, !present || off));
+                }
+            }, ex =>
+            {
+                hero.report(null);
+                fixBox.Children.Clear();
+                fixBox.Children.Add(Check(false, "Stato dei fix non leggibile", ex.Message, true));
+            });
             var mods = Card("Modifiche ai controlli", "Stato reale nel motore installato; si attivano e disattivano in Fix e miglioramenti.",
-                FixStates("Controller", "Mouse"),
+                fixBox,
                 RuntimePadSupport(),
                 Buttons(Btn("Fix e miglioramenti", () => Show("fixes"), false, "\ue90f")));
 

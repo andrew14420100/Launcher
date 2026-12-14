@@ -87,6 +87,7 @@ Facoltativo, nella cartella principale dello ZIP o in `bin\` (al massimo due liv
   "dependencies": ["SDL3.dll"],
   "env": ["MIOPORT_SHADER_DIR={port_dir}\\shaders"],
   "changelog": "Novità della 1.2.0…",
+  "repository": "autore/mio-port",
   "homepage": "https://github.com/autore/mio-port"
 }
 ```
@@ -108,6 +109,15 @@ Pacchetto di aggiornamento incrementale (solo i file cambiati):
 | `delete` | percorsi relativi a `bin\`, mai fuori; il motore non può essere eliminato |
 
 La versione del manifest prevale su quella scritta nel nome del file o della cartella.
+
+Il repository da cui arrivano gli aggiornamenti si dichiara con `repository` (accettati anche `repo`,
+`github`, `updates`, oppure `homepage` se è un indirizzo github.com), come `autore/nome` o come indirizzo
+github.com. Se è valido, all'installazione il port viene collegato a quel repository in modo permanente:
+da lì in poi le nuove versioni si leggono dalle sue release GitHub e in *Gestione port* compare il
+pulsante *Aggiorna*, senza ZIP da inserire a mano. Un valore che non nomina un repository viene ignorato
+e non blocca il pacchetto; un'associazione già fatta dall'utente non viene mai sostituita da quella
+dichiarata da un pacchetto successivo. Se il pacchetto non dichiara nessun repository, l'utente può
+scriverlo una volta sola nell'anteprima di importazione o con *Collega GitHub…* in *Gestione port*.
 
 ## Profili: riconoscere un port nuovo
 
@@ -191,11 +201,14 @@ consenso il port si installa ma non si avvia. In Gestione port: *Autorizza…*, 
 
 ## Download dalle release GitHub
 
-- Ogni port installato può essere associato al proprio repository (pulsante *Repository…* nella scheda
-  *Aggiornamenti dei port*), anche se è arrivato da uno ZIP o da una cartella. L'associazione resta nel
-  registro dei port (`UserData\ports.json`: `release`, `releaseTag`, `channel`, `gpuVariant`) e non
-  richiede modifiche al launcher per repository nuovi. Il repository indicato in `homepage` di `port.json`
-  viene proposto, mai associato da solo.
+- Ogni port è collegato al repository che il suo pacchetto dichiara in `port.json` (`repository`, `repo`,
+  `github`, `updates` o `homepage` github.com): l'associazione avviene da sola all'installazione, anche se
+  il port è arrivato da uno ZIP o da una cartella, e subito dopo il launcher controlla se c'è già un
+  aggiornamento. Se il pacchetto non dichiara nessun repository, l'utente lo scrive una volta sola
+  nell'anteprima di importazione o con *Collega GitHub…* nella scheda *Aggiornamenti dei port* (per un
+  port che lo dichiara ma non è ancora collegato c'è il collegamento in un clic); anche in quel caso il
+  controllo parte subito. L'associazione resta nel registro dei port (`UserData\ports.json`: `release`,
+  `releaseTag`, `channel`, `gpuVariant`) e non richiede modifiche al launcher per repository nuovi.
 - Solo file `.zip` di release pubblicate (mai bozze), scaricati da github.com. Le pre-release si leggono
   solo per i port impostati su *Anche prerelease*.
 - *Controlla aggiornamenti* legge i repository di tutti i port associati e confronta la release installata

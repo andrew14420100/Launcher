@@ -67,13 +67,17 @@ namespace GimzzyLauncher.Porting
         [DataMember] public string ProfileId;       // the catalog profile its structure matched, if any
         [DataMember] public string Family;
         [DataMember] public string FamilySource;
-        [DataMember] public string Provenance;      // ufficiale | pubblicato | sconosciuta, for the ZIP it came from
+        [DataMember] public string Provenance;      // ufficiale | pubblicato | locale | sconosciuta, for the ZIP it came from
         [DataMember] public string ProvenanceNote;
         [DataMember] public string Arch;
         [DataMember] public string Kind;            // full | update: how the version in place arrived
         [DataMember] public List<string> Env;       // NAME=value the profile or the package's manifest asks for
         [DataMember] public string Release;         // owner/repo on GitHub it was imported from, to look for updates
         [DataMember] public string Homepage;
+        // EmitDefaultValue false: a register written before this field existed must come back unchanged when the
+        // launcher rewrites it over an older profile (no "UpdateRepo": null appearing in the user's ports.json);
+        // a declared repository is written and read back as before.
+        [DataMember(EmitDefaultValue = false)] public string UpdateRepo;   // repository the package declares for its updates, when it declares one
         [DataMember] public RuntimeSpec Runtime;        // from the profile or the package's manifest
         [DataMember] public string RuntimeConsent;      // fingerprint of the runtime description the user allowed
         [DataMember] public string SaveFormat;          // ports with the same format may share saves
@@ -82,7 +86,8 @@ namespace GimzzyLauncher.Porting
         [DataMember] public string Channel;             // null: stable releases only; "prerelease": pre-releases too
         [DataMember] public string GpuVariant;          // null: this PC's card; nvidia | amd | intel | generic
         public bool Builtin => Root == ".";
-        public string Display => Name + (string.IsNullOrEmpty(Version) ? "" : " " + Version);
+        // No version declared is shown as no version, never as a made-up one ("0.0.0", "sconosciuta").
+        public string Display => Name + (string.IsNullOrEmpty(Version) || Version == "0.0.0" || Version == "sconosciuta" || Version == "?" ? "" : " " + Version);
         // Settings written for one engine are not left to another: a different port or version is a different signature.
         // The program alone changing (GIMZZY's fixes rebuild it, the chosen icons are written into it) keeps the settings.
         public string Signature => Id + "|" + Regex.Replace(Version ?? "?", @"\+.*$", "");
@@ -481,6 +486,7 @@ namespace GimzzyLauncher.Porting
                         p.Delete.AddRange(a.Manifest.Delete);
                         ApplyManifestVersion(p, a.Manifest);   // safety net, with the same normalization as the preview
                     }
+                    ApplyPeVersion(p, a);   // the preview's last-resort version, so install and preview agree
                     if (p.IsUpdate && p.Version == null) return "L'aggiornamento non dichiara la versione a cui porta il port (version.ini o port.json): non viene applicato, per non confondere la versione installata.";
                     if (p.IsUpdate && p.Delete.Any(d => d.Equals(p.EngineName, StringComparison.OrdinalIgnoreCase))) return "L'aggiornamento chiede di eliminare il programma del motore: rifiutato.";
                     return null;
@@ -502,12 +508,21 @@ namespace GimzzyLauncher.Porting
             entry.Kind = plan.IsUpdate ? "update" : "full";
             if (a != null)
             {
-                entry.Provenance = a.Provenance == Provenance.Official ? "ufficiale" : a.Provenance == Provenance.Published ? "pubblicato" : "sconosciuta";
+                // A package that arrived from a GitHub release is never stored as a local import, whatever
+                // the analysis guessed from where the file was sitting.
+                entry.Provenance = a.Provenance == Provenance.Official ? "ufficiale"
+                    : a.Provenance == Provenance.Published ? "pubblicato"
+                    : a.Provenance == Provenance.Local && release == null ? "locale" : "sconosciuta";
                 entry.ProvenanceNote = a.ProvenanceNote;
                 if (a.Arch != null) entry.Arch = a.Arch;
                 var env = new List<string>(a.Profile?.Env ?? new List<string>()); env.AddRange(a.Manifest?.Env ?? new List<string>());
                 if (!plan.IsUpdate || env.Count > 0) entry.Env = env;
                 if (a.Manifest?.Homepage != null) entry.Homepage = a.Manifest.Homepage;
+                if (a.Manifest?.UpdateRepository != null) entry.UpdateRepo = a.Manifest.UpdateRepository;
+                // a package that declares where its updates live is tied to that repository for good, so the next
+                // versions arrive from its GitHub releases instead of another ZIP picked by hand; an association the
+                // user already made is never replaced by what a later package declares
+                if (entry.Release == null && a.Manifest?.UpdateRepository != null) entry.Release = a.Manifest.UpdateRepository;
                 if (a.Family != null) { entry.Family = a.Family; entry.FamilySource = a.FamilySource; }
             }
             if (release != null) entry.Release = release;

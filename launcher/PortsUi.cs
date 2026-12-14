@@ -15,6 +15,10 @@ namespace GimzzyLauncher
 {
     public partial class Shell
     {
+        // a repository typed in the import preview, waiting for the install (the guided setup included) to finish:
+        // associated to the port then, so its updates come from GitHub without another ZIP picked by hand
+        string pendingUpdateRepo;
+
         static string PortState(PortEntry p)
         {
             if (p.Contract == Contract.Custom && !p.Verified) return "Da verificare: nessuna partita completata con questo motore";
@@ -157,14 +161,54 @@ namespace GimzzyLauncher
             var prop = reg.Propose(plan, plan.IsUpdate ? reg.UpdateTarget(a?.Manifest, forPort)?.Id : forPort, a);
             var sp = new StackPanel();
             if (a != null)
-                sp.Children.Add(Check(a.Provenance != Provenance.Unknown, a.Provenance == Provenance.Official ? "Pacchetto ufficiale verificato" : a.Provenance == Provenance.Published ? "Corrisponde all'hash pubblicato" : "Origine non verificata automaticamente",
-                    a.Provenance == Provenance.Unknown
+                sp.Children.Add(Check(a.Provenance != Provenance.Unknown,
+                    a.Provenance == Provenance.Official ? "Pacchetto ufficiale verificato"
+                    : a.Provenance == Provenance.Published ? "Corrisponde all'hash pubblicato"
+                    : a.Provenance == Provenance.Local ? "Importato da te da questo PC"
+                    : "Origine non verificata automaticamente",
+                    a.Provenance == Provenance.Local
+                        ? "Hai scelto tu questo file o questa cartella su questo PC. Non c'è un hash ufficiale o pubblicato con cui confrontarlo, ed è normale per un import locale: significa solo che il launcher non può verificarne l'origine da solo, non che il pacchetto sia pericoloso.\nSHA-256 " + plan.Sha256 + "\nInstalla solo pacchetti di cui conosci la fonte."
+                        : a.Provenance == Provenance.Unknown
                         ? "Non c'è un hash ufficiale o pubblicato con cui confrontare questo pacchetto: significa solo che il launcher non può verificarne l'origine da solo, non che il pacchetto sia pericoloso.\nSHA-256 " + plan.Sha256 + "\nInstalla solo pacchetti di cui conosci la fonte."
                         : char.ToUpper(a.ProvenanceNote[0]) + a.ProvenanceNote.Substring(1) + ".\nSHA-256 " + plan.Sha256, a.Provenance == Provenance.Unknown));
             else sp.Children.Add(Check(true, "SHA-256 calcolato dal launcher", plan.Sha256));
-            var family = a?.Family != null ? " · famiglia " + a.Family + " (" + a.FamilySource + ")" : "";
+            var family = a?.Family != null ? " · famiglia " + a.Family + " (" + GimzzyLauncher.Porting.ProvenanceText.FamilySource(a.FamilySource) + ")" : "";
             sp.Children.Add(Check(true, "Port: " + prop.Name, "Nome da " + prop.NameSource + family + " · programma " + plan.EngineName + (a?.Arch != null ? " (" + a.Arch + ")" : "") +
                 (plan.Version != null ? " · versione " + plan.Version + " (da " + plan.VersionSource + ")" : " · versione non dichiarata")));
+
+            // where the updates will come from: declared by the package, already linked, or typed here once
+            var declaredRepo = a?.Manifest?.UpdateRepository;
+            TextBox repoBox = null;
+            if (release != null)
+                sp.Children.Add(Check(true, "Aggiornamenti da github.com/" + release,
+                    "Questo pacchetto viene dalle release di quel repository: i prossimi aggiornamenti compariranno in Gestione port, senza dover inserire uno ZIP a mano."));
+            else if (declaredRepo != null)
+                sp.Children.Add(Check(true, "Aggiornamenti automatici da github.com/" + declaredRepo,
+                    "Il pacchetto dichiara il suo repository: dopo l'installazione il launcher controlla lì le nuove versioni e, quando ce n'è una, in Gestione port compare il pulsante Aggiorna. Niente ZIP da inserire a mano."));
+            else if (prop.Existing?.Release != null)
+                sp.Children.Add(Check(true, "Aggiornamenti da github.com/" + prop.Existing.Release,
+                    "Il port è già collegato a quel repository: i prossimi aggiornamenti compariranno in Gestione port, senza dover inserire uno ZIP a mano."));
+            else
+            {
+                var familyRepo = PortRegistry.FamilyRepo(a?.Family, a?.Profile?.Id);
+                repoBox = new TextBox { Text = familyRepo ?? "", MinWidth = 380, Margin = new Thickness(0, 6, 0, 0) };
+                System.Windows.Automation.AutomationProperties.SetAutomationId(repoBox, "repo-preview");
+                sp.Children.Add(Row("Repository GitHub per gli aggiornamenti (facoltativo)",
+                    (familyRepo != null
+                        ? "Il pacchetto non lo dichiara, ma questa famiglia pubblica le sue release su github.com/" + familyRepo + ": è già scritto qui sotto. "
+                        : "Il pacchetto non lo dichiara. Se lo scrivi una volta (proprietario/nome o indirizzo github.com), ")
+                    + "da qui in poi gli aggiornamenti arrivano dalle sue release e in Gestione port compare il pulsante Aggiorna: niente ZIP da inserire a mano. Svuota il campo per aggiornare da ZIP come ora.", repoBox));
+            }
+            // a typed repository that names none stops here, with the preview still open to fix or clear it:
+            // installing first and losing the link silently would be the old behaviour all over again
+            Func<bool> repoOk = () =>
+            {
+                if (repoBox == null || string.IsNullOrWhiteSpace(repoBox.Text)) { pendingUpdateRepo = null; return true; }
+                pendingUpdateRepo = PortSources.Normalize(repoBox.Text);
+                if (pendingUpdateRepo != null) return true;
+                Error("Repository non valido", "Scrivi il repository come proprietario/nome (ad esempio autore/mio-port) o incolla il suo indirizzo github.com. Oppure lascia il campo vuoto: il port si installa comunque e si aggiorna da ZIP.");
+                return false;
+            };
 
             var matchBox = new StackPanel();
             bool blocked = a != null && a.Conflicts.Count > 0;
@@ -224,7 +268,7 @@ namespace GimzzyLauncher
             TextBox args = null; CheckBox keepProfile = null;
             if (!prop.Recognized)
             {
-                var h = T("Motore non riconosciuto: configurazione guidata", "Body"); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 12, 0, 4); sp.Children.Add(h);
+                var h = T("Motore nuovo per il launcher: configurazione guidata", "Body"); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 12, 0, 4); sp.Children.Add(h);
                 sp.Children.Add(T("Nessun profilo descrive " + plan.EngineName + ". La configurazione passo per passo ti fa scegliere programma, argomenti, impostazioni, salvataggi e una prova di avvio. Se conosci già gli argomenti, scrivili qui come li indica chi distribuisce il port: {game_exe} è l'eseguibile del gioco, {game_dir} la sua cartella. Le impostazioni compariranno quando il motore le descrive (settings-template.ini) o le legge. Il port resta «da verificare» finché una partita non dura almeno un minuto.", "Muted"));
                 args = new TextBox { Text = prop.Existing?.Args ?? "\"{game_exe}\"", Margin = new Thickness(0, 8, 0, 0), MaxWidth = 600, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 360 };
                 sp.Children.Add(args);
@@ -240,14 +284,15 @@ namespace GimzzyLauncher
             var keep = T("Restano come sono: salvataggi, preferenze del launcher, personalizzazioni, contenuti del gioco, shader compilati e gli altri port. Se installi una versione diversa del port in uso, le sue impostazioni del motore ripartono dai valori predefiniti della nuova versione, con una copia delle precedenti.", "Muted");
             keep.Margin = new Thickness(0, 12, 0, 0); sp.Children.Add(keep);
             var body = new ScrollViewer { Content = sp, MaxHeight = Math.Max(260, W.ActualHeight - 280), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            Action cancel = () => P.Ports.CleanPacked();
+            Action cancel = () => { pendingUpdateRepo = null; P.Ports.CleanPacked(); };
             if (blocked)
                 ShowDialog(prop.Name + (plan.Version != null ? " " + plan.Version : ""), Path.GetFileName(file), body, 780, ("Chiudi", "PrimaryButton", cancel));
             else if (!prop.Recognized && !plan.IsUpdate)
                 ShowDialog(prop.Name + (plan.Version != null ? " " + plan.Version : ""), Path.GetFileName(file), body, 780,
-                    ("Configura passo per passo", "PrimaryButton", () => StartPortWizard(file, plan, prop, engine, release)),
+                    ("Configura passo per passo", "PrimaryButton", () => { if (repoOk()) StartPortWizard(file, plan, prop, engine, release); }),
                     ("Installa con questi argomenti", "GhostButton", () =>
                     {
+                        if (!repoOk()) return;
                         if (keepProfile?.IsChecked == true) SaveManualProfile(prop, plan, args?.Text);
                         InstallPort(file, plan.Sha256, prop, engine, args?.Text, release);
                     }),
@@ -256,6 +301,7 @@ namespace GimzzyLauncher
                 ShowDialog(prop.Name + (plan.Version != null ? " " + plan.Version : ""), Path.GetFileName(file), body, 780,
                     (plan.IsUpdate ? "Aggiorna" : "Installa", "PrimaryButton", () =>
                     {
+                        if (!repoOk()) return;
                         if (keepProfile?.IsChecked == true) SaveManualProfile(prop, plan, args?.Text);
                         InstallPort(file, plan.Sha256, prop, engine, args?.Text, release, allowRuntime?.IsChecked == true);
                     }),
@@ -295,6 +341,11 @@ namespace GimzzyLauncher
                 return;
             }
             pkgBusy = true;
+            // this install links the port to a repository (typed in the preview, or declared by the package and
+            // associated by the registry): right after, its updates are checked at once instead of at the next start
+            var typedRepo = pendingUpdateRepo; pendingUpdateRepo = null;
+            bool willLink = release == null && prop.Existing?.Release == null
+                && (typedRepo != null || prop.Analysis?.Manifest?.UpdateRepository != null);
             var back = current == "ports" ? "ports" : "updates";
             Show(back);
             var report = PkgReporter();
@@ -314,10 +365,13 @@ namespace GimzzyLauncher
                 var (port, r) = done;
                 if (authorize && port.Runtime != null) P.Ports.GrantConsent(port);
                 if (release != null && releaseOf.TryGetValue(file, out var tag)) { P.Ports.SetReleaseTag(port, release, tag); releaseOf.Remove(file); portUpd.Remove(port.Id); }
+                if (typedRepo != null && port.Release == null) P.Ports.Associate(port, typedRepo, port.Channel, port.GpuVariant);
                 bool isActive = P.Ports.Active == port;
                 var msg = prop.Existing == null
                     ? port.Display + " è installato in " + port.Root + ", accanto agli altri port."
-                    : "È installata la versione " + r.Version + " di " + port.Name + " (prima: " + r.PreviousVersion + "). La versione precedente resta tra le versioni del port, in Gestione port.";
+                    : r.Version == "sconosciuta"
+                        ? port.Name + " è installato senza versione dichiarata (il pacchetto non la dichiara). La versione precedente resta tra le versioni del port, in Gestione port."
+                        : "È installata la versione " + r.Version + " di " + port.Name + " (prima: " + r.PreviousVersion + "). La versione precedente resta tra le versioni del port, in Gestione port.";
                 if (r.KeptUserFiles.Count > 0) msg += "\n\nConservati i tuoi file del motore: " + string.Join(", ", r.KeptUserFiles) + ".";
                 msg += "\n\nSalvataggi, preferenze del launcher, contenuti del gioco e shader compilati non sono stati toccati.";
                 Log.W("port installed: " + port.Signature + " from " + Path.GetFileName(file) + " (" + (port.Kind ?? "full") + ", " + (port.Provenance ?? "?") + ")");
@@ -341,6 +395,11 @@ namespace GimzzyLauncher
                         ("Usa " + port.Name, true, () => SwitchPort(port.Id)), ("Più tardi", false, null));
                 Show(back);
                 after?.Invoke(port);
+                if (willLink && port.Release != null)
+                {
+                    Toast("Aggiornamenti di " + port.Name + " da " + port.Release, "ok");
+                    CheckPortUpdates(true);   // an update already out shows its Aggiorna button (and note) at once
+                }
             }, ex =>
             {
                 pkgBusy = false; PkgDone(); Show(back);
@@ -351,7 +410,7 @@ namespace GimzzyLauncher
                     failed?.Invoke(ex);
                 }
                 else if (pe != null && pe.Kind == ProblemKind.Locked)
-                    Ask(pe.Title, pe.Message, ("Riprova", true, () => InstallPort(file, sha, prop, engine, args, release, authorize, after)), ("Annulla", false, null));
+                    Ask(pe.Title, pe.Message, ("Riprova", true, () => { pendingUpdateRepo = typedRepo; InstallPort(file, sha, prop, engine, args, release, authorize, after); }), ("Annulla", false, null));
                 else PackageError(ex);
             });
         }

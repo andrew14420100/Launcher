@@ -15,16 +15,12 @@ namespace GimzzyLauncher
 
         // Controlli: the controller drawn in line, the touchpad lit when it opens the map, and what is in force beside it.
         // Everything on the right is read from the engine's fixes, the options and the controllers Windows sees.
-        (UIElement pane, Action<List<Pad>> pads) ControllerHero()
+        // The fix report is NOT read here: the first EngineReport() streams the whole engine program
+        // (over a hundred megabytes, SHA-256 and markers in one pass), which used to block this page's
+        // first opening for seconds. The pane is built at once with "Lettura…" placeholders and the
+        // caller hands the report to the third callback when the background read lands.
+        (UIElement pane, Action<List<Pad>> pads, Action<List<FixReport>> report) ControllerHero()
         {
-            List<FixReport> rep = null; try { rep = EngineReport(); } catch (Exception e) { Log.W("controller hero: " + e.Message); }
-            Func<string, bool> on = id =>
-            {
-                var r = rep?.FirstOrDefault(x => x.Def.Id == id); if (r == null) return false;
-                bool present = r.State == FixState.Applied || r.State == FixState.Integrated;
-                return present && !(r.Def.HasSwitch && SwitchUsable(r) && !FixSwitches.On(Cfg, r.Def.Id));
-            };
-            bool touchpad = on("dualsense-touchpad");
 
             // the drawing: 330 × 190, scaled to fit
             var c = new Canvas { Width = 330, Height = 196 };
@@ -36,31 +32,34 @@ namespace GimzzyLauncher
             put(ring(36), 190, 98); put(new Ellipse { Width = 12, Height = 12, Fill = PadLine }, 202, 110);
             c.Children.Add(new Path { Fill = PadLine, Data = Geometry.Parse("M60,104 h10 v-10 h8 v10 h10 v8 h-10 v10 h-8 v-10 h-10 Z") });
             foreach (var (x, y) in new[] { (254.0, 58.0), (240.0, 72.0), (268.0, 72.0), (254.0, 86.0) }) put(ring(14), x - 7 + 6, y - 7 + 6);
-            var pad = new Rectangle { Width = 76, Height = 38, RadiusX = 8, RadiusY = 8, StrokeThickness = touchpad ? 1.8 : 1.6, Stroke = touchpad ? PadHot : PadLine, Fill = touchpad ? PadHotFill : Brushes.Transparent };
+            var pad = new Rectangle { Width = 76, Height = 38, RadiusX = 8, RadiusY = 8, StrokeThickness = 1.6, Stroke = PadLine, Fill = Brushes.Transparent };
             put(pad, 127, 44);
-            if (touchpad)
-            {
-                c.Children.Add(new Line { X1 = 165, Y1 = 14, X2 = 165, Y2 = 44, Stroke = PadHot, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 3, 3 } });
-                var t = new TextBlock { Text = "Touchpad: mappa", FontSize = 12, Foreground = Ink2 }; Canvas.SetLeft(t, 172); Canvas.SetTop(t, 0); c.Children.Add(t);
-            }
+            var touchLine = new Line { X1 = 165, Y1 = 14, X2 = 165, Y2 = 44, Stroke = PadHot, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 3, 3 }, Visibility = Visibility.Collapsed };
+            c.Children.Add(touchLine);
+            var touchLabel = new TextBlock { Text = "Touchpad: mappa", FontSize = 12, Foreground = Ink2, Visibility = Visibility.Collapsed };
+            Canvas.SetLeft(touchLabel, 172); Canvas.SetTop(touchLabel, 0); c.Children.Add(touchLabel);
             var art = new Viewbox { Child = c, Stretch = Stretch.Uniform, MaxWidth = 340, MaxHeight = 200, Margin = new Thickness(6, 4, 28, 4), VerticalAlignment = VerticalAlignment.Center };
 
             var facts = new Grid { VerticalAlignment = VerticalAlignment.Center };
             facts.ColumnDefinitions.Add(new ColumnDefinition()); facts.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            TextBlock connected = null;
-            Action<string, string> fact = (k, v) =>
+            TextBlock connected = null, icons = null, touch = null, mouseFree = null; RowDefinition mouseFreeRow = null;
+            Func<string, string, TextBlock> fact = (k, v) =>
             {
                 int r = facts.RowDefinitions.Count; facts.RowDefinitions.Add(new RowDefinition { Height = new GridLength(30) });
                 var a = new TextBlock { Text = k, FontSize = 13.5, Foreground = Ink3, VerticalAlignment = VerticalAlignment.Center };
                 var b = new TextBlock { Text = v, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Ink, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(16, 0, 0, 0) };
                 Grid.SetRow(a, r); Grid.SetRow(b, r); Grid.SetColumn(b, 1); facts.Children.Add(a); facts.Children.Add(b);
-                if (k == "Collegato") connected = b;
+                return b;
             };
-            fact("Collegato", "Rilevamento…");
-            if (rep != null) fact("Icone dei tasti", on("ps5-prompts") ? "PlayStation" : "Xbox");
-            if (rep != null) fact("Touchpad del DualSense", touchpad ? "Apre la mappa" : "Come il gioco");
+            connected = fact("Collegato", "Rilevamento…");
+            icons = fact("Icone dei tasti", "Lettura…");
+            touch = fact("Touchpad del DualSense", "Lettura…");
             if (Options.Has("keyboard")) fact("Mouse e tastiera", Options.Get("keyboard") == "on" ? "Attivi" : "Disattivati");
-            if (rep != null && on("f2-mouse-release")) fact("Liberare il mouse", "F2");
+            // the F2 row exists only when the fix is on: kept collapsed (height 0) until the report says so,
+            // so the facts keep their order and nothing jumps when the background read lands
+            mouseFree = fact("Liberare il mouse", "F2");
+            mouseFreeRow = facts.RowDefinitions[facts.RowDefinitions.Count - 1]; mouseFreeRow.Height = new GridLength(0);
+            foreach (UIElement el in facts.Children) if (Grid.GetRow(el) == facts.RowDefinitions.Count - 1) el.Visibility = Visibility.Collapsed;
 
             var g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) }); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -80,6 +79,25 @@ namespace GimzzyLauncher
                 var p = list.FirstOrDefault();
                 connected.Text = p == null ? "Nessun controller" : (list.Count > 1 ? p.Name + " + " + (list.Count - 1) : p.Name + " · " + p.Connection);
                 connected.Foreground = p == null ? Ink3 : Ink;
+            }, rep =>
+            {
+                // the engine's fix report, read in the background by the caller; null when it could not be read
+                Func<string, bool> on = id =>
+                {
+                    var r = rep?.FirstOrDefault(x => x.Def.Id == id); if (r == null) return false;
+                    bool present = r.State == FixState.Applied || r.State == FixState.Integrated;
+                    return present && !(r.Def.HasSwitch && SwitchUsable(r) && !FixSwitches.On(Cfg, r.Def.Id));
+                };
+                bool touchpad = on("dualsense-touchpad");
+                pad.StrokeThickness = touchpad ? 1.8 : 1.6;
+                pad.Stroke = touchpad ? PadHot : PadLine;
+                pad.Fill = touchpad ? PadHotFill : Brushes.Transparent;
+                touchLine.Visibility = touchLabel.Visibility = touchpad ? Visibility.Visible : Visibility.Collapsed;
+                icons.Text = rep == null ? "Non disponibile" : on("ps5-prompts") ? "PlayStation" : "Xbox";
+                touch.Text = rep == null ? "Non disponibile" : touchpad ? "Apre la mappa" : "Come il gioco";
+                bool f2 = rep != null && on("f2-mouse-release");
+                mouseFreeRow.Height = new GridLength(f2 ? 30 : 0);
+                foreach (UIElement el in facts.Children) if (Grid.GetRow(el) == facts.RowDefinitions.Count - 1) el.Visibility = f2 ? Visibility.Visible : Visibility.Collapsed;
             });
         }
     }

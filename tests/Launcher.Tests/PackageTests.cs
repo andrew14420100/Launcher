@@ -645,5 +645,36 @@ namespace Launcher.Tests
             }
         }
 
+        // The version in the engine program's Windows resources: real values are kept, empty and all-zero
+        // ones declare nothing, and a file without resources (or no file at all) degrades to null on any OS.
+        [Theory]
+        [InlineData("3.4.5.6", "3.4.5.6")]
+        [InlineData("v2.1", "2.1")]
+        [InlineData("1.0.0.0", "1.0.0.0")]
+        [InlineData("0.0.0.0", null)]
+        [InlineData("0.0.0", null)]
+        [InlineData("0", null)]
+        [InlineData("", null)]
+        [InlineData(null, null)]
+        [InlineData("sconosciuta", null)]
+        public void Pe_resource_versions_are_read_without_inventing_any(string raw, string expected)
+        {
+            Assert.Equal(expected, PackageInspector.NormalizePeVersion(raw));
+        }
+
+        [Fact]
+        public void A_program_without_version_resources_declares_no_pe_version()
+        {
+            using (var fx = new Fixture())
+            {
+                fx.Write("bin/larp.exe", Fixture.Larp("x"));
+                Assert.Null(PackageInspector.PeVersion(fx.P("bin/larp.exe")));
+                Assert.Null(PackageInspector.PeVersion(fx.P("bin/non-esiste.exe")));
+                Assert.Null(PackageInspector.PeVersion(null));
+                // and with no other source the installed version stays the honest fallback, never a guess
+                Assert.Equal("0.0.0", PackageInstaller.InstalledVersion(fx.Layout));
+            }
+        }
+
     }
 }

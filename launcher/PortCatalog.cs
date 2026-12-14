@@ -70,12 +70,51 @@ namespace GimzzyLauncher.Porting
         [DataMember(Name = "delete")] public List<string> Delete = new List<string>();
         [DataMember(Name = "changelog")] public string Changelog;
         [DataMember(Name = "homepage")] public string Homepage;
+        // where its updates are published, however the package spells it: "autore/mio-port" or a github.com address
+        [DataMember(Name = "repository")] public string Repository;
+        [DataMember(Name = "repo")] public string Repo;
+        [DataMember(Name = "github")] public string Github;
+        [DataMember(Name = "updates")] public string Updates;
         [DataMember(Name = "runtime")] public RuntimeSpec Runtime;
         public string Path;                                          // where it was in the archive
         public bool IsUpdate => string.Equals(Type, "update", StringComparison.OrdinalIgnoreCase);
+        // The GitHub repository its updates come from: the first of the declared fields that names one, the homepage
+        // last. A value that names no repository is ignored, never a reason to refuse the package.
+        public string UpdateRepository =>
+            PortSources.Normalize(Repository) ?? PortSources.Normalize(Repo) ?? PortSources.Normalize(Github)
+            ?? PortSources.Normalize(Updates) ?? PortSources.Normalize(Homepage);
     }
 
-    public enum Provenance { Unknown, Official, Published }
+    // Where a package came from, as far as the launcher can tell: the official build it knows, a checksum the
+    // publisher declared, a file or folder the user picked on this PC (nothing to compare it against, and that
+    // is normal), or a download whose origin could not be checked.
+    public enum Provenance { Unknown, Official, Published, Local }
+
+    // The words for a provenance, in one place so the preview, the chip in Gestione port and the tests agree.
+    // Stored values: ufficiale | pubblicato | locale | sconosciuta. Ports installed before "locale" existed
+    // carry "sconosciuta": with no GitHub repository associated they were imported from a file or folder on
+    // this PC, so they read as such without reinstalling; with a repository they came from a download whose
+    // hash nobody published, said plainly and without alarm.
+    public static class ProvenanceText
+    {
+        public static string Of(string stored, string release, bool builtin)
+        {
+            switch (stored)
+            {
+                case "ufficiale": return "Build ufficiale riconosciuta";
+                case "pubblicato": return "SHA-256 uguale a quello pubblicato";
+                case "locale": return "Importato da te da questo PC";
+                case "sconosciuta": return string.IsNullOrEmpty(release) && !builtin
+                    ? "Importato da te da questo PC"
+                    : "Scaricato da GitHub, origine non verificata automaticamente";
+                default: return builtin ? "Incluso nel pacchetto del launcher" : "Origine non registrata";
+            }
+        }
+
+        // A family named only by the package: a label, said without sounding like a warning.
+        public static string FamilySource(string source) =>
+            (source ?? "").Replace("nome dichiarato, non verificato", "nome dichiarato dal pacchetto");
+    }
 
     // Everything the launcher could tell about a package before installing it.
     public sealed class PortAnalysis
@@ -91,6 +130,7 @@ namespace GimzzyLauncher.Porting
         public List<string> Conflicts = new List<string>();
         public bool IsUpdate;
         public string Changelog;
+        public string PeVersion;             // the version in the engine program's own resources, when it declares one
     }
 
     public sealed class PortCatalog
@@ -245,6 +285,9 @@ namespace GimzzyLauncher.Porting
             // A version that is not one ("2.1abc") is treated as absent, not as a reason to refuse the whole
             // manifest: the rest of what the package declares about itself stays valid.
             m.Version = Semver.Normalize(m.Version);
+            // repository fields are kept only when they name a repository: a wrong one is ignored, not fatal
+            m.Repository = PortSources.Normalize(m.Repository); m.Repo = PortSources.Normalize(m.Repo);
+            m.Github = PortSources.Normalize(m.Github); m.Updates = PortSources.Normalize(m.Updates);
             m.Base = Semver.Normalize(m.Base) ?? m.Base?.Trim();
             m.Env = m.Env ?? new List<string>(); m.Dependencies = m.Dependencies ?? new List<string>(); m.Delete = m.Delete ?? new List<string>();
             foreach (var d in m.Delete)
@@ -264,7 +307,7 @@ namespace GimzzyLauncher.Porting
         // engineFile: the engine's program, extracted to a temporary file (null when it is not at hand); systemDirs: where
         // Windows keeps the DLLs every program can load.
         public PortAnalysis Analyze(PackagePlan plan, PortManifest manifest, EngineProfile scanned, string engineFile, IEnumerable<string> systemDirs,
-            string publishedSha256 = null, string publishedBy = null, IEnumerable<PortEntry> installed = null)
+            string publishedSha256 = null, string publishedBy = null, IEnumerable<PortEntry> installed = null, bool localImport = false)
         {
             var a = new PortAnalysis { Manifest = manifest, IsUpdate = manifest?.IsUpdate == true };
             var binFiles = plan.BinFiles.Select(f => f.rel).ToList();
@@ -283,6 +326,7 @@ namespace GimzzyLauncher.Porting
             if (ob != null) { a.Provenance = Provenance.Official; a.ProvenanceNote = "corrisponde al pacchetto ufficiale " + ob.What + " (profilo " + op.Id + ")"; }
             else if (!string.IsNullOrEmpty(publishedSha256) && Sha256Text.Same(publishedSha256, plan.Sha256)) { a.Provenance = Provenance.Published; a.ProvenanceNote = "corrisponde all'hash pubblicato da " + (publishedBy ?? "chi distribuisce il pacchetto"); }
             else if (!string.IsNullOrEmpty(publishedSha256)) throw new PackageException(ProblemKind.Integrity, "Il file non corrisponde all'hash pubblicato da " + (publishedBy ?? "chi lo distribuisce") + ": scaricato male o modificato. Non è stato installato nulla.");
+            else if (localImport) { a.Provenance = Provenance.Local; a.ProvenanceNote = "importato da te da questo PC: non c'è un hash ufficiale o pubblicato con cui confrontare questo file, ed è normale per un import locale"; }
             else { a.Provenance = Provenance.Unknown; a.ProvenanceNote = "origine non verificata automaticamente: non c'è un hash ufficiale o pubblicato con cui confrontare questo file"; }
 
             if (engineFile != null && File.Exists(engineFile))

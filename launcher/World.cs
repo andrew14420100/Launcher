@@ -297,6 +297,10 @@ namespace GimzzyLauncher
         void ApplyWorld(string key, bool animate)
         {
             if (scene == null) return;
+            // Risparmio (and software drawing): the scene takes its new colours at once instead of
+            // cross-fading every gradient stop, brush and shader for over a second on each section change;
+            // the colours themselves, and Qualità massima, are unchanged
+            animate &= !Eco && (RenderCapability.Tier >> 16) >= 2;
             bool home = key == "home";
             var p = Custom.ImagePath("home_bg") ?? Custom.ImagePath("cover");
             if (p != artKey)

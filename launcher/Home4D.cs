@@ -82,6 +82,7 @@ namespace GimzzyLauncher
                     }
                     stack.Children.Add(below);
                     var sv = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, PanningMode = PanningMode.VerticalOnly };
+                    WheelToPage(sv);   // same routing as the pages: inner viewers and combos do not trap the wheel
                     status.ScrollTo = () => ScrollToCard(sv, stato);
                     root.Children.Add(sv);
                 }

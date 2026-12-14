@@ -141,7 +141,7 @@ namespace Launcher.Tests
             Assert.Equal("Vodka", p.Name); Assert.Equal("2.1.0", p.Version);
             Assert.Equal(Contract.Custom, p.Contract); Assert.Equal("--game \"{game_exe}\"", p.Args);
             Assert.Equal("Vodka", p.Family); Assert.Equal("nome dichiarato, non verificato", p.FamilySource);
-            Assert.Equal("sconosciuta", p.Provenance);
+            Assert.Equal("locale", p.Provenance);   // chosen by hand on this PC: a local import, not an unknown origin
             Assert.False(p.Verified);                         // declared, not proven: only a session or a probe verifies it
             Assert.Contains("Prima versione pubblica.", r.Changelog(p, "2.1.0"));
         }
@@ -338,8 +338,8 @@ namespace Launcher.Tests
             Assert.Equal("2.1.0", plan.Version);
             Assert.Contains("port.json", plan.VersionSource);
             Assert.DoesNotContain(plan.Warnings, w => w.Contains("sconosciuta"));
-            Assert.Equal(Provenance.Unknown, a.Provenance);
-            Assert.Contains("non verificata automaticamente", a.ProvenanceNote);
+            Assert.Equal(Provenance.Local, a.Provenance);
+            Assert.Contains("importato da te da questo PC", a.ProvenanceNote);
             Assert.Equal(PortMatch.New, r.Propose(plan, null, a).Match);
         }
 
@@ -406,6 +406,99 @@ namespace Launcher.Tests
             var dirty = PortCatalog.ParseManifest(@"{ ""contract"": ""Larp"", ""version"": ""2.1abc"" }", "port.json");
             Assert.Equal(Contract.Larp, dirty.Contract);
             Assert.Null(dirty.Version);
+        }
+
+        // The repository its updates come from, however the package spells it; a wrong value is ignored.
+        [Theory]
+        [InlineData(@"{ ""repository"": ""autore/mio-port"" }", "autore/mio-port")]
+        [InlineData(@"{ ""repo"": ""https://github.com/autore/mio-port"" }", "autore/mio-port")]
+        [InlineData(@"{ ""github"": ""autore/mio-port.git"" }", "autore/mio-port")]
+        [InlineData(@"{ ""updates"": ""https://github.com/autore/mio-port/releases"" }", "autore/mio-port")]
+        [InlineData(@"{ ""homepage"": ""https://github.com/autore/mio-port"" }", "autore/mio-port")]
+        [InlineData(@"{ ""repository"": ""non un repository"", ""homepage"": ""https://github.com/autore/mio-port"" }", "autore/mio-port")]
+        [InlineData(@"{ ""repository"": ""https://example.com/autore/mio-port"" }", null)]
+        [InlineData(@"{ ""homepage"": ""https://example.com/mio-port"" }", null)]
+        [InlineData(@"{ }", null)]
+        public void The_manifest_names_the_repository_its_updates_come_from(string json, string expected)
+        {
+            Assert.Equal(expected, PortCatalog.ParseManifest(json, "port.json").UpdateRepository);
+        }
+
+        // Installing a package that declares its repository links the port to it for good: the next versions
+        // come from its GitHub releases, with no ZIP picked by hand. An association already made stays.
+        [Fact]
+        public void Installing_a_package_that_declares_its_repository_links_the_port_to_it()
+        {
+            using (var f = new Fixture())
+            {
+                var r = Registry(f);
+                string Zip(string file, string version, string extra) => f.Zip(file, new (string, object)[]
+                {
+                    ("A/bin/larp.exe", LarpLike("alfa")), ("A/bin/version.ini", "version = " + version + "\n"),
+                    ("A/port.json", @"{ ""id"": ""collaudo-alfa"", ""name"": ""Collaudo Alfa"", ""version"": """ + version + @""", ""type"": ""full"", ""contract"": ""larp""" + extra + " }"),
+                });
+                var (p, _) = Import(r, Zip("Alfa-1.0.0.zip", "1.0.0", @", ""repository"": ""autore/collaudo-alfa"""));
+                Assert.Equal("autore/collaudo-alfa", p.Release);
+                Assert.Equal("autore/collaudo-alfa", new PortRegistry(f.Root).Load().Find(p.Id).Release);
+
+                // a later package declaring another repository does not replace the association in place
+                var (again, _) = Import(r, Zip("Alfa-1.1.0.zip", "1.1.0", @", ""homepage"": ""https://github.com/altro/collaudo-alfa"""), p.Id);
+                Assert.Equal("autore/collaudo-alfa", again.Release);
+
+                // nor does one declaring a value that names no repository: it installs, unlinked fields ignored
+                var (third, _) = Import(r, Zip("Alfa-1.2.0.zip", "1.2.0", @", ""repository"": ""non valido!!"""), p.Id);
+                Assert.Equal("autore/collaudo-alfa", third.Release);
+                Assert.Equal("1.2.0", third.Version);
+            }
+        }
+
+        // A homepage on github.com alone is enough to link a port installed from a ZIP or a folder.
+        [Fact]
+        public void A_github_homepage_links_the_port_at_install()
+        {
+            using (var f = new Fixture())
+            {
+                var r = Registry(f);
+                var zip = f.Zip("Beta-1.0.0.zip", new (string, object)[]
+                {
+                    ("B/bin/larp.exe", LarpLike("beta")), ("B/bin/version.ini", "version = 1.0.0\n"),
+                    ("B/port.json", @"{ ""id"": ""collaudo-beta"", ""name"": ""Collaudo Beta"", ""version"": ""1.0.0"", ""type"": ""full"", ""contract"": ""larp"", ""homepage"": ""https://github.com/autore/collaudo-beta"" }"),
+                });
+                var (p, _) = Import(r, zip);
+                Assert.Equal("autore/collaudo-beta", p.Release);
+            }
+        }
+
+        // Andrea's port: VODKA publishes a Windows ZIP beside a Linux archive, a setup program and the sums.
+        // Only the ZIP is a package for this launcher, and an installed version nobody declared still gets
+        // the latest release offered instead of no check at all.
+        [Theory]
+        [InlineData("0.7.0", true)]
+        [InlineData("0.7.1", false)]
+        [InlineData("sconosciuta", true)]
+        [InlineData(null, true)]
+        public void A_vodka_release_offers_its_windows_zip(string installed, bool available)
+        {
+            GhAsset A(string name) => new GhAsset { Name = name, Size = 10, Url = "https://github.com/skuza-oss/vodka/releases/download/v0.7.1/" + name, Digest = "sha256:" + new string('a', 64) };
+            var rel = new GhRelease
+            {
+                Tag = "v0.7.1", Name = "v0.7.1",
+                Assets = new List<GhAsset> { A("SHA256SUMS.txt"), A("vodka-linux-x86_64.tar.gz"), A("VODKA-Setup.exe"), A("vodka-win64.zip") },
+            };
+            var c = PortUpdates.Check(new PortEntry { Id = "vodka", Name = "VODKA", Family = "Vodka", Version = installed },
+                "skuza-oss/vodka", new List<GhRelease> { rel }, null);
+            Assert.Equal(available, c.Available);
+            if (available) Assert.Equal("vodka-win64.zip", c.Asset.Asset.Name);
+        }
+
+        // The vodka family suggests its repository for a one-click link; it is never associated in silence.
+        [Fact]
+        public void The_vodka_family_suggests_its_repository()
+        {
+            Assert.Equal("skuza-oss/vodka", PortRegistry.SuggestedRepo(new PortEntry { Family = "Vodka" }));
+            Assert.Equal("skuza-oss/vodka", PortRegistry.SuggestedRepo(new PortEntry { ProfileId = "vodka" }));
+            Assert.Null(PortRegistry.SuggestedRepo(new PortEntry { Family = "Vodka", Release = "skuza-oss/vodka" }));
+            Assert.Null(PortRegistry.SuggestedRepo(new PortEntry { Family = "LarpCity" }));
         }
 
         // The folder above the port's own, a folder beside bin\ taken as from a ZIP, and a packed name
@@ -483,5 +576,57 @@ namespace Launcher.Tests
             var empty = Path.Combine(f.Dir, "vuota"); Directory.CreateDirectory(empty); File.WriteAllText(Path.Combine(empty, "note.txt"), "x");
             Assert.Throws<PackageException>(() => r.PackFolder(empty));
         }
+        // The chip in Gestione port: a local import says so, also for ports installed before the label
+        // existed (registry still "sconosciuta", no GitHub repository associated). A download without a
+        // published hash is said plainly, never as an alarm and never as a local import.
+        [Theory]
+        [InlineData("locale", null, false, "Importato da te da questo PC")]
+        [InlineData("sconosciuta", null, false, "Importato da te da questo PC")]
+        [InlineData("sconosciuta", "owner/repo", false, "Scaricato da GitHub, origine non verificata automaticamente")]
+        [InlineData("ufficiale", null, false, "Build ufficiale riconosciuta")]
+        [InlineData("pubblicato", "owner/repo", false, "SHA-256 uguale a quello pubblicato")]
+        [InlineData(null, null, true, "Incluso nel pacchetto del launcher")]
+        [InlineData(null, null, false, "Origine non registrata")]
+        public void The_provenance_chip_says_where_the_port_came_from(string stored, string release, bool builtin, string expected)
+        {
+            Assert.Equal(expected, ProvenanceText.Of(stored, release, builtin));
+        }
+
+        // What the launcher downloaded itself (UserData\downloads) is not a local import, even when GitHub
+        // published no checksum for it; the same file chosen by hand elsewhere is.
+        [Fact]
+        public void A_downloaded_package_without_a_published_hash_is_not_a_local_import()
+        {
+            var f = new Fixture();
+            var r = Registry(f);
+            var zip = f.Zip("pacchetto.zip", new (string, object)[] { ("Port/bin/larp.exe", LarpLike("x")), ("Port/bin/version.ini", "version = 1.0.0\n") });
+            var downloaded = Path.Combine(f.Root, "UserData", "downloads", "owner_repo", "pacchetto.zip");
+            Directory.CreateDirectory(Path.GetDirectoryName(downloaded));
+            File.Copy(zip, downloaded);
+            var (_, a) = r.Read(downloaded, Sha256Text.OfFile(downloaded), null);
+            Assert.Equal(Provenance.Unknown, a.Provenance);
+            var (_, local) = r.Read(zip, Sha256Text.OfFile(zip), null);
+            Assert.Equal(Provenance.Local, local.Provenance);
+        }
+
+        // The engine program's resource version fills only a plan that declares none: manifest, version.ini
+        // and the file name all win over it, and the "no version declared" warning goes away with it.
+        [Fact]
+        public void The_pe_version_is_only_the_last_resort()
+        {
+            var analysis = new PortAnalysis { PeVersion = "3.4.5.6" };
+            var plan = new PackagePlan { EngineName = "larp.exe" };
+            plan.Warnings.Add("Il pacchetto non dichiara la sua versione: viene installato senza versione dichiarata.");
+            PortRegistry.ApplyPeVersion(plan, analysis);
+            Assert.Equal("3.4.5.6", plan.Version);
+            Assert.Contains("risorse del programma", plan.VersionSource);
+            Assert.Empty(plan.Warnings);
+
+            var declared = new PackagePlan { EngineName = "larp.exe", Version = "5", VersionSource = "nome del file" };
+            PortRegistry.ApplyPeVersion(declared, analysis);
+            Assert.Equal("5", declared.Version);
+            Assert.Equal("nome del file", declared.VersionSource);
+        }
+
     }
 }

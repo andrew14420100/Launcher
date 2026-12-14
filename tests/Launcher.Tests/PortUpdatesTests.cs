@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using GimzzyLauncher.Packaging;
 using GimzzyLauncher.Porting;
@@ -101,7 +101,9 @@ namespace Launcher.Tests
             var f = new Fixture();
             var r = PortCatalogTests.Registry(f);
             var (p, _) = PortCatalogTests.Import(r, f.Zip("v.zip", new (string, object)[] { ("V/port.json", @"{ ""name"": ""V"", ""version"": ""1.0"", ""engine"": ""v.exe"", ""contract"": ""custom"", ""homepage"": ""https://github.com/autore/vodka-port"" }"), ("V/bin/v.exe", PortCatalogTests.Engine("v")) }));
-            Assert.Equal("autore/vodka-port", PortRegistry.SuggestedRepo(p));
+            // the homepage already linked it at install: no suggestion left to make
+            Assert.Equal("autore/vodka-port", p.Release);
+            Assert.Null(PortRegistry.SuggestedRepo(p));
             Assert.NotNull(r.Associate(p, "non è un repository"));
             Assert.Null(r.Associate(p, "https://github.com/autore/vodka-port/releases", "prerelease", "amd"));
             r.SetReleaseTag(p, "autore/vodka-port", "v1.0");

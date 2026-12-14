@@ -110,8 +110,10 @@ namespace GimzzyLauncher.Porting
 
     public static class PortUpdates
     {
-        // The version a port is at, in the numbering of its repository: the release it came from when known, its own otherwise.
-        public static string InstalledRelease(PortEntry p) => ReleaseVersions.In(p.ReleaseTag) ?? p.Version;
+        // The version a port is at, in the numbering of its repository: the release it came from when known, its own
+        // otherwise. No version declared ("sconosciuta", "?", nothing) is no version at all: the check then offers
+        // the latest release instead of standing still comparing against a word.
+        public static string InstalledRelease(PortEntry p) => ReleaseVersions.In(p.ReleaseTag) ?? Semver.Normalize(p.Version);
 
         public static PortUpdateCheck Check(PortEntry p, string repo, List<GhRelease> releases, string gpu)
         {
@@ -175,7 +177,16 @@ namespace GimzzyLauncher.Porting
             lock (sync) { p.Release = PortSources.Normalize(repo) ?? p.Release; p.ReleaseTag = tag; SaveLocked(); }
         }
 
-        // The repository a port's manifest names as its home, offered when none is associated yet.
-        public static string SuggestedRepo(PortEntry p) => p.Release == null && p.Homepage != null ? PortSources.Normalize(p.Homepage) : null;
+        // The repository a port's package declared for its updates (or named as its home), offered for a one-click
+        // link when none is associated yet: ports installed before the association became automatic.
+        public static string SuggestedRepo(PortEntry p) =>
+            p.Release == null ? PortSources.Normalize(p.UpdateRepo) ?? PortSources.Normalize(p.Homepage)
+                ?? FamilyRepo(p.Family, p.ProfileId) : null;
+
+        // A family the launcher knows and whose releases live in one known repository, offered as a suggestion
+        // only: a family name is a label, so the link is made by the user's click, never in silence.
+        public static string FamilyRepo(string family, string profileId) =>
+            string.Equals(family, "vodka", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(profileId, "vodka", StringComparison.OrdinalIgnoreCase) ? "skuza-oss/vodka" : null;
     }
 }
