@@ -50,7 +50,7 @@ jobs:
           dotnet build tools/release/rehearsal/Rehearsal.csproj -c Release --nologo -v:minimal -o "$env:RUNNER_TEMP/rehearsal"
           if ($LASTEXITCODE -ne 0) { throw 'Compilazione dello strumento di collaudo non riuscita' }
           $light = (Get-Item dist/GIMZZY-Launcher-*-win-x64.zip | Where-Object Name -notlike '*FULL*').FullName
-          foreach ($old in '1.3.1', '1.3.3') {
+          foreach ($old in '1.3.1', '1.3.3', '2.0.0') {
             $zip = Join-Path $env:RUNNER_TEMP "GIMZZY-Launcher-$old-FULL-win-x64.zip"
             Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$old/GIMZZY-Launcher-$old-FULL-win-x64.zip" -OutFile $zip
             ./tools/release/collaudo-aggiornamento.ps1 -OldFull $zip -NewLight $light -NewVersion ${{ steps.version.outputs.version }} `

@@ -4,7 +4,7 @@ Versioni del **launcher** (GIMZZY Launcher, GIMZZY Updater, APPLICA-FIX). Le ver
 motore contenuto in `bin` sono indipendenti e compaiono nella pagina Aggiornamenti.
 Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazione [SemVer](https://semver.org/lang/it/).
 
-## [2.0.1] - da pubblicare
+## [2.0.1] - 2026-12-14
 
 Correzioni emerse dal collaudo dopo la 2.0.0. Dettagli e limiti delle verifiche in `docs/COLLAUDO-2.0.1.md`.
 

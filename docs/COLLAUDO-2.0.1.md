@@ -1,8 +1,7 @@
 # Collaudo di GIMZZY Launcher 2.0.1
 
-Stato al 13 dicembre 2026, PR #9. **La versione non è pubblicata.** `Directory.Build.props` resta a
-2.0.0 finché la pubblicazione non viene approvata: solo allora si porta a 2.0.1, si mette la data nel
-changelog e la PR entra in `main`.
+Stato al 14 dicembre 2026, PR #9. Versione 2.0.1, pubblicata dal workflow Release dopo il merge in
+`main` se tutti i controlli sono superati (esito in fondo).
 
 Il collaudo è partito dalla 2.0.0 pubblicata e ha cercato problemi che i test esistenti non coprivano.
 Dove il codice si può eseguire fuori da Windows, ogni problema ha ora un test che fallisce sulla 2.0.0
@@ -52,6 +51,7 @@ Automation, che usa mouse e tastiera reali su una copia locale di GitHub.
 | 25 | Animazioni continue fermate con `BeginAnimation(null)` | Orologi rimasti attivi fino alla raccolta della memoria: WPF continuava a disegnare a ogni aggiornamento del monitor | reale (diagnostica degli orologi nel collaudo UI) |
 | 26 | Pulsazione di *Effetti sospesi* lasciata attiva dopo la chiusura del gioco | Disegno continuo nascosto | revisione; collaudo UI |
 | 27 | Uso della GPU letto con un contatore per processo e motore | Costo che cresceva con il numero di processi aperti | revisione; reale (pagina Prestazioni nel collaudo UI) |
+| 28 | (introdotto e corretto in questa versione) Cache dello sfondo dimensionata da WPF sui DPI dello schermo principale | Su un secondo monitor con scala più alta lo sfondo sarebbe apparso sfocato | revisione del sorgente di WPF; reale (confronto sullo schermo della CI, un solo monitor) |
 
 ## Prestazioni grafiche
 
@@ -100,7 +100,20 @@ Ogni riga è un avvio separato del launcher con un solo elemento cambiato. I val
 un'esecuzione e l'altra di ±15 punti sulla pagina Prestazioni (VM a 4 core condivisa), quindi si
 leggono le tendenze ripetute in più esecuzioni, non il singolo numero.
 
-{{TABELLA_VARIANTI}}
+| Variante | Prestazioni, a74fe7c | Prestazioni, 161b567 | Aggiornamenti, a74fe7c | Aggiornamenti, 161b567 |
+|---|---|---|---|---|
+| tutto attivo (sfondo in cache) | 56,6% | 34,4% | 33,7% | 17,3% |
+| senza animazioni | 23,0% | 6,8% | 7,3% | 0,0% |
+| senza shader dello sfondo | 52,1% | 30,9% | 30,7% | 12,1% |
+| senza shader del vetro (rifrazione) | 55,8% | 32,7% | 32,2% | 15,8% |
+| senza sfocature | 1,7% | 0,9% | 3,0% | 0,6% |
+| superfici opache | 29,7% | 21,9% | 14,4% | 9,2% |
+| **sfondo senza cache** (come la 2.0.0) | **96,4%** | **96,3%** | 17,6% | 28,2% |
+| letture di Prestazioni ferme | 34,1% | 14,4% | 34,1% | 33,8% |
+
+Home resta tra 0,0% e 0,2% in tutte le varianti e in tutte le esecuzioni. Nelle esecuzioni precedenti,
+quando la cache non c'era ancora, *tutto attivo* valeva 95–97% su Prestazioni e la variante con la
+cache 43–67%.
 
 Le tendenze ripetute in tutte le esecuzioni: a riposo Home costa quasi nulla con qualsiasi effetto; la
 pagina Prestazioni costa soprattutto per le sfocature e per gli shader dello sfondo ripassati a ogni
@@ -108,7 +121,47 @@ lettura; la rifrazione del vetro liquido (`nolens`) pesa poco.
 
 ### Prima e dopo (CI)
 
-{{TABELLA_PRIMA_DOPO}}
+Stessa macchina della CI (VM a 4 core, WARP), stesso collaudo. *Prima* è la prima esecuzione del
+collaudo UI (d643f27): le correzioni funzionali c'erano già, quelle grafiche no. *Dopo* è 161b567, con
+a74fe7c come ripetizione.
+
+| Misura | Prima | Dopo (161b567) | Ripetizione (a74fe7c) |
+|---|---|---|---|
+| CPU a riposo dopo l'avvio (30 s) | 4,19% | 0,05% | 0,08% |
+| Home a riposo | 17,90% | 0,00% | 0,10% |
+| Gestione port a riposo | 9,02% | 0,03% | 0,00% |
+| Download a riposo | 10,48% | 0,00% | 0,13% |
+| Prestazioni a riposo (letture ogni secondo) | 96,00% | 14,83% | 20,05% |
+| Aggiornamenti a riposo | 31,13% | 0,00% | 0,03% |
+| Prestazioni: thread dell'interfaccia | non misurato | 0,6% | 0,6% |
+| Fotogrammi al secondo sulle pagine ferme | non misurato | 0 | 0 |
+| Ricostruzioni di pagine a riposo | 0 | 0 | 0 |
+| Fine sessione: memoria privata | 673 MB | 419 MB | 416 MB |
+| Fine sessione: handle / oggetti GDI | 1132 / 106 | 671 / 58 | 687 / 58 |
+| Memoria dal 2° al 4° giro di tutte le pagine | −15,6 MB | +9,4 MB | −50,1 MB |
+
+Le misure per pagina di *prima* erano prese 2,5 s dopo il cambio di pagina, quelle di *dopo* 8 s
+dopo. Con il criterio vecchio una parte del valore di *prima* era la coda della transizione (punto 4
+sopra), ma il valore all'avvio (stessa misura in entrambi) e quello di Prestazioni (96%, sempre
+uguale, anche con 8 s di attesa senza la cache) mostrano lo stesso miglioramento. La memoria tra un
+giro e l'altro oscilla di decine di MB senza crescere: nessuna perdita a ogni navigazione.
+
+### La cache dello sfondo: nitidezza, memoria, 4K
+
+- **Nessuna sfocatura** (reale, sullo schermo della CI): il collaudo fotografa Home come la compone
+  Windows, con e senza cache, e le confronta. In 161b567 la differenza media di luminosità è 0,47 su
+  255 (grana e rumore di WARP) e la nitidezza con la cache è il 100,1% di quella senza. Il controllo
+  fallisce sotto il 95%.
+- **Monitor con scale diverse** (revisione del codice WPF, correzione 28): WPF dimensiona la cache sui
+  DPI dello schermo principale, letti una volta all'avvio (`DpiScale::PrimaryDisplayDpi`, sorgente
+  pubblico di WPF). Su un secondo monitor con una scala più alta lo sfondo sarebbe stato ingrandito.
+  Ora la cache si crea alla risoluzione del monitor della finestra e si ricalcola quando la finestra
+  cambia monitor. La CI ha un solo schermo al 100%: questo caso va provato sul tuo PC.
+- **Memoria video**: la cache copre la finestra più il 20% (le luci dello sfondo escono dai bordi).
+  A 1440×900 sono 1728×1080 pixel, circa 7 MB; a 4K (3840×2160 fisici, a qualsiasi scala) 4608×2592,
+  circa 48 MB. Oltre 8192 pixel per lato la cache non si usa e lo sfondo si disegna come nella 2.0.0.
+- **Memoria del processo**: invariata (419 MB a fine sessione contro i 416 MB della ripetizione e i
+  673 MB di prima).
 
 ### Profilo grafico
 
@@ -164,7 +217,35 @@ supportare l'HDR nell'interfaccia.
 Copia locale di GitHub su 127.0.0.1, pacchetti costruiti con il motore di questa build e nessun file di
 terzi. Il launcher è installato e avviato come un utente.
 
-{{TABELLA_SCENARI}}
+Esito su 161b567 (20 scenari su 20) e sulla ripetizione a74fe7c (20 su 20).
+
+| Scenario | Esito | Cosa è stato verificato |
+|---|---|---|
+| Avvio e inattività | OK | CPU a riposo 0,05% nei 30 s dopo l'apertura, 382 MB privati |
+| Navigazione tra tutte le pagine, 4 giri | OK | 14 pagine, mediana 395–506 ms per pagina dopo il primo giro, memoria stabile |
+| Ricerca nelle impostazioni | OK | «Risoluzione» trovata, apre *Avvio e audio* |
+| Importazione di un port da ZIP | OK | anteprima e installazione di Collaudo Alfa 1.0.0 |
+| Repository GitHub associato al port | OK | associazione salvata e usata dai controlli |
+| Aggiornamento con una versione saltata (FULL) | OK | da 1.0.0 a 1.2.0 con il pacchetto completo |
+| Installazione da una fonte GitHub, senza ZIP manuale | OK | port nuovo dalla release |
+| *Aggiorna tutti*: incrementale, pre-release esclusa | OK | Alfa 1.2.0 → 1.3.0 con il pacchetto UPDATE (462 byte), Beta 1.1.0 FULL; pre-release ignorata |
+| Download: uno alla volta, interruzione e ripresa, pausa, annullamento | OK | ripresa con `Range` a 19 MB, secondo download rifiutato con un messaggio, pausa a 0 byte |
+| Chiusura della finestra durante un'installazione | OK | compare *Installazione in corso*, *Attendi* la completa |
+| Cambio del port attivo e ritorno | OK | Collaudo Alfa 1.3.0, poi di nuovo GIMZZY 0.1.0, pronti per giocare |
+| Testo e scorrimento dopo un aggiornamento della pagina | OK | conservati dopo due aggiornamenti |
+| Pagine a riposo | OK | 0 ricostruzioni; thread dell'interfaccia ≤ 0,6%; 0 fotogrammi/s sulle pagine ferme |
+| Errori: server, limite di richieste, repository non valido | OK | errore 500 spiegato, nessuna lettura sprecata dopo il limite, repository non valido segnalato |
+| Disinstallazione con conferma | OK | port rimosso dopo conferma |
+| Profilo grafico ed effetti: cambio e ritorno | OK | *Risparmio risorse* (letture ogni 2 s), *Opaco* e ritorno ad *Automatica* |
+| Ogni pulsante di ogni pagina | OK | 51 pulsanti premuti, 9 dialoghi aperti e chiusi, nessun errore; esclusi avvio del gioco, rimozioni, cartelle e siti esterni |
+| Chiusura forzata durante un'installazione e ripristino | OK | processo terminato; al riavvio *Installazione interrotta* proposta per il port |
+| Causa del consumo di CPU, un effetto alla volta | OK | 8 varianti misurate (tabella sopra) e confronto di nitidezza con e senza cache |
+| Fine sessione: memoria e risorse | OK | 419 MB, CPU 0,08%, 671 handle, 58 oggetti GDI |
+
+Criteri invariati rispetto all'esecuzione che falliva su Prestazioni (2,2% del thread dell'interfaccia
+contro un limite del 2%): il valore è sceso a 0,6% perché le barre ora si muovono con una
+trasformazione invece di cambiare il ritaglio, che obbligava a ricalcolare l'impaginazione a ogni
+fotogramma.
 
 Durante il collaudo sono emersi e sono stati corretti nel launcher i problemi 23, 24 e 25. Gli altri
 fallimenti delle esecuzioni intermedie erano del collaudo stesso: tempi di attesa, dialoghi di esito
@@ -178,7 +259,8 @@ lasciati aperti, un controllo letto prima che il log arrivasse.
 | *Aggiorna tutti* con pre-release esclusa | collaudo UI | simulato, launcher reale |
 | Download interrotto, ripreso con `Range`, in pausa, annullato; un solo download alla volta | collaudo UI | simulato, launcher reale |
 | Installazione interrotta da un arresto forzato e ripristino al riavvio | collaudo UI | reale (processo terminato) |
-| Aggiornamento del launcher da 1.3.1 e 1.3.3 a questa build, controllo di salute, ritorno alla versione precedente | job Windows della CI | reale |
+| Aggiornamento del launcher da 1.3.1, 1.3.3 e 2.0.0 a questa build con il profilo di un utente, controllo di salute, ritorno alla versione precedente | job Windows della CI | reale (pacchetti pubblicati, passaggio all'updater fatto dallo strumento di collaudo) |
+| Aggiornamento trovato da sé dal launcher 2.0.0 su GitHub, con impostazioni, personalizzazione, salvataggi, configurazioni del motore, un secondo port attivo e il suo repository | workflow *Verifica della release pubblicata*, dopo la pubblicazione | reale (release pubblicata) |
 | Salvataggi: registro delle operazioni, interruzione in ogni passaggio, profili per cartella | test + self-test | simulato e reale |
 | Sicurezza dei pacchetti: percorsi fuori cartella, collegamenti, nomi riservati, rapporto di compressione, programmi non x64, nessuno script eseguito senza consenso e anteprima | test | simulato |
 
@@ -195,6 +277,8 @@ lasciati aperti, un controllo letto prima che il log arrivasse.
 5. Chiusura della finestra durante un'installazione: *Attendi / Chiudi comunque*.
 6. Arresto dal Task Manager durante un aggiornamento: alla riapertura il port torna com'era.
 7. Disco esterno exFAT o chiavetta: installazione e ripristino.
+8. Con due monitor a scale diverse: lo sfondo resta nitido spostando la finestra sul monitor con la
+   scala più alta (correzione 28).
 
 ## Limiti che restano
 
