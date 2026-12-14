@@ -467,7 +467,10 @@ namespace UiTest
             WaitDialog("Rimuovere Collaudo Beta", 10);
             U.Press(DialogButton("Rimuovi"));
             Ui.WaitTrue(() => { L.Read(); return L.Seen.Any(l => l.StartsWith("uitest toast Collaudo Beta") && l.EndsWith("rimosso")) || (U.DialogTitle() ?? "").EndsWith("rimosso"); }, 60, "conferma della rimozione");
-            if (U.DialogTitle() != null) { Say("dialogo «" + U.DialogTitle() + "»"); U.Press(DialogButton("OK")); }
+            // the outcome is either a toast (no dialog) or the «rimosso» dialog with its OK; the confirmation
+            // dialog itself fades out first, so wait for it to be gone instead of mistaking it for the outcome
+            Ui.WaitTrue(() => { var t = U.DialogTitle(); return t == null || t.EndsWith("rimosso"); }, 15, "chiusura del dialogo di conferma o dialogo di esito");
+            if ((U.DialogTitle() ?? "").EndsWith("rimosso")) { Say("dialogo «" + U.DialogTitle() + "»"); U.Press(DialogButton("OK")); }
             Ui.WaitTrue(() => PortRow("Collaudo Beta") == null, 15, "riga di Collaudo Beta rimossa");
         }
 

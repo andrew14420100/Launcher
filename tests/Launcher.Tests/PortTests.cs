@@ -173,8 +173,10 @@ namespace Launcher.Tests
             Assert.Equal("andrew14420100/GIMZZY", p.Release); Assert.Equal("v4.0.0", p.ReleaseTag);
             Assert.Equal("prerelease", p.Channel); Assert.Equal("amd", p.GpuVariant);
             r.Save();
-            var raw = f.Read("UserData/ports.json");
-            if (declaresRepo) { Assert.Contains("\"UpdateRepo\"", raw); Assert.Contains("andrew14420100/GIMZZY", raw); }
+            // the JSON writer escapes "/" as "\/" (see PortWizard.ProfileJson): unescape before looking at the text
+            var raw = f.Read("UserData/ports.json").Replace("\\/", "/");
+            Assert.Contains("\"Release\": \"andrew14420100/GIMZZY\"", raw);
+            if (declaresRepo) Assert.Contains("\"UpdateRepo\": \"andrew14420100/GIMZZY\"", raw);
             else Assert.DoesNotContain("UpdateRepo", raw);   // nothing new appears in a register that never had it
             var again = Assert.Single(new PortRegistry(f.Root).Load().State.Ports);
             Assert.Equal("GIMZZY (collaudo)", again.Name);

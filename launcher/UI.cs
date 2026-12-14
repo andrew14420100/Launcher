@@ -606,8 +606,20 @@ namespace GimzzyLauncher
             if (dialog == null) return;
             var d = dialog; dialog = null;
             ((UIElement)W.FindName("Layout")).Effect = null;
-            if (Cfg.Flag("animations", true)) { var a = new DoubleAnimation(0, TimeSpan.FromMilliseconds(120)); a.Completed += (s, e) => rootGrid.Children.Remove(d); d.IsHitTestVisible = false; d.BeginAnimation(UIElement.OpacityProperty, a); }
-            else rootGrid.Children.Remove(d);
+            // a closing dialog must not answer any more, mouse or automation: its buttons go dead at once,
+            // even while the card is still fading out over the page
+            d.IsHitTestVisible = false; d.IsEnabled = false;
+            if (!Cfg.Flag("animations", true)) { rootGrid.Children.Remove(d); return; }
+            // the fade removes the overlay when it completes; a timer removes it anyway if the animation
+            // clock is starved under load, so a closed dialog never lingers invisibly in the tree
+            var gone = false;
+            void Remove() { if (!gone) { gone = true; rootGrid.Children.Remove(d); } }
+            var a = new DoubleAnimation(0, TimeSpan.FromMilliseconds(120));
+            a.Completed += (s, e) => Remove();
+            d.BeginAnimation(UIElement.OpacityProperty, a);
+            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            t.Tick += (s, e) => { t.Stop(); Remove(); };
+            t.Start();
         }
         public void Error(string title, string text) { Ask(title, text, ("OK", true, null)); }
         public void Info(string title, string text) { Ask(title, text, ("OK", true, null)); }
