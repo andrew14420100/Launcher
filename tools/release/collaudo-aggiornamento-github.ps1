@@ -166,7 +166,7 @@ if ($portsBefore[0] -ne "attivo: $($second.Id)") { throw "Il launcher $From non 
 $before = Snap $root
 Write-Host "File dell'utente controllati: $($before.Count)"
 
-Step "Aggiornamento dal launcher $From: controllo automatico su GitHub"
+Step "Aggiornamento dal launcher ${From}: controllo automatico su GitHub"
 Set-Ini $ini 'launcher_update_auto' $null    # the default: updates found and installed by the launcher
 $t2 = Get-Date
 $p = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru
