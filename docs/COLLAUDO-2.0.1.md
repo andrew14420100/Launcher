@@ -293,4 +293,27 @@ lasciati aperti, un controllo letto prima che il log arrivasse.
 
 ## Esito dell'ultima CI
 
-{{ESITO_CI}}
+Ultima CI della PR (9e55753, stesso codice del launcher della release):
+
+| Controllo | Esito |
+|---|---|
+| Test automatici (265, Linux e Windows) | superati |
+| Self-test del launcher installato da zero | superato |
+| Aggiornamento reale da 1.3.1, 1.3.3 e 2.0.0 a 2.0.1 con il profilo di un utente | superato |
+| Impostazioni grafiche con il motore del pacchetto e con un port 3.0.0 | superate |
+| Collaudo dell'interfaccia, 20 scenari, compreso il confronto di nitidezza della cache | superato |
+| Schermate di tutte le pagine (1080p, 1440p, 4K, scala 125/150/200%) | superate |
+| Pacchetti, manifesto firmato con chiave di prova e verifica con il codice del launcher (Linux) | superati |
+| CodeQL (C#, Python, Actions) | superato |
+
+Il primo tentativo della prova da 2.0.0 (4655904) era fallito perché il registro dei port
+(`UserData\ports.json`) era confrontato byte per byte. La differenza era solo nella scansione del
+motore che il launcher tiene nel registro: la 2.0.0 lo aveva letto prima di scriverci le icone
+personalizzate e la 2.0.1 lo ha riletto (dimensione, data e hash del programma, che è identico prima e
+dopo). Ora il collaudo confronta tutti i campi dei port dell'utente (id, nome, versione, cartella,
+motore, fonte, repository, release, canale, salvataggi), il port attivo e il proprietario delle
+impostazioni, e stampa le differenze del file: superato.
+
+Il workflow Release ripete CI e CodeQL prima di pubblicare. Dopo la pubblicazione il workflow
+*Verifica della release pubblicata* controlla i file pubblicati e l'aggiornamento trovato da sé dal
+launcher 2.0.0 originale: esito nella descrizione della PR #9 e nella release.
