@@ -166,41 +166,81 @@ namespace GimzzyLauncher
         // anything that announces a change by refreshing the page on screen (Show(current), Refresh,
         // Rebuild) empties the cache, because the change may concern another section too. The live pages
         // are never kept: Prestazioni and Download start and stop (and dispose) their readings with
-        // Loaded/Unloaded, and Shader e cache owns the liveTimer that Show stops.
-        static readonly HashSet<string> NeverCached = new HashSet<string> { "perf", "download", "cache", "search" };
-        readonly Dictionary<string, (UIElement page, DateTime builtAt, string stamp, double w, double h)> pageCache =
-            new Dictionary<string, (UIElement, DateTime, string, double, double)>();
+        // Loaded/Unloaded, and Shader e cache owns the liveTimer that Show stops. Personalizzazione is
+        // not kept either: it is opened rarely and its previews are among the heaviest pages to hold.
+        // Only three pages are kept, and a kept page is parked without its BitmapCaches (the blurred
+        // shadow surfaces of every glass pane): those native surfaces are the bulk of what a held page
+        // costs in private memory, and WPF recreates them when the page is shown again. A page that is
+        // dropped for good (evicted, expired, replaced, or never cached) has its caches and effects
+        // released at once instead of waiting for the collector and the native allocator, which on a
+        // long session otherwise keep the private memory climbing round after round (the soak).
+        static readonly HashSet<string> NeverCached = new HashSet<string> { "perf", "download", "cache", "search", "custom" };
+        readonly Dictionary<string, (UIElement page, DateTime builtAt, string stamp, double w, double h, List<(UIElement el, CacheMode mode)> caches)> pageCache =
+            new Dictionary<string, (UIElement, DateTime, string, double, double, List<(UIElement, CacheMode)>)>();
         readonly List<string> cacheOrder = new List<string>();   // oldest first
         string StateStamp()
         {
             try { return string.Join("|", P.Port?.Id, Run.State, pkgBusy, luBusy, fixBusy, portUpdBusy, PendingUpdate != null, Game != null && Game.Ok); }
             catch { return "?"; }
         }
-        bool TryCached(string key, out (UIElement page, DateTime builtAt, string stamp, double w, double h) hit)
+        bool TryCached(string key, out (UIElement page, DateTime builtAt, string stamp, double w, double h, List<(UIElement el, CacheMode mode)> caches) hit)
         {
             hit = default;
             if (NeverCached.Contains(key) || !pageCache.TryGetValue(key, out hit)) return false;
             pageCache.Remove(key); cacheOrder.Remove(key);
             // half a minute from the build (not from the last showing, so two sections cannot keep each
             // other fresh for ever), same state, and a window size the page was laid out for
-            return DateTime.Now - hit.builtAt < TimeSpan.FromSeconds(30) && hit.stamp == StateStamp()
+            bool fresh = DateTime.Now - hit.builtAt < TimeSpan.FromSeconds(30) && hit.stamp == StateStamp()
                 && Math.Abs(pageHost.ActualWidth - hit.w) <= 40 && Math.Abs(pageHost.ActualHeight - hit.h) <= 60;
+            if (!fresh) { ReleasePage(hit.page); return false; }
+            foreach (var (el, mode) in hit.caches) el.CacheMode = mode;   // its shadow surfaces, back for the showing
+            return true;
         }
-        void CacheShown()
+        // a page being kept: its BitmapCaches come off (and are remembered), so what stays in memory is
+        // the element tree, not a blurred surface per glass pane
+        static List<(UIElement el, CacheMode mode)> ParkPage(UIElement page)
         {
-            if (shownKey == null || !shownOk || NeverCached.Contains(shownKey)) return;
-            if (pageHost.Children.Count == 0 || !ReferenceEquals(pageHost.Children[0], shownPage)) return;   // search results took its place
-            if (DateTime.Now - shownAt >= TimeSpan.FromSeconds(30) || shownStamp != StateStamp()) return;
-            pageCache[shownKey] = (shownPage, shownAt, shownStamp, pageHost.ActualWidth, pageHost.ActualHeight);
+            var parked = new List<(UIElement, CacheMode)>();
+            foreach (var el in Descendants(page).OfType<UIElement>())
+                if (el.CacheMode != null) { parked.Add((el, el.CacheMode)); el.CacheMode = null; }
+            return parked;
+        }
+        // a page dropped for good: caches and effects off now, so their native surfaces go back at once
+        // instead of whenever the collector and the allocator get round to it
+        static void ReleasePage(UIElement page)
+        {
+            if (page == null) return;
+            foreach (var el in Descendants(page).OfType<UIElement>()) { el.CacheMode = null; el.Effect = null; }
+        }
+        void ClearPageCache()
+        {
+            foreach (var kept in pageCache.Values) ReleasePage(kept.page);
+            pageCache.Clear(); cacheOrder.Clear();
+        }
+        bool CacheShown()
+        {
+            if (shownKey == null || !shownOk || NeverCached.Contains(shownKey)) return false;
+            if (pageHost.Children.Count == 0 || !ReferenceEquals(pageHost.Children[0], shownPage)) return false;   // search results took its place
+            if (DateTime.Now - shownAt >= TimeSpan.FromSeconds(30) || shownStamp != StateStamp()) return false;
+            if (pageCache.TryGetValue(shownKey, out var replaced)) ReleasePage(replaced.page);
+            pageCache[shownKey] = (shownPage, shownAt, shownStamp, pageHost.ActualWidth, pageHost.ActualHeight, ParkPage(shownPage));
             cacheOrder.Remove(shownKey); cacheOrder.Add(shownKey);
-            while (cacheOrder.Count > 5) { pageCache.Remove(cacheOrder[0]); cacheOrder.RemoveAt(0); }
+            while (cacheOrder.Count > 3)
+            {
+                if (pageCache.TryGetValue(cacheOrder[0], out var evicted)) ReleasePage(evicted.page);
+                pageCache.Remove(cacheOrder[0]); cacheOrder.RemoveAt(0);
+            }
+            return true;
         }
         void SwapPage(string key, UIElement page, DateTime builtAt, string stamp, bool ok, bool entrance, bool world, bool cacheOld)
         {
             // only a plain change of section keeps the page being left: a refresh or a rebuild means
-            // something changed, and the page on screen is exactly the one that may be out of date
-            if (cacheOld && key != shownKey) CacheShown();
+            // something changed, and the page on screen is exactly the one that may be out of date.
+            // A page that is not kept is released as it leaves, caches and effects included.
+            var leaving = shownPage;
+            bool kept = cacheOld && key != shownKey && CacheShown();
             pageHost.Children.Clear(); pageHost.Children.Add(page);
+            if (!kept && leaving != null && !ReferenceEquals(leaving, page)) ReleasePage(leaving);
             shownKey = key; shownPage = page; shownAt = builtAt; shownStamp = stamp; shownOk = ok;
             if (world) ApplyWorld(key, true);
             // a kept page may still carry the tail of its last entrance: start from rest either way
@@ -241,7 +281,7 @@ namespace GimzzyLauncher
                 if (pendingKey == key)
                 {
                     // the change arrived before the section itself: build it fresh, now, and keep nothing
-                    navGen++; pendingKey = null; pageCache.Clear(); cacheOrder.Clear();
+                    navGen++; pendingKey = null; ClearPageCache();
                     BuildAndSwap(key, false, true, false, false); return;
                 }
                 Refresh(); return;
@@ -286,7 +326,7 @@ namespace GimzzyLauncher
         void Refresh()
         {
             // something changed: no kept page can be trusted to show it, whichever section it concerns
-            pageCache.Clear(); cacheOrder.Clear();
+            ClearPageCache();
             if (pendingKey != null || shownKey != current) { navGen++; pendingKey = null; BuildAndSwap(current, false, true, false, false); return; }
             var old = pageHost.Children[0];
             var scroll = Descendants(old).OfType<ScrollViewer>().Select(v => (v.VerticalOffset, v.HorizontalOffset)).ToList();
@@ -315,7 +355,7 @@ namespace GimzzyLauncher
         void Rebuild()
         {
             if (current == null || current == "search") return;
-            navGen++; pendingKey = null; pageCache.Clear(); cacheOrder.Clear();
+            navGen++; pendingKey = null; ClearPageCache();
             BuildAndSwap(current, false, false, true, false);
         }
         // --uitest: the elements with an animation running, written when the set changes, so the CPU the tests measure at
