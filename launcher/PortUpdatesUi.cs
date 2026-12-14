@@ -50,7 +50,7 @@ namespace GimzzyLauncher
         void CheckPortUpdates(bool auto, Action done = null)
         {
             var ports = P.Ports.State.Ports.Where(p => p.Release != null).ToList();
-            if (ports.Count == 0) { if (!auto) Info("Nessun repository associato", "Associa il repository GitHub di un port (pulsante Repository… accanto al port) per ricevere i suoi aggiornamenti."); done?.Invoke(); return; }
+            if (ports.Count == 0) { if (!auto) Info("Nessun port collegato a GitHub", "Collega un port al suo repository GitHub (pulsante Collega GitHub… accanto al port, in Gestione port): da lì in poi gli aggiornamenti arrivano dalle sue release, senza ZIP da inserire a mano."); done?.Invoke(); return; }
             if (portUpdBusy) { done?.Invoke(); return; }
             // GitHub's limit still in force: asking again would only push its end further away
             if (GhLimited(out var still))
@@ -217,7 +217,7 @@ namespace GimzzyLauncher
             string channel = p.Channel, gpu = p.GpuVariant;
             var detected = Hw?.Main != null ? Hw.Main.Vendor : null;
             var sp = new StackPanel();
-            sp.Children.Add(T("Il repository da cui leggere le release di " + p.Display + ". Vale anche se il port è stato installato da uno ZIP: da qui in poi si aggiorna dalle sue release, e lo ZIP manuale resta sempre possibile.", "Muted"));
+            sp.Children.Add(T("Il repository da cui leggere le release di " + p.Display + ". Vale anche se il port è stato installato da uno ZIP o da una cartella: lo scrivi una volta sola, da qui in poi gli aggiornamenti arrivano dalle sue release e in Gestione port compare il pulsante Aggiorna. Lo ZIP manuale resta sempre possibile.", "Muted"));
             sp.Children.Add(Row("Repository GitHub", "proprietario/nome o indirizzo github.com", box));
             sp.Children.Add(Row("Release", null, Combo(new[] { ("", "Solo stabili"), ("prerelease", "Anche prerelease") }, channel ?? "", v => channel = v == "" ? null : v, 260)));
             sp.Children.Add(Row("Pacchetti per scheda video", "Quando una release ne pubblica uno per NVIDIA, AMD o Intel.",
@@ -229,8 +229,11 @@ namespace GimzzyLauncher
                     var why = P.Ports.Associate(p, box.Text, channel, gpu);
                     if (why != null) { Error("Repository non valido", why); return; }
                     portUpd.Remove(p.Id);
-                    Toast("Aggiornamenti di " + p.Name + " da " + p.Release, "ok");
+                    if (p.Release != null) Toast("Aggiornamenti di " + p.Name + " da " + p.Release, "ok");
                     Show("ports");
+                    // linked just now: look at once, so an update already out shows its Aggiorna button here
+                    // instead of waiting for the next start of the launcher
+                    if (p.Release != null) CheckPortUpdates(true);
                 }),
             };
             if (p.Release != null) buttons.Add(("Scollega", "GhostButton", () => { P.Ports.Associate(p, null); portUpd.Remove(p.Id); Show("ports"); }));
@@ -251,7 +254,21 @@ namespace GimzzyLauncher
                 if (p.Release == null)
                 {
                     var sug = PortRegistry.SuggestedRepo(p);
-                    help = "Nessun repository associato" + (sug != null ? " · il port indica github.com/" + sug : "") + ". Si aggiorna da ZIP.";
+                    help = sug != null
+                        ? "Non collegato a GitHub: il pacchetto indica github.com/" + sug + ". Collegandolo, gli aggiornamenti arrivano dalle sue release e qui compare il pulsante Aggiorna, senza ZIP da inserire a mano."
+                        : "Non collegato a GitHub: si aggiorna solo da ZIP inserito a mano. Collegandolo una volta al repository del port, gli aggiornamenti arrivano dalle sue release e qui compare il pulsante Aggiorna.";
+                    if (sug != null)
+                        acts.Add(Btn("Collega github.com/" + sug, () =>
+                        {
+                            var why = P.Ports.Associate(pp, sug, pp.Channel, pp.GpuVariant);
+                            if (why != null) { Error("Repository non valido", why); return; }
+                            portUpd.Remove(pp.Id);
+                            Toast("Aggiornamenti di " + pp.Name + " da " + pp.Release, "ok");
+                            Show("ports");
+                            CheckPortUpdates(true);
+                        }, true));
+                    else
+                        acts.Add(Btn("Collega GitHub…", () => AssociateRepository(pp), true));
                 }
                 else if (c == null) help = "github.com/" + p.Release + (p.Channel == "prerelease" ? " · anche prerelease" : "") + " · installata " + (p.ReleaseTag ?? p.Version) + " · da controllare";
                 else if (c.Error != null) help = "github.com/" + p.Release + " · non letto: " + c.Error;

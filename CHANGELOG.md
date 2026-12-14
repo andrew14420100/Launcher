@@ -21,6 +21,16 @@ era lento.
   `version.ini` e nome del file non la dichiarano; niente più «versione sconosciuta» scritta
   dal launcher.
 
+### Aggiornamenti dei port da GitHub
+- Un port che dichiara il suo repository GitHub nel pacchetto viene collegato da solo
+  all'installazione: quando esce una nuova release, nel launcher compare l'aggiornamento da
+  fare e si aggiorna con un clic, senza rimettere lo ZIP a mano ogni volta.
+- Per i port già installati senza collegamento (come VODKA da `skuza-oss/vodka`) in Gestione
+  port c'è il pulsante per collegare il repository in un clic; appena collegato parte subito
+  il controllo e, se c'è una versione più nuova, compare **Aggiorna** nella riga del port.
+- Nell'anteprima di importazione si può indicare il repository GitHub per gli aggiornamenti
+  una sola volta; per VODKA è già precompilato.
+
 ### Scorrimento
 - La rotellina non resta più intrappolata nei riquadri interni (note, log, elenchi): arrivato
   in fondo al riquadro, lo scorrimento prosegue sulla pagina.

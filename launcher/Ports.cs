@@ -74,6 +74,7 @@ namespace GimzzyLauncher.Porting
         [DataMember] public List<string> Env;       // NAME=value the profile or the package's manifest asks for
         [DataMember] public string Release;         // owner/repo on GitHub it was imported from, to look for updates
         [DataMember] public string Homepage;
+        [DataMember] public string UpdateRepo;      // repository the package declares for its updates, when it declares one
         [DataMember] public RuntimeSpec Runtime;        // from the profile or the package's manifest
         [DataMember] public string RuntimeConsent;      // fingerprint of the runtime description the user allowed
         [DataMember] public string SaveFormat;          // ports with the same format may share saves
@@ -514,6 +515,11 @@ namespace GimzzyLauncher.Porting
                 var env = new List<string>(a.Profile?.Env ?? new List<string>()); env.AddRange(a.Manifest?.Env ?? new List<string>());
                 if (!plan.IsUpdate || env.Count > 0) entry.Env = env;
                 if (a.Manifest?.Homepage != null) entry.Homepage = a.Manifest.Homepage;
+                if (a.Manifest?.UpdateRepository != null) entry.UpdateRepo = a.Manifest.UpdateRepository;
+                // a package that declares where its updates live is tied to that repository for good, so the next
+                // versions arrive from its GitHub releases instead of another ZIP picked by hand; an association the
+                // user already made is never replaced by what a later package declares
+                if (entry.Release == null && a.Manifest?.UpdateRepository != null) entry.Release = a.Manifest.UpdateRepository;
                 if (a.Family != null) { entry.Family = a.Family; entry.FamilySource = a.FamilySource; }
             }
             if (release != null) entry.Release = release;

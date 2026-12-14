@@ -70,9 +70,19 @@ namespace GimzzyLauncher.Porting
         [DataMember(Name = "delete")] public List<string> Delete = new List<string>();
         [DataMember(Name = "changelog")] public string Changelog;
         [DataMember(Name = "homepage")] public string Homepage;
+        // where its updates are published, however the package spells it: "autore/mio-port" or a github.com address
+        [DataMember(Name = "repository")] public string Repository;
+        [DataMember(Name = "repo")] public string Repo;
+        [DataMember(Name = "github")] public string Github;
+        [DataMember(Name = "updates")] public string Updates;
         [DataMember(Name = "runtime")] public RuntimeSpec Runtime;
         public string Path;                                          // where it was in the archive
         public bool IsUpdate => string.Equals(Type, "update", StringComparison.OrdinalIgnoreCase);
+        // The GitHub repository its updates come from: the first of the declared fields that names one, the homepage
+        // last. A value that names no repository is ignored, never a reason to refuse the package.
+        public string UpdateRepository =>
+            PortSources.Normalize(Repository) ?? PortSources.Normalize(Repo) ?? PortSources.Normalize(Github)
+            ?? PortSources.Normalize(Updates) ?? PortSources.Normalize(Homepage);
     }
 
     // Where a package came from, as far as the launcher can tell: the official build it knows, a checksum the
@@ -275,6 +285,9 @@ namespace GimzzyLauncher.Porting
             // A version that is not one ("2.1abc") is treated as absent, not as a reason to refuse the whole
             // manifest: the rest of what the package declares about itself stays valid.
             m.Version = Semver.Normalize(m.Version);
+            // repository fields are kept only when they name a repository: a wrong one is ignored, not fatal
+            m.Repository = PortSources.Normalize(m.Repository); m.Repo = PortSources.Normalize(m.Repo);
+            m.Github = PortSources.Normalize(m.Github); m.Updates = PortSources.Normalize(m.Updates);
             m.Base = Semver.Normalize(m.Base) ?? m.Base?.Trim();
             m.Env = m.Env ?? new List<string>(); m.Dependencies = m.Dependencies ?? new List<string>(); m.Delete = m.Delete ?? new List<string>();
             foreach (var d in m.Delete)
