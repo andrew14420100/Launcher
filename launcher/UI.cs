@@ -950,8 +950,28 @@ namespace GimzzyLauncher
             refresh();
             var detected = Card("Controller rilevati", null, pads, Buttons(Btn("Aggiorna", refresh, false, "")));
 
+            // The fix states come from reading the whole engine program (EngineReport): the first read
+            // takes seconds, so it runs in the background and fills the hero and this card when it lands.
+            // Building the page itself must stay immediate, also the very first time it is opened.
+            var fixBox = new StackPanel(); fixBox.Children.Add(T("Lettura dello stato nel motore…", "Muted"));
+            Bg(() => EngineReport(), rep =>
+            {
+                hero.report(rep);
+                fixBox.Children.Clear();
+                foreach (var r in rep.Where(r => r.Def.Group == "Controller" || r.Def.Group == "Mouse"))
+                {
+                    bool present = r.State == GimzzyFix.FixState.Applied || r.State == GimzzyFix.FixState.Integrated;
+                    bool off = present && r.Def.HasSwitch && SwitchUsable(r) && !FixSwitches.On(Cfg, r.Def.Id);
+                    fixBox.Children.Add(Check(present && !off, r.Def.Name + (off ? " (disattivata)" : present ? "" : " · " + GimzzyFix.FixText.It(r.State)), r.Def.Desc, !present || off));
+                }
+            }, ex =>
+            {
+                hero.report(null);
+                fixBox.Children.Clear();
+                fixBox.Children.Add(Check(false, "Stato dei fix non leggibile", ex.Message, true));
+            });
             var mods = Card("Modifiche ai controlli", "Stato reale nel motore installato; si attivano e disattivano in Fix e miglioramenti.",
-                FixStates("Controller", "Mouse"),
+                fixBox,
                 RuntimePadSupport(),
                 Buttons(Btn("Fix e miglioramenti", () => Show("fixes"), false, "\ue90f")));
 
