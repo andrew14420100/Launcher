@@ -114,6 +114,46 @@ namespace GimzzyLauncher
         // =====================================================================================================
         // page frame: title, sections strip, cards, details panel (beside the cards, or below them when room is short)
         // =====================================================================================================
+        // The wheel over a card: WPF gives it to the innermost ScrollViewer (the notes and logs inside cards,
+        // the text host inside a TextBox) and that viewer keeps it even at its end or with nothing to scroll,
+        // so the page behind it never moves; a closed ComboBox under the pointer can likewise take the wheel
+        // for its selection instead of letting the page scroll. Route the wheel here, in the preview phase:
+        // the inner viewer scrolls while it still can in that direction, whatever is left of the notch goes
+        // to the page, and a ComboBox never changes value because the user meant to scroll past it.
+        static void WheelToPage(ScrollViewer page) { page.PreviewMouseWheel += (s, e) => WheelRoute(page, page, e); }
+        static void WheelRoute(ScrollViewer page, DependencyObject boundary, MouseWheelEventArgs e)
+        {
+            if (e.Delta == 0) return;
+            ScrollViewer inner = null; bool combo = false;
+            for (var d = e.OriginalSource as DependencyObject; d != null && d != boundary; d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+            {
+                if (d is ComboBox cb) { if (cb.IsDropDownOpen) return; combo = true; }
+                else if (d is ScrollViewer sv && sv != page && inner == null)
+                {
+                    // the sections strip scrolls sideways: its own handler takes the wheel while it can move
+                    if (sv.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled) { if (sv.ScrollableWidth > 0.5) return; }
+                    else inner = sv;
+                }
+            }
+            if (inner == null && !combo && boundary == page) return;   // nothing in the way: the page scrolls as WPF already does
+            double step = WheelStep(page, e.Delta);
+            if (inner != null && step != 0)
+            {
+                double room = Math.Max(0, step > 0 ? inner.ScrollableHeight - inner.VerticalOffset : inner.VerticalOffset);
+                double take = Math.Max(-room, Math.Min(room, step));
+                if (take != 0) inner.ScrollToVerticalOffset(inner.VerticalOffset + take);
+                step -= take;
+            }
+            if (step != 0) page.ScrollToVerticalOffset(Math.Max(0, Math.Min(page.ScrollableHeight, page.VerticalOffset + step)));
+            e.Handled = true;
+        }
+        // one notch as Windows is set to scroll it: WheelScrollLines lines, or a page at a time when negative
+        static double WheelStep(ScrollViewer sv, int delta)
+        {
+            int lines = SystemParameters.WheelScrollLines;
+            if (lines < 0) return -delta / 120.0 * sv.ViewportHeight * 0.9;
+            return -delta / 120.0 * lines * 16;
+        }
         UIElement PageFrame(string key, string title, string sub, UIElement[] items)
         {
             var cards = items.Where(i => i != null).ToList();
@@ -125,6 +165,7 @@ namespace GimzzyLauncher
 
             var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, PanningMode = PanningMode.VerticalOnly };
             System.Windows.Automation.AutomationProperties.SetAutomationId(sv, "page-scroll");
+            WheelToPage(sv);
             // sections: the page's cards (or, in the launcher's settings, its three pages)
             var sections = cards.OfType<FrameworkElement>().Where(c => c.Tag is CardInfo).ToList();
             var strip = new StackPanel { Orientation = Orientation.Horizontal };
@@ -183,6 +224,9 @@ namespace GimzzyLauncher
             var insp = Inspector(key, title, sub, sections.Count, rows, cards);
             if (insp != null)
             {
+                // beside the cards the details panel is outside the page scroller: at its own end the wheel
+                // would stop there instead of moving the page (below the cards WheelToPage already covers it)
+                insp.PreviewMouseWheel += (s, e) => WheelRoute(sv, insp, e);
                 bool beside = false; bool first = true;
                 Action place = () =>
                 {

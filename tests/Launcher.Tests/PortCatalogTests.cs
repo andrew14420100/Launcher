@@ -141,7 +141,7 @@ namespace Launcher.Tests
             Assert.Equal("Vodka", p.Name); Assert.Equal("2.1.0", p.Version);
             Assert.Equal(Contract.Custom, p.Contract); Assert.Equal("--game \"{game_exe}\"", p.Args);
             Assert.Equal("Vodka", p.Family); Assert.Equal("nome dichiarato, non verificato", p.FamilySource);
-            Assert.Equal("sconosciuta", p.Provenance);
+            Assert.Equal("locale", p.Provenance);   // chosen by hand on this PC: a local import, not an unknown origin
             Assert.False(p.Verified);                         // declared, not proven: only a session or a probe verifies it
             Assert.Contains("Prima versione pubblica.", r.Changelog(p, "2.1.0"));
         }
@@ -338,8 +338,8 @@ namespace Launcher.Tests
             Assert.Equal("2.1.0", plan.Version);
             Assert.Contains("port.json", plan.VersionSource);
             Assert.DoesNotContain(plan.Warnings, w => w.Contains("sconosciuta"));
-            Assert.Equal(Provenance.Unknown, a.Provenance);
-            Assert.Contains("non verificata automaticamente", a.ProvenanceNote);
+            Assert.Equal(Provenance.Local, a.Provenance);
+            Assert.Contains("importato da te da questo PC", a.ProvenanceNote);
             Assert.Equal(PortMatch.New, r.Propose(plan, null, a).Match);
         }
 
@@ -483,5 +483,57 @@ namespace Launcher.Tests
             var empty = Path.Combine(f.Dir, "vuota"); Directory.CreateDirectory(empty); File.WriteAllText(Path.Combine(empty, "note.txt"), "x");
             Assert.Throws<PackageException>(() => r.PackFolder(empty));
         }
+        // The chip in Gestione port: a local import says so, also for ports installed before the label
+        // existed (registry still "sconosciuta", no GitHub repository associated). A download without a
+        // published hash is said plainly, never as an alarm and never as a local import.
+        [Theory]
+        [InlineData("locale", null, false, "Importato da te da questo PC")]
+        [InlineData("sconosciuta", null, false, "Importato da te da questo PC")]
+        [InlineData("sconosciuta", "owner/repo", false, "Scaricato da GitHub, origine non verificata automaticamente")]
+        [InlineData("ufficiale", null, false, "Build ufficiale riconosciuta")]
+        [InlineData("pubblicato", "owner/repo", false, "SHA-256 uguale a quello pubblicato")]
+        [InlineData(null, null, true, "Incluso nel pacchetto del launcher")]
+        [InlineData(null, null, false, "Origine non registrata")]
+        public void The_provenance_chip_says_where_the_port_came_from(string stored, string release, bool builtin, string expected)
+        {
+            Assert.Equal(expected, ProvenanceText.Of(stored, release, builtin));
+        }
+
+        // What the launcher downloaded itself (UserData\downloads) is not a local import, even when GitHub
+        // published no checksum for it; the same file chosen by hand elsewhere is.
+        [Fact]
+        public void A_downloaded_package_without_a_published_hash_is_not_a_local_import()
+        {
+            var f = new Fixture();
+            var r = Registry(f);
+            var zip = f.Zip("pacchetto.zip", new (string, object)[] { ("Port/bin/larp.exe", LarpLike("x")), ("Port/bin/version.ini", "version = 1.0.0\n") });
+            var downloaded = Path.Combine(f.Root, "UserData", "downloads", "owner_repo", "pacchetto.zip");
+            Directory.CreateDirectory(Path.GetDirectoryName(downloaded));
+            File.Copy(zip, downloaded);
+            var (_, a) = r.Read(downloaded, Sha256Text.OfFile(downloaded), null);
+            Assert.Equal(Provenance.Unknown, a.Provenance);
+            var (_, local) = r.Read(zip, Sha256Text.OfFile(zip), null);
+            Assert.Equal(Provenance.Local, local.Provenance);
+        }
+
+        // The engine program's resource version fills only a plan that declares none: manifest, version.ini
+        // and the file name all win over it, and the "no version declared" warning goes away with it.
+        [Fact]
+        public void The_pe_version_is_only_the_last_resort()
+        {
+            var analysis = new PortAnalysis { PeVersion = "3.4.5.6" };
+            var plan = new PackagePlan { EngineName = "larp.exe" };
+            plan.Warnings.Add("Il pacchetto non dichiara la sua versione: viene installato senza versione dichiarata.");
+            PortRegistry.ApplyPeVersion(plan, analysis);
+            Assert.Equal("3.4.5.6", plan.Version);
+            Assert.Contains("risorse del programma", plan.VersionSource);
+            Assert.Empty(plan.Warnings);
+
+            var declared = new PackagePlan { EngineName = "larp.exe", Version = "5", VersionSource = "nome del file" };
+            PortRegistry.ApplyPeVersion(declared, analysis);
+            Assert.Equal("5", declared.Version);
+            Assert.Equal("nome del file", declared.VersionSource);
+        }
+
     }
 }

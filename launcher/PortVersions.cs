@@ -115,7 +115,17 @@ namespace GimzzyLauncher.Porting
                 !(plan.VersionSource ?? "").StartsWith("cartella", StringComparison.Ordinal)) return;
             plan.Version = v;
             plan.VersionSource = manifest.Path ?? "port.json";
-            plan.Warnings.RemoveAll(w => w.Contains("viene installato come") && w.Contains("sconosciuta"));
+            plan.Warnings.RemoveAll(w => w.Contains("senza versione dichiarata") || (w.Contains("viene installato come") && w.Contains("sconosciuta")));
+        }
+
+        // The version from the engine program's resources fills only a plan that still declares none: a
+        // manifest, a version.ini or even the file name the user sees always wins over a build resource.
+        public static void ApplyPeVersion(PackagePlan plan, PortAnalysis analysis)
+        {
+            if (plan == null || plan.Version != null || analysis?.PeVersion == null) return;
+            plan.Version = analysis.PeVersion;
+            plan.VersionSource = "risorse del programma " + plan.EngineName;
+            plan.Warnings.RemoveAll(w => w.Contains("senza versione dichiarata"));
         }
 
         public PortAnalysis Analyze(string zip, PackagePlan plan, string publishedSha256 = null, string publishedBy = null)
@@ -127,19 +137,29 @@ namespace GimzzyLauncher.Porting
                 using (var z = PackageInstaller.OpenZip(zip))
                 {
                     manifest = PortCatalog.ReadManifest(z, plan) ?? Peek(z).manifest;
-                    var engine = plan.IsUpdate ? null : plan.BinFiles.FirstOrDefault(f => f.rel.Equals(plan.EngineName, StringComparison.OrdinalIgnoreCase)).item;
+                    // also for an incremental package that carries the engine: its resources may declare the version
+                    var engine = plan.BinFiles.FirstOrDefault(f => f.rel.Equals(plan.EngineName, StringComparison.OrdinalIgnoreCase)).item;
                     if (engine != null)
                     {
                         tmp = Path.Combine(Path.GetTempPath(), "gimzzy-port-" + Guid.NewGuid().ToString("N") + ".bin");
                         var entry = z.Entries.FirstOrDefault(e => e.FullName.Replace('\\', '/').Equals(engine.Path, StringComparison.OrdinalIgnoreCase));
                         if (entry != null) using (var src = entry.Open()) using (var dst = File.Create(tmp)) src.CopyTo(dst);
                         else tmp = null;
-                        if (tmp != null) try { scanned = EngineScanner.Scan(tmp, KnownKeys, KnownNames); } catch (Exception e) { Log("scan of the package's engine: " + e.Message); }
+                        if (tmp != null && !plan.IsUpdate) try { scanned = EngineScanner.Scan(tmp, KnownKeys, KnownNames); } catch (Exception e) { Log("scan of the package's engine: " + e.Message); }
                     }
                 }
                 ApplyManifestVersion(plan, manifest);
                 var sys = new List<string> { Environment.SystemDirectory };
-                var a = Catalog.Analyze(plan, manifest, scanned, tmp, sys, publishedSha256, publishedBy, State.Ports);
+                // A file or folder the user picked on this PC is a local import: no published hash exists for
+                // it, and that is normal. What the launcher downloaded itself sits in UserData\downloads and
+                // keeps the plainer "origin not verified" when GitHub published no checksum for it.
+                var downloads = Path.GetFullPath(Path.Combine(UserData, "downloads")) + Path.DirectorySeparatorChar;
+                bool local = string.IsNullOrEmpty(publishedSha256) &&
+                    !Path.GetFullPath(zip).StartsWith(downloads, StringComparison.OrdinalIgnoreCase);
+                var a = Catalog.Analyze(plan, manifest, scanned, tmp, sys, publishedSha256, publishedBy, State.Ports, local);
+                // The engine program's own resources, last: only when nothing declared a version anywhere else.
+                a.PeVersion = tmp != null ? PackageInspector.PeVersion(tmp) : null;
+                ApplyPeVersion(plan, a);
                 if (plan.IsUpdate && manifest?.Engine == null && manifest != null && manifest.Base == null)
                     a.Conflicts.RemoveAll(c => c.StartsWith("aggiornamento per la versione", StringComparison.Ordinal));
                 return a;

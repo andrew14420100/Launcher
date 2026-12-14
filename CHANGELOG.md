@@ -4,6 +4,36 @@ Versioni del **launcher** (GIMZZY Launcher, GIMZZY Updater, APPLICA-FIX). Le ver
 motore contenuto in `bin` sono indipendenti e compaiono nella pagina Aggiornamenti.
 Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazione [SemVer](https://semver.org/lang/it/).
 
+## [2.0.3] - 2026-12-14
+
+Correzioni dalla prova sul campo della 2.0.2: il port importato risultava ancora «sconosciuto»
+in Gestione port, in alcune sezioni non si riusciva a scorrere in giù e cambiare sezione
+era lento.
+
+### Port importati da questo PC
+- Un port importato da una cartella o da uno ZIP scelto sul proprio PC ora risulta
+  **«Importato da te da questo PC»** in Gestione port e nell'anteprima, invece di «Origine non
+  verificata»: non esiste un hash ufficiale con cui confrontare quel file, ed è normale per un
+  import locale. Vale anche per i port già installati, senza reinstallarli.
+- Solo un download GitHub senza checksum pubblicato resta «origine non verificata
+  automaticamente», perché lì non c'è davvero nulla con cui verificarlo.
+- La versione del motore si legge anche dalle risorse del programma, quando manifest,
+  `version.ini` e nome del file non la dichiarano; niente più «versione sconosciuta» scritta
+  dal launcher.
+
+### Scorrimento
+- La rotellina non resta più intrappolata nei riquadri interni (note, log, elenchi): arrivato
+  in fondo al riquadro, lo scorrimento prosegue sulla pagina.
+- Sopra le tendine chiuse la rotellina scorre la pagina, senza cambiare il valore scelto.
+
+### Velocità
+- Cliccare una sezione risponde subito: la pagina nuova si costruisce mentre quella attuale
+  resta visibile, e cliccando in fretta più sezioni viene costruita solo l'ultima.
+- Tornare su una sezione appena vista la riusa invece di ricostruirla da zero, con
+  invalidazione immediata quando qualcosa cambia (installazioni, fix, port attivo).
+- In Risparmio risorse niente animazione di ingresso sulle pagine e niente dissolvenza dei
+  colori a ogni cambio sezione.
+
 ## [2.0.2] - 2026-12-14
 
 Correzioni dai problemi segnalati usando il launcher: port che risultava con fonte sconosciuta,

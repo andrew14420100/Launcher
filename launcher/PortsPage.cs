@@ -61,20 +61,13 @@ namespace GimzzyLauncher
 
         static string FamilyText(PortEntry p)
         {
-            if (string.IsNullOrEmpty(p.Family)) return "Famiglia non riconosciuta";
-            return p.Family + (p.FamilySource != null && p.FamilySource.Contains("non verificato") ? " (nome dichiarato, non verificato)" : "");
+            if (string.IsNullOrEmpty(p.Family)) return "Famiglia non dichiarata dal pacchetto";
+            return p.Family + (p.FamilySource != null && p.FamilySource.Contains("non verificato") ? " (nome dichiarato dal pacchetto)" : "");
         }
 
-        static string ProvenanceText(PortEntry p)
-        {
-            switch (p.Provenance)
-            {
-                case "ufficiale": return "Build ufficiale riconosciuta";
-                case "pubblicato": return "SHA-256 uguale a quello pubblicato";
-                case "sconosciuta": return "Origine non verificata";
-                default: return p.Builtin ? "Incluso nel pacchetto del launcher" : "Origine non registrata";
-            }
-        }
+        // The chip in Gestione port: a port imported from a file or folder on this PC says so, also when it
+        // was installed before that label existed and the registry still carries "sconosciuta".
+        static string ProvenanceText(PortEntry p) => GimzzyLauncher.Porting.ProvenanceText.Of(p.Provenance, p.Release, p.Builtin);
 
         Border PortListCard()
         {
@@ -114,7 +107,7 @@ namespace GimzzyLauncher
                         acts.Insert(0, Btn("Ripristina", () => RestorePortVersion(p, vv), true));
                         acts.Add(Btn("Elimina", () => DeletePortVersion(p, vv)));
                     }
-                    list.Children.Add(Row("Versione " + (v.Version ?? "?"), help, Buttons(acts.ToArray())));
+                    list.Children.Add(Row(v.Version == null || v.Version == "0.0.0" || v.Version == "sconosciuta" ? "Versione non dichiarata" : "Versione " + v.Version, help, Buttons(acts.ToArray())));
                 }
                 if (vs.Count <= 1) list.Children.Add(T("Le versioni sostituite da un aggiornamento restano qui, fino a " + PortRegistry.KeepVersions + ", per tornare indietro. Le copie create a mano non vengono mai eliminate da sole.", "Muted"));
             }, e => { list.Children.Clear(); list.Children.Add(T("Versioni non lette: " + e.Message, "Muted")); });

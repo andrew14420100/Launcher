@@ -10,6 +10,7 @@
 // staging, backup, swap, verification, rollback on any failure.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -684,6 +685,31 @@ KNOWN ISSUES
             public string Result => versions.Where(set => set.Count == 1).Select(set => set.Single()).FirstOrDefault();
         }
 
+        // The version in the engine program's own Windows resources (ProductVersion, then FileVersion): the
+        // last source tried, when manifest, version.ini and the file name declare nothing. Read from the file
+        // on disk, never by running it; on a system without those resources (the Linux tests) it degrades to
+        // null instead of failing. Empty and all-zero values declare nothing and are never invented into one.
+        public static string PeVersion(string file)
+        {
+            if (string.IsNullOrEmpty(file)) return null;
+            try
+            {
+                var info = FileVersionInfo.GetVersionInfo(file);
+                return NormalizePeVersion(info.ProductVersion) ?? NormalizePeVersion(info.FileVersion);
+            }
+            catch { return null; }
+        }
+
+        public static string NormalizePeVersion(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var first = raw.Trim().Split(new[] { ' ', ',', ';' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            var v = Semver.Normalize(first);
+            if (v == null) return null;
+            var core = v.Split('-', '+')[0];
+            return core.Split('.').All(x => x.TrimStart('0').Length == 0) ? null : v;
+        }
+
         // "4.0.4-UPDATE", "1.2.0-win64-full", "2.0-nvidia-hotfix": the kind of package, the platform and the card
         // written after a version in a name are not part of it. A word that is none of those ("-DLSS-3.5") is not
         // swallowed into the version either: the version ends before it.
@@ -800,7 +826,7 @@ KNOWN ISSUES
             }
             var zipVersion = NameVersionIn(Path.GetFileNameWithoutExtension(plan.Zip ?? ""));
             if (zipVersion != null) found.Add((zipVersion, "nome del file"));
-            if (found.Count == 0) { plan.Warnings.Add("Il pacchetto non dichiara la sua versione: viene installato come \"sconosciuta\"."); return; }
+            if (found.Count == 0) { plan.Warnings.Add("Il pacchetto non dichiara la sua versione (né port.json, né version.ini, né il nome del file): viene installato senza versione dichiarata."); return; }
             plan.Version = found[0].v; plan.VersionSource = found[0].from;
             var other = found.Skip(1).Where(f => Semver.Compare(f.v, plan.Version) != 0).ToList();
             if (other.Count > 0) plan.Warnings.Add("La versione " + plan.Version + " (" + plan.VersionSource + ") non coincide con " + string.Join(", ", other.Select(o => o.v + " (" + o.from + ")")) + ": vale quella dichiarata dal pacchetto.");
@@ -1034,13 +1060,21 @@ KNOWN ISSUES
                 foreach (var d in plan.EmptyDirs) Directory.CreateDirectory(Path.Combine(staging, d.StartsWith("bin/") ? "bin" : "root", (d.StartsWith("bin/") ? d.Substring(4) : d).Replace('/', Path.DirectorySeparatorChar)));
                 var stagedBin = Path.Combine(staging, "bin");
                 var larpHash = Sha256Text.OfFile(Path.Combine(stagedBin, plan.EngineName));
+                // Nothing declared a version anywhere: the staged engine's own resources are the last word,
+                // read from the file about to be installed (never run), before anything is written down.
+                if (plan.Version == null)
+                {
+                    var pe = PackageInspector.PeVersion(Path.Combine(stagedBin, plan.EngineName));
+                    if (pe != null) { plan.Version = pe; plan.VersionSource = "risorse del programma " + plan.EngineName; result.Version = pe; }
+                }
                 // The version.ini that stays must say the version being installed: an incremental package that does
                 // not carry one keeps the old file, and a manifest-only version would otherwise be lost at restart.
                 // The key is rewritten in any case, and added when the file has none.
                 var stagedIni = Path.Combine(stagedBin, "version.ini");
                 if (plan.Version != null && File.Exists(stagedIni)) StampVersion(stagedIni, plan.Version);
                 if (!File.Exists(Path.Combine(stagedBin, "version.ini")))
-                    File.WriteAllText(Path.Combine(stagedBin, "version.ini"), "; Scritto dal launcher all'installazione: il pacchetto non ne conteneva uno.\r\nversion = " + result.Version +
+                    // no version declared anywhere: the key stays empty rather than inventing one
+                    File.WriteAllText(Path.Combine(stagedBin, "version.ini"), "; Scritto dal launcher all'installazione: il pacchetto non ne conteneva uno.\r\nversion = " + (plan.Version ?? "") +
                         "\r\nbuild = " + Path.GetFileName(plan.Zip) + " (SHA-256 " + plan.Sha256.Substring(0, 16) + "…)\r\nfeatures = \r\n" +
                         (plan.EngineName.Equals("larp.exe", StringComparison.OrdinalIgnoreCase) ? "" : "engine = " + plan.EngineName + "\r\n"), new UTF8Encoding(false));
                 foreach (var name in InstallLayout.BinPreferences)
@@ -1141,6 +1175,9 @@ KNOWN ISSUES
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+            // last, the version in the engine program's own resources, before declaring nothing
+            var pe = exe != null ? PackageInspector.PeVersion(exe) : null;
+            if (pe != null) return pe;
             return raw ?? "0.0.0";
         }
 

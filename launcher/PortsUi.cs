@@ -157,12 +157,18 @@ namespace GimzzyLauncher
             var prop = reg.Propose(plan, plan.IsUpdate ? reg.UpdateTarget(a?.Manifest, forPort)?.Id : forPort, a);
             var sp = new StackPanel();
             if (a != null)
-                sp.Children.Add(Check(a.Provenance != Provenance.Unknown, a.Provenance == Provenance.Official ? "Pacchetto ufficiale verificato" : a.Provenance == Provenance.Published ? "Corrisponde all'hash pubblicato" : "Origine non verificata automaticamente",
-                    a.Provenance == Provenance.Unknown
+                sp.Children.Add(Check(a.Provenance != Provenance.Unknown,
+                    a.Provenance == Provenance.Official ? "Pacchetto ufficiale verificato"
+                    : a.Provenance == Provenance.Published ? "Corrisponde all'hash pubblicato"
+                    : a.Provenance == Provenance.Local ? "Importato da te da questo PC"
+                    : "Origine non verificata automaticamente",
+                    a.Provenance == Provenance.Local
+                        ? "Hai scelto tu questo file o questa cartella su questo PC. Non c'è un hash ufficiale o pubblicato con cui confrontarlo, ed è normale per un import locale: significa solo che il launcher non può verificarne l'origine da solo, non che il pacchetto sia pericoloso.\nSHA-256 " + plan.Sha256 + "\nInstalla solo pacchetti di cui conosci la fonte."
+                        : a.Provenance == Provenance.Unknown
                         ? "Non c'è un hash ufficiale o pubblicato con cui confrontare questo pacchetto: significa solo che il launcher non può verificarne l'origine da solo, non che il pacchetto sia pericoloso.\nSHA-256 " + plan.Sha256 + "\nInstalla solo pacchetti di cui conosci la fonte."
                         : char.ToUpper(a.ProvenanceNote[0]) + a.ProvenanceNote.Substring(1) + ".\nSHA-256 " + plan.Sha256, a.Provenance == Provenance.Unknown));
             else sp.Children.Add(Check(true, "SHA-256 calcolato dal launcher", plan.Sha256));
-            var family = a?.Family != null ? " · famiglia " + a.Family + " (" + a.FamilySource + ")" : "";
+            var family = a?.Family != null ? " · famiglia " + a.Family + " (" + GimzzyLauncher.Porting.ProvenanceText.FamilySource(a.FamilySource) + ")" : "";
             sp.Children.Add(Check(true, "Port: " + prop.Name, "Nome da " + prop.NameSource + family + " · programma " + plan.EngineName + (a?.Arch != null ? " (" + a.Arch + ")" : "") +
                 (plan.Version != null ? " · versione " + plan.Version + " (da " + plan.VersionSource + ")" : " · versione non dichiarata")));
 
@@ -224,7 +230,7 @@ namespace GimzzyLauncher
             TextBox args = null; CheckBox keepProfile = null;
             if (!prop.Recognized)
             {
-                var h = T("Motore non riconosciuto: configurazione guidata", "Body"); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 12, 0, 4); sp.Children.Add(h);
+                var h = T("Motore nuovo per il launcher: configurazione guidata", "Body"); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 12, 0, 4); sp.Children.Add(h);
                 sp.Children.Add(T("Nessun profilo descrive " + plan.EngineName + ". La configurazione passo per passo ti fa scegliere programma, argomenti, impostazioni, salvataggi e una prova di avvio. Se conosci già gli argomenti, scrivili qui come li indica chi distribuisce il port: {game_exe} è l'eseguibile del gioco, {game_dir} la sua cartella. Le impostazioni compariranno quando il motore le descrive (settings-template.ini) o le legge. Il port resta «da verificare» finché una partita non dura almeno un minuto.", "Muted"));
                 args = new TextBox { Text = prop.Existing?.Args ?? "\"{game_exe}\"", Margin = new Thickness(0, 8, 0, 0), MaxWidth = 600, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 360 };
                 sp.Children.Add(args);
@@ -317,7 +323,9 @@ namespace GimzzyLauncher
                 bool isActive = P.Ports.Active == port;
                 var msg = prop.Existing == null
                     ? port.Display + " è installato in " + port.Root + ", accanto agli altri port."
-                    : "È installata la versione " + r.Version + " di " + port.Name + " (prima: " + r.PreviousVersion + "). La versione precedente resta tra le versioni del port, in Gestione port.";
+                    : r.Version == "sconosciuta"
+                        ? port.Name + " è installato senza versione dichiarata (il pacchetto non la dichiara). La versione precedente resta tra le versioni del port, in Gestione port."
+                        : "È installata la versione " + r.Version + " di " + port.Name + " (prima: " + r.PreviousVersion + "). La versione precedente resta tra le versioni del port, in Gestione port.";
                 if (r.KeptUserFiles.Count > 0) msg += "\n\nConservati i tuoi file del motore: " + string.Join(", ", r.KeptUserFiles) + ".";
                 msg += "\n\nSalvataggi, preferenze del launcher, contenuti del gioco e shader compilati non sono stati toccati.";
                 Log.W("port installed: " + port.Signature + " from " + Path.GetFileName(file) + " (" + (port.Kind ?? "full") + ", " + (port.Provenance ?? "?") + ")");

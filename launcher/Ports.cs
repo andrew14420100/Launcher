@@ -67,7 +67,7 @@ namespace GimzzyLauncher.Porting
         [DataMember] public string ProfileId;       // the catalog profile its structure matched, if any
         [DataMember] public string Family;
         [DataMember] public string FamilySource;
-        [DataMember] public string Provenance;      // ufficiale | pubblicato | sconosciuta, for the ZIP it came from
+        [DataMember] public string Provenance;      // ufficiale | pubblicato | locale | sconosciuta, for the ZIP it came from
         [DataMember] public string ProvenanceNote;
         [DataMember] public string Arch;
         [DataMember] public string Kind;            // full | update: how the version in place arrived
@@ -82,7 +82,8 @@ namespace GimzzyLauncher.Porting
         [DataMember] public string Channel;             // null: stable releases only; "prerelease": pre-releases too
         [DataMember] public string GpuVariant;          // null: this PC's card; nvidia | amd | intel | generic
         public bool Builtin => Root == ".";
-        public string Display => Name + (string.IsNullOrEmpty(Version) ? "" : " " + Version);
+        // No version declared is shown as no version, never as a made-up one ("0.0.0", "sconosciuta").
+        public string Display => Name + (string.IsNullOrEmpty(Version) || Version == "0.0.0" || Version == "sconosciuta" || Version == "?" ? "" : " " + Version);
         // Settings written for one engine are not left to another: a different port or version is a different signature.
         // The program alone changing (GIMZZY's fixes rebuild it, the chosen icons are written into it) keeps the settings.
         public string Signature => Id + "|" + Regex.Replace(Version ?? "?", @"\+.*$", "");
@@ -481,6 +482,7 @@ namespace GimzzyLauncher.Porting
                         p.Delete.AddRange(a.Manifest.Delete);
                         ApplyManifestVersion(p, a.Manifest);   // safety net, with the same normalization as the preview
                     }
+                    ApplyPeVersion(p, a);   // the preview's last-resort version, so install and preview agree
                     if (p.IsUpdate && p.Version == null) return "L'aggiornamento non dichiara la versione a cui porta il port (version.ini o port.json): non viene applicato, per non confondere la versione installata.";
                     if (p.IsUpdate && p.Delete.Any(d => d.Equals(p.EngineName, StringComparison.OrdinalIgnoreCase))) return "L'aggiornamento chiede di eliminare il programma del motore: rifiutato.";
                     return null;
@@ -502,7 +504,11 @@ namespace GimzzyLauncher.Porting
             entry.Kind = plan.IsUpdate ? "update" : "full";
             if (a != null)
             {
-                entry.Provenance = a.Provenance == Provenance.Official ? "ufficiale" : a.Provenance == Provenance.Published ? "pubblicato" : "sconosciuta";
+                // A package that arrived from a GitHub release is never stored as a local import, whatever
+                // the analysis guessed from where the file was sitting.
+                entry.Provenance = a.Provenance == Provenance.Official ? "ufficiale"
+                    : a.Provenance == Provenance.Published ? "pubblicato"
+                    : a.Provenance == Provenance.Local && release == null ? "locale" : "sconosciuta";
                 entry.ProvenanceNote = a.ProvenanceNote;
                 if (a.Arch != null) entry.Arch = a.Arch;
                 var env = new List<string>(a.Profile?.Env ?? new List<string>()); env.AddRange(a.Manifest?.Env ?? new List<string>());
