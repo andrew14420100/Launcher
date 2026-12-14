@@ -74,7 +74,10 @@ namespace GimzzyLauncher.Porting
         [DataMember] public List<string> Env;       // NAME=value the profile or the package's manifest asks for
         [DataMember] public string Release;         // owner/repo on GitHub it was imported from, to look for updates
         [DataMember] public string Homepage;
-        [DataMember] public string UpdateRepo;      // repository the package declares for its updates, when it declares one
+        // EmitDefaultValue false: a register written before this field existed must come back unchanged when the
+        // launcher rewrites it over an older profile (no "UpdateRepo": null appearing in the user's ports.json);
+        // a declared repository is written and read back as before.
+        [DataMember(EmitDefaultValue = false)] public string UpdateRepo;   // repository the package declares for its updates, when it declares one
         [DataMember] public RuntimeSpec Runtime;        // from the profile or the package's manifest
         [DataMember] public string RuntimeConsent;      // fingerprint of the runtime description the user allowed
         [DataMember] public string SaveFormat;          // ports with the same format may share saves

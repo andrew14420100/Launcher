@@ -149,6 +149,40 @@ namespace Launcher.Tests
             Assert.Throws<InvalidOperationException>(() => r.Remove(own.Id));
         }
 
+        // The register of a user coming from an older launcher: the package's own port, renamed by the user and
+        // tied to its repository. Starting the new launcher (which finds the port in bin\ again) and rewriting
+        // ports.json must keep every one of those choices; and a register written before UpdateRepo existed
+        // must not gain a null field just because the new launcher saved it again.
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void The_builtin_port_keeps_the_users_register_entries(bool declaresRepo)
+        {
+            var f = new Fixture().Installed("4.0.0");
+            f.Write("bin/larp.exe", Engine("own", true, "4.0.0", Larp400));
+            f.Write("UserData/ports.json",
+                "{ \"Schema\": 1, \"Active\": \"gimzzy\", \"SettingsFor\": \"gimzzy|4.0.0\", \"LastRun\": \"gimzzy|4.0.0\", \"Ports\": [ { " +
+                "\"Id\": \"gimzzy\", \"Name\": \"GIMZZY (collaudo)\", \"Version\": \"4.0.0\", \"Root\": \".\", \"Engine\": \"larp.exe\", \"Contract\": \"larp\", " +
+                "\"ProfileId\": \"gimzzy\", \"Family\": \"GIMZZY\", \"Release\": \"andrew14420100/GIMZZY\", \"ReleaseTag\": \"v4.0.0\", " +
+                "\"Channel\": \"prerelease\", \"GpuVariant\": \"amd\"" +
+                (declaresRepo ? ", \"UpdateRepo\": \"andrew14420100/GIMZZY\"" : "") + " } ] }");
+            var r = Registry(f);
+            var p = Assert.Single(r.State.Ports);
+            Assert.Equal("GIMZZY (collaudo)", p.Name);
+            Assert.Equal(declaresRepo ? "andrew14420100/GIMZZY" : null, p.UpdateRepo);
+            Assert.Equal("andrew14420100/GIMZZY", p.Release); Assert.Equal("v4.0.0", p.ReleaseTag);
+            Assert.Equal("prerelease", p.Channel); Assert.Equal("amd", p.GpuVariant);
+            r.Save();
+            var raw = f.Read("UserData/ports.json");
+            if (declaresRepo) { Assert.Contains("\"UpdateRepo\"", raw); Assert.Contains("andrew14420100/GIMZZY", raw); }
+            else Assert.DoesNotContain("UpdateRepo", raw);   // nothing new appears in a register that never had it
+            var again = Assert.Single(new PortRegistry(f.Root).Load().State.Ports);
+            Assert.Equal("GIMZZY (collaudo)", again.Name);
+            Assert.Equal(p.UpdateRepo, again.UpdateRepo);
+            Assert.Equal("andrew14420100/GIMZZY", again.Release); Assert.Equal("v4.0.0", again.ReleaseTag);
+            Assert.Equal("prerelease", again.Channel); Assert.Equal("amd", again.GpuVariant);
+        }
+
         [Fact]
         public void An_existing_install_keeps_its_settings_on_the_first_start_with_ports()
         {
