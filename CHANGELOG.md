@@ -4,10 +4,97 @@ Versioni del **launcher** (GIMZZY Launcher, GIMZZY Updater, APPLICA-FIX). Le ver
 motore contenuto in `bin` sono indipendenti e compaiono nella pagina Aggiornamenti.
 Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazione [SemVer](https://semver.org/lang/it/).
 
-## [2.0.0] - non pubblicata
+## [2.0.1] - 2026-12-14
 
-In preparazione nella PR #7. Questa sezione riporta la gestione dei port; l'interfaccia 2.0 e le
-prestazioni sono descritte nella PR.
+Correzioni emerse dal collaudo dopo la 2.0.0. Dettagli e limiti delle verifiche in `docs/COLLAUDO-2.0.1.md`.
+
+### Aggiornamenti dei port
+- La coda di *Aggiorna tutti* non resta più ferma se il gioco viene avviato durante gli aggiornamenti:
+  il port saltato viene segnalato e la coda prosegue.
+- Pre-release confrontate come le legge una persona: `rc2` precede `rc10`, `beta` precede `rc`, la
+  versione finale segue tutte le pre-release; `rc1`, `RC-1` e `rc_1` sono la stessa versione.
+- *Versioni* sceglie il pacchetto UPDATE o FULL e la variante della scheda video con le stesse regole
+  dell'aggiornamento automatico, e spiega perché quando nessun pacchetto è adatto.
+- Quando GitHub limita le richieste, il controllo si ferma, indica l'ora in cui riprovare e non segna
+  il controllo come eseguito. Il limite vale anche per i controlli successivi, manuali o automatici,
+  finché GitHub non lo toglie: nessuna richiesta viene sprecata nel frattempo.
+- Un pacchetto UPDATE il cui `port.json` dichiara l'id con trattini o maiuscole (`collaudo-alfa`)
+  veniva rifiutato come «aggiornamento per un port che non è installato», anche con il port presente:
+  ora l'id dichiarato si confronta come quello registrato (`collaudoalfa`).
+- *Aggiorna tutti* si fermava con «Gioco in esecuzione» subito dopo il primo port: la prova di avvio
+  (`--version`) che il launcher fa sul motore appena installato veniva scambiata per una partita. Ora
+  la prova del launcher viene attesa per un istante; un motore avviato davvero blocca come prima.
+
+### Download e installazione
+- Un download interrotto riprende correttamente; se il server rifiuta la ripresa, ricomincia da capo
+  invece di segnalare un file danneggiato. Un errore del server non viene più scambiato per un file corrotto.
+- Ogni installazione tiene un registro dei passaggi su disco: dopo un'interruzione improvvisa (crash,
+  chiusura forzata, mancanza di corrente) il launcher, alla riapertura, rimette il port com'era.
+- Lo stesso vale per i salvataggi: importazioni, ripristini e cambi di profilo scrivono un registro
+  dell'operazione e, se vengono interrotti, alla riapertura sono completati o annullati senza perdere,
+  sovrascrivere o scambiare salvataggi.
+- I profili dei salvataggi appartengono alla cartella dei salvataggi del port: cambiare profilo con un
+  port non tocca i salvataggi di un altro, anche con port che usano formati diversi.
+- Una prima installazione di un port interrotta viene riconosciuta all'avvio: si può installarla di
+  nuovo con la stessa anteprima o annullarla, e la cartella a metà non viene più scambiata per un port.
+  Una rimozione interrotta viene completata.
+- L'aggiornamento del launcher attende la fine del download o dell'aggiornamento di un port.
+- Chiudendo la finestra durante un'installazione viene chiesto se attendere.
+- Impostazioni, elenco dei port e cronologia si scrivono in modo atomico, anche quando un antivirus
+  tiene il file aperto per un istante.
+
+### Prestazioni grafiche
+- Nuovo *Profilo grafico* nelle impostazioni del launcher: **Automatica** (sceglie in base alla scheda
+  video, al driver e all'alimentazione), **Qualità massima** (vetro liquido, animazioni alla frequenza
+  del monitor, da 60 a 240 Hz, invece dei 60 fotogrammi fissi di WPF) e **Risparmio risorse** (vetro
+  leggero, 60 fotogrammi, letture di Prestazioni ogni 2 secondi, sfondo fermo sotto il mouse). Il design
+  è lo stesso in tutti e tre.
+- *Prestazioni e hardware* legge l'uso della scheda video con una sola interrogazione al secondo, come
+  Gestione attività, invece di un contatore per ogni processo e motore della GPU, il cui costo cresceva
+  con il numero di processi aperti.
+- Lo sfondo (immagine, tinta, grana e luci) viene composto una volta e riusato finché non cambia:
+  quando cambia un valore in una pagina, la scheda video ridisegna solo quella parte invece di ripassare
+  i tre shader dello sfondo su tutta la finestra. Aspetto identico; circa 48 MB di memoria video a 4K.
+  La copia composta ha la risoluzione del monitor su cui si trova la finestra (WPF userebbe quella
+  dello schermo principale, sfocando lo sfondo su un secondo monitor con scala più alta).
+- Le barre di Prestazioni si muovono senza ricalcolare l'impaginazione della pagina, e anelli e barre
+  non ridisegnano nulla quando la lettura non cambia.
+- Le animazioni continue (barra della schermata iniziale, indicatori di caricamento, pulsazione di
+  «Effetti sospesi») ora si fermano davvero: prima, tolte dallo schermo, i loro orologi restavano attivi
+  finché la memoria non veniva ripulita e tenevano WPF a disegnare a ogni aggiornamento del monitor.
+- Dopo la chiusura del gioco l'indicatore «Effetti sospesi mentre giochi» non continua più ad animarsi
+  di nascosto; con il launcher ridotto a icona si fermano le animazioni continue e le letture dal vivo,
+  che riprendono quando la finestra torna sullo schermo.
+- Se Windows passa dal disegno con la scheda video a quello software (desktop remoto, aggiornamento del
+  driver) o viceversa, con la qualità degli effetti su Automatica il vetro si adegua da solo.
+
+### Interfaccia e controller
+- Ingrandire o ripristinare la finestra (pulsante, doppio clic sulla barra del titolo, Win+Freccia) non
+  mostra più un messaggio di errore, e la finestra ingrandita non perde più i bordi sullo schermo. Il
+  pulsante mostra l'icona e la descrizione giuste per ingrandire o ripristinare.
+- Cambiare port non blocca più la finestra durante la copia dei salvataggi.
+- Aggiornare la pagina aperta mantiene la posizione di scorrimento e il testo scritto, anche se nel
+  frattempo si è cliccato altrove.
+- Il nome di un nuovo profilo dei salvataggi si scrive nel dialogo comune del launcher, con Invio per
+  confermare ed Esc per annullare.
+- Stato nella barra laterale leggibile anche quando il testo è lungo.
+- Schede video: Intel Arc riconosciute come dedicate, Radeon integrate (Vega, serie M) come integrate;
+  con più schede viene scelta quella dedicata.
+- DualShock 4 con adattatore wireless riconosciuto; le scorciatoie si aggiornano quando si collega un
+  controller; nessun tasto resta premuto quando la finestra perde il fuoco.
+- Nomi dei tasti per controller PlayStation corretti nelle scorciatoie.
+
+### Sicurezza e collaudo
+- Gli argomenti passati al motore, ai programmi dei port e all'updater seguono le regole di Windows:
+  un percorso che termina con una barra (ad esempio `D:\`) non si unisce più all'argomento seguente.
+- Nuovo collaudo automatico dell'interfaccia su Windows (UI Automation, mouse e tastiera reali) con una
+  copia locale di GitHub: navigazione, ricerca, importazione, aggiornamenti dei port, download,
+  chiusura durante un'installazione, errori, ogni pulsante; misura CPU e memoria.
+
+## [2.0.0] - 2026-12-13
+
+Nuova interfaccia, gestione di più port con aggiornamenti dalle loro release GitHub, controller PlayStation
+nel launcher. Collaudo in `docs/COLLAUDO-2.0.0.md`.
 
 ### Port
 - Nuova pagina **Gestione port**: port in uso, port installati con Attiva, Versioni, Aggiorna da ZIP,

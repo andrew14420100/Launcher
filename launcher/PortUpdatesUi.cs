@@ -1,4 +1,4 @@
-// Gestione port · Aggiornamenti: every installed port can be tied to its GitHub repository. "Controlla aggiornamenti"
+﻿// Gestione port · Aggiornamenti: every installed port can be tied to its GitHub repository. "Controlla aggiornamenti"
 // reads them all, picks the package that fits (update or full, for this PC's card), and one click downloads it, checks
 // its SHA-256 against the one GitHub published, and installs it with the usual backup and rollback. At start the
 // launcher can check by itself and, only if the user turned it on, install the updates that need no decision.
@@ -39,32 +39,55 @@ namespace GimzzyLauncher
             t.Start();
         }
 
+        // until when GitHub refuses this connection's requests, with the message it gave: shared by every check
+        static (DateTime? until, string why) ghLimit;
+        static bool GhLimited(out string why)
+        {
+            var l = ghLimit; why = l.why;
+            return l.until != null && DateTime.Now < l.until.Value;
+        }
+
         void CheckPortUpdates(bool auto, Action done = null)
         {
             var ports = P.Ports.State.Ports.Where(p => p.Release != null).ToList();
             if (ports.Count == 0) { if (!auto) Info("Nessun repository associato", "Associa il repository GitHub di un port (pulsante Repository… accanto al port) per ricevere i suoi aggiornamenti."); done?.Invoke(); return; }
-            if (portUpdBusy) return;
+            if (portUpdBusy) { done?.Invoke(); return; }
+            // GitHub's limit still in force: asking again would only push its end further away
+            if (GhLimited(out var still))
+            {
+                portUpd = ports.ToDictionary(p => p.Id, p => new PortUpdateCheck { Port = p, Repo = p.Release, Error = still });
+                Log.W("port updates: not asked, " + still);
+                if (current == "ports" || current == "updates") Show(current);
+                done?.Invoke(); return;
+            }
             portUpdBusy = true;
             var gpus = ports.ToDictionary(p => p.Id, GpuOf);
             Bg(() =>
             {
                 var res = new Dictionary<string, PortUpdateCheck>();
                 var read = new Dictionary<string, List<GhRelease>>(StringComparer.OrdinalIgnoreCase);
+                string limited = null;   // GitHub's limit reached: the other repositories are not asked, it would only extend it
                 foreach (var p in ports)
                 {
                     var key = p.Release + (p.Channel == "prerelease" ? "+pre" : "");
+                    if (limited != null) { res[p.Id] = new PortUpdateCheck { Port = p, Repo = p.Release, Error = limited }; continue; }
                     try
                     {
                         if (!read.TryGetValue(key, out var rels)) read[key] = rels = PortSources.Releases(p.Release, p.Channel == "prerelease", CancellationToken.None).GetAwaiter().GetResult();
                         res[p.Id] = PortUpdates.Check(p, p.Release, rels, gpus[p.Id]);
                     }
-                    catch (Exception e) { res[p.Id] = new PortUpdateCheck { Port = p, Repo = p.Release, Error = e.Message }; }
+                    catch (Exception e)
+                    {
+                        res[p.Id] = new PortUpdateCheck { Port = p, Repo = p.Release, Error = e.Message };
+                        if (e is GimzzyLauncher.SelfUpdate.UpdateException ue && ue.Kind == GimzzyLauncher.SelfUpdate.UpdateProblem.Busy) { limited = e.Message; ghLimit = (ue.Until, e.Message); }
+                    }
                 }
                 return res;
             }, res =>
             {
                 portUpdBusy = false; portUpd = res; portUpdAt = DateTime.Now;
-                Cfg["ports_update_last"] = DateTime.UtcNow.Ticks.ToString();
+                // offline or refused everywhere: the next start tries again instead of waiting six hours
+                if (res.Values.Any(c => c.Error == null)) Cfg["ports_update_last"] = DateTime.UtcNow.Ticks.ToString();
                 var avail = res.Values.Where(c => c.Available).ToList();
                 Log.W("port updates: " + string.Join(", ", res.Values.Select(c => c.Port.Id + (c.Available ? " -> " + c.Release.Tag + " " + c.Asset.Asset.Name : c.Error != null ? " error " + c.Error : " up to date"))));
                 if (auto && avail.Count > 0)
@@ -105,6 +128,7 @@ namespace GimzzyLauncher
             if (Run.Running || Runner.EngineAlreadyRunning())
             {
                 if (auto) Note("info", "Aggiornamenti dei port in attesa", "Si installano dopo la partita: apri Gestione port e premi Aggiorna.", "ports");
+                else Error("Gioco in esecuzione", "Chiudi il gioco prima di aggiornare i port: non è stato scaricato nulla.");
                 portUpdQueue.Clear(); portUpdRunning = false; return;
             }
             portUpdRunning = true;
@@ -161,9 +185,35 @@ namespace GimzzyLauncher
             });
         }
 
+        // An install or restore cut short by a crash or a power cut leaves its journal: at start it is undone, before any
+        // update can begin. Only a file check when there is nothing to do.
+        void RecoverInterruptedInstalls()
+        {
+            var layouts = P.Ports.State.Ports.Select(p => P.Ports.LayoutOf(p)).Concat(new[] { Updater.Layout })
+                .GroupBy(l => l.Root, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
+                .Where(l => System.IO.File.Exists(PackageInstaller.JournalOf(l))).ToList();
+            try { var s = Saves.Recover(true); if (s != null) Note(s.Contains("non è leggibile") ? "warn" : "ok", "Salvataggi", s, "saves"); }
+            catch (Exception e) { Log.W("saves recovery: " + e.Message); }
+            FindInterruptedFirstInstalls();
+            if (layouts.Count == 0) return;
+            pkgBusy = true;
+            Bg(() => layouts.Select(l =>
+            {
+                try { using (InstallLock.Take(l.Root, 10000)) return PackageInstaller.Recover(l, Log.W); }
+                catch (Exception e) { return "Un'installazione interrotta in " + l.Root + " non è stata ancora annullata (" + e.Message + "): il launcher riprova al prossimo avvio."; }
+            }).Where(m => m != null).ToList(), msgs =>
+            {
+                pkgBusy = false; PkgDone();
+                foreach (var m in msgs) Note(m.StartsWith("Un'installazione era") ? "ok" : "warn", "Installazione interrotta", m, "ports");
+                foreach (var p in P.Ports.State.Ports) VerifySoon(p);
+                Show(current);
+            }, e => { pkgBusy = false; PkgDone(); Log.W("recovery: " + e.Message); });
+        }
+
         void AssociateRepository(PortEntry p)
         {
             var box = new TextBox { Text = p.Release ?? PortRegistry.SuggestedRepo(p) ?? "", MinWidth = 380, Margin = new Thickness(0, 6, 0, 0) };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(box, "repo-association");
             string channel = p.Channel, gpu = p.GpuVariant;
             var detected = Hw?.Main != null ? Hw.Main.Vendor : null;
             var sp = new StackPanel();
@@ -238,8 +288,13 @@ namespace GimzzyLauncher
             var check = Btn(portUpdBusy ? "Controllo in corso…" : "Controlla aggiornamenti", () =>
             {
                 CheckPortUpdates(false);
-                if (sources.Count > 0)
-                    Bg(() => sources.ToDictionary(s => s, s => { try { return PortSources.Releases(s, false, CancellationToken.None).GetAwaiter().GetResult(); } catch { return new List<GhRelease>(); } }, StringComparer.OrdinalIgnoreCase),
+                if (sources.Count > 0 && !GhLimited(out _))
+                    Bg(() => sources.ToDictionary(s => s, s =>
+                    {
+                        try { return GhLimited(out _) ? new List<GhRelease>() : PortSources.Releases(s, false, CancellationToken.None).GetAwaiter().GetResult(); }
+                        catch (GimzzyLauncher.SelfUpdate.UpdateException ue) when (ue.Kind == GimzzyLauncher.SelfUpdate.UpdateProblem.Busy) { ghLimit = (ue.Until, ue.Message); return new List<GhRelease>(); }
+                        catch { return new List<GhRelease>(); }
+                    }, StringComparer.OrdinalIgnoreCase),
                         r => { releasesSeen = r; if (current == "ports") Show("ports"); }, e => { });
                 Show("ports");
             }, true);

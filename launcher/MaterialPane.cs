@@ -14,7 +14,7 @@ namespace GimzzyLauncher
         UIElement MaterialPane()
         {
             var chosen = Cfg["material", "auto"] == "vetro" ? "auto" : Cfg["material", "auto"];
-            var auto = AutoMaterial(out var why);
+            var auto = ProfileMaterial(out var why);
             var options = new[]
             {
                 ("auto", "Automatica", "Consigliata", "Ora " + MaterialName(auto) + " su questo PC: " + why + "."),

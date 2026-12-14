@@ -58,9 +58,9 @@ namespace Launcher.Tests
                 Release("v4.0.0", false, false, Asset("port-4.0.0.zip"))), false);
             Assert.Equal("4.0.4", PortSources.Newer(list, "4.0.0").Version);
             Assert.Null(PortSources.Newer(list, "4.0.4"));
-            Assert.Equal("port-4.0.4-update.zip", PortSources.Pick(list[0], installed: true).Name);
-            Assert.Equal("port-4.0.4-full.zip", PortSources.Pick(list[0], installed: false).Name);
-            Assert.Equal("port-4.0.0.zip", PortSources.Pick(list[1], installed: true).Name);
+            Assert.Equal("port-4.0.4-update.zip", ReleaseAssets.Pick(list[0], "4.0.0", null, out _).Asset.Name);
+            Assert.Equal("port-4.0.4-full.zip", ReleaseAssets.Pick(list[0], null, null, out _).Asset.Name);
+            Assert.Equal("port-4.0.0.zip", ReleaseAssets.Pick(list[1], "3.9.0", null, out _).Asset.Name);
         }
 
         [Fact]

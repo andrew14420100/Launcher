@@ -1,4 +1,4 @@
-// Ports: GIMZZY, LARP, LarpCity and any other build of a game engine, installed side by side and chosen before playing.
+﻿// Ports: GIMZZY, LARP, LarpCity and any other build of a game engine, installed side by side and chosen before playing.
 //
 // Layout under the launcher's folder:
 //   bin\                       the port that came with the package (kept where it always was: the updater and the fixes use it)
@@ -119,6 +119,17 @@ namespace GimzzyLauncher.Porting
     {
         static readonly Regex Version = new Regex(@"[-_ .]*v?\d+(\.\d+){0,3}.*$", RegexOptions.IgnoreCase);
         static readonly Regex Noise = new Regex(@"[-_ .]+(win(dows)?(64|32)?|x64|x86|amd64|full|release|portable|build|setup|pkg|package|port)$", RegexOptions.IgnoreCase);
+
+        // The installed port a manifest speaks of: ports are registered under IdOf(name), so a declared id such as
+        // "collaudo-alfa" is read the same way, then the name; null when none is installed.
+        public static PortEntry Match(IEnumerable<PortEntry> installed, PortManifest m)
+        {
+            if (m == null || installed == null) return null;
+            var list = installed as IList<PortEntry> ?? installed.ToList();
+            foreach (var id in new[] { m.Id, IdOf(m.Id), IdOf(m.Name) })
+                if (!string.IsNullOrEmpty(id) && list.FirstOrDefault(p => p.Id == id) is PortEntry e) return e;
+            return null;
+        }
 
         public static string IdOf(string name)
         {
@@ -322,7 +333,7 @@ namespace GimzzyLauncher.Porting
             using (var s = File.Create(tmp))
             using (var w = JsonReaderWriterFactory.CreateJsonWriter(s, Encoding.UTF8, true, true, "  "))
                 new DataContractJsonSerializer(typeof(PortsState)).WriteObject(w, State);
-            if (File.Exists(File_)) File.Replace(tmp, File_, null); else File.Move(tmp, File_);
+            SafeWrite.Commit(tmp, File_);
         }
 
         // The package's own bin\ and every ports\<id>\bin\ are ports, listed or not; listed ports whose folder is gone are dropped.
@@ -338,15 +349,19 @@ namespace GimzzyLauncher.Porting
                 list.Insert(0, Describe(".", builtinExe, null)); changed = true;
             }
             if (Directory.Exists(PortsDir))
+            {
+                var pending = PendingRoots();
                 foreach (var d in Directory.EnumerateDirectories(PortsDir))
                 {
                     if (Path.GetFileName(d).StartsWith(".")) continue;   // a removal left half-way
                     var rel = "ports" + Path.DirectorySeparatorChar + Path.GetFileName(d);
                     if (list.Any(p => string.Equals(p.Root, rel, StringComparison.OrdinalIgnoreCase))) continue;
+                    if (pending.Contains(rel)) continue;                 // a first install cut short: offered again, never taken as a port
                     var exe = PackageInstaller.EngineIn(Path.Combine(d, "bin"));
                     if (exe == null) continue;
                     list.Add(Describe(rel, exe, Path.GetFileName(d))); changed = true;
                 }
+            }
             foreach (var p in list) changed |= RefreshLocked(p);
             if (State.Active == null || Find(State.Active) == null) { State.Active = State.Ports.FirstOrDefault()?.Id; changed = true; }
             if (changed) try { SaveLocked(); } catch (Exception e) { Log("ports.json not saved: " + e.Message); }
@@ -406,7 +421,7 @@ namespace GimzzyLauncher.Porting
             var (name, from) = PortIdentity.Of(plan);
             var m = analysis?.Manifest;
             if (!string.IsNullOrWhiteSpace(m?.Name)) { name = m.Name.Trim(); from = m.Path; }
-            if (asPortId == null && m != null && (m.Id != null || plan.IsUpdate)) asPortId = Find(m.Id ?? PortIdentity.IdOf(name))?.Id;
+            if (asPortId == null && m != null && (m.Id != null || plan.IsUpdate)) asPortId = (PortIdentity.Match(State.Ports, m) ?? Find(PortIdentity.IdOf(name) ?? ""))?.Id;
             var id = PortIdentity.IdOf(name) ?? "port";
             var prop = new PortProposal { Id = id, Name = name, NameSource = from };
             prop.Existing = asPortId != null ? Find(asPortId) : Find(id);
@@ -437,7 +452,7 @@ namespace GimzzyLauncher.Porting
         // Installs (or updates) a port from a ZIP whose SHA-256 the launcher computed when it was chosen. The installer works in a
         // staging folder, keeps a backup of what it replaces and puts it back if anything fails; a new port's folder is removed.
         public (PortEntry port, InstallResult result) Install(string zip, string sha256, PortProposal prop, string preferredEngine, string customArgs,
-            Func<bool> running, Action<InstallProgress> progress, CancellationToken ct = default(CancellationToken), string release = null)
+            Func<bool> running, Action<InstallProgress> progress, CancellationToken ct = default(CancellationToken), string release = null, string releaseTag = null)
         {
             var a = prop.Analysis;
             bool update = prop.Update;
@@ -449,6 +464,8 @@ namespace GimzzyLauncher.Porting
             var root = rel == "." ? Root : Path.Combine(Root, rel);
             if (isNew && Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
                 throw new PackageException(ProblemKind.Structure, "La cartella " + rel + " esiste già e non è un port registrato: spostala o rinominala, poi riprova.");
+            // a first install is noted before its folder exists: cut short, the next start knows what the folder is
+            if (isNew) MarkPending(new PendingInstall { Id = id, Rel = rel, Name = prop.Name, Zip = Path.GetFullPath(zip), Sha256 = sha256, Release = release, Tag = releaseTag, Engine = preferredEngine, Args = customArgs });
             Directory.CreateDirectory(root);
             InstallResult result; PackagePlan plan = null;
             try
@@ -468,7 +485,7 @@ namespace GimzzyLauncher.Porting
             }
             catch
             {
-                if (isNew) try { Directory.Delete(root, true); } catch (Exception e) { Log("new port folder not removed: " + e.Message); }
+                if (isNew) try { Directory.Delete(root, true); ClearPending(id); } catch (Exception e) { Log("new port folder not removed: " + e.Message); }
                 throw;
             }
             lock (sync)
@@ -506,6 +523,7 @@ namespace GimzzyLauncher.Porting
             SaveChangelogLocked(entry, entry.Version, plan.Notes, a?.Manifest?.Changelog);
             SaveLocked();
             }
+            if (isNew) ClearPending(id);
             var installed = Find(id);
             if (installed != null) Prune(installed, KeepVersions);
             return (installed, result);
@@ -672,7 +690,7 @@ namespace GimzzyLauncher.Porting
         // Starts a port's own program with the given arguments, without a window, and returns its exit code and output.
         public static (int exit, string output) RunProgram(string exe, IEnumerable<string> args, string workDir, int timeoutMs)
         {
-            var psi = new ProcessStartInfo(exe, string.Join(" ", args.Select(a => a.Length > 0 && !a.Contains(" ") && !a.Contains("\"") ? a : "\"" + a.Replace("\"", "\\\"") + "\"")))
+            var psi = new ProcessStartInfo(exe, GimzzyLauncher.SelfUpdate.CommandLine.Join(args))
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = workDir ?? Path.GetDirectoryName(exe) };
             using (var p = Process.Start(psi))
             {
@@ -682,6 +700,10 @@ namespace GimzzyLauncher.Porting
             }
         }
 
+        // the engines started only to ask their version: not a game, and over in a moment
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> probes = new System.Collections.Concurrent.ConcurrentDictionary<int, bool>();
+        public static bool IsProbe(int pid) => probes.ContainsKey(pid);
+
         // Starts "<engine> --version" (larp contract) and reports whether it answered.
         public static (bool ok, string note) Probe(string exe, int timeoutMs = 30000)
         {
@@ -689,13 +711,16 @@ namespace GimzzyLauncher.Porting
             {
                 var psi = new ProcessStartInfo(exe, "--version") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = Path.GetDirectoryName(exe) };
                 using (var p = Process.Start(psi))
+                try
                 {
+                    probes[p.Id] = true;
                     var outText = p.StandardOutput.ReadToEndAsync(); var errText = p.StandardError.ReadToEndAsync();
                     if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } return (false, "il motore non ha risposto in " + timeoutMs / 1000 + " s"); }
                     var text = (outText.Result + "\n" + errText.Result).Trim();
                     var last = text.Split('\n').Select(l => Regex.Replace(l, @"\x1b\[[0-9;]*m", "").Trim()).LastOrDefault(l => l.Length > 0) ?? "";
                     return p.ExitCode == 0 ? (true, "risponde: " + (last.Length > 120 ? last.Substring(0, 120) + "…" : last)) : (false, "uscita " + p.ExitCode + (last.Length > 0 ? ": " + last : ""));
                 }
+                finally { probes.TryRemove(p.Id, out _); }
             }
             catch (Exception e) { return (false, e.Message); }
         }

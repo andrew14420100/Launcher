@@ -246,6 +246,36 @@ namespace GimzzyLauncher
             Ok(Saves.List().Count(x => x.Auto) == 2, "conservati solo gli ultimi backup automatici", Saves.List().Count(x => x.Auto) + " automatici, " + Saves.List().Count(x => !x.Auto) + " manuali");
             Saves.Set("backup_auto_keep", "10");
             Ok(!Saves.Busy(null), "nessun gioco in esecuzione rilevato");
+
+            // Operations cut by a crash: the journal stays and the next start finishes or undoes them, every save with its profile.
+            try
+            {
+                SaveJournal.CrashAt = "move-in";
+                Saves.SwitchProfile("Seconda partita", T);
+                Ok(!Directory.Exists(Saves.Root(T)), "cambio profilo interrotto a metà: cartella dei salvataggi vuota prima del recupero");
+                SaveJournal.CrashAt = null;
+                var told = Saves.Recover(true);
+                player = Directory.GetFiles(cur, "0", SearchOption.AllDirectories).First(f => f.Contains("Player~"));
+                Ok(told != null && Saves.ActiveProfile == "Principale" && File.ReadAllText(player) == "partita vecchia" && Saves.Recover(true) == null,
+                    "cambio profilo interrotto: annullato all'avvio, salvataggi del profilo giusto", told);
+                SaveJournal.CrashAt = "name";
+                Saves.SwitchProfile("Seconda partita", T);
+                SaveJournal.CrashAt = null;
+                told = Saves.Recover(true);
+                var second = Directory.GetFiles(cur, "0", SearchOption.AllDirectories).First(f => f.Contains("Player~"));
+                Ok(told != null && Saves.ActiveProfile == "Seconda partita" && File.ReadAllText(second) == "seconda", "cambio profilo interrotto all'ultimo passo: completato all'avvio", told);
+                Saves.SwitchProfile("Principale", T);
+                var named = Directory.GetDirectories(Saves.Profiles).Select(d => Path.Combine(d, SaveJournal.NameFile)).Where(File.Exists).Select(File.ReadAllText).ToList();
+                Ok(named.Count(n => n == "Seconda partita") == 1 && !named.Contains("Principale"), "nessuna cartella di profilo doppia o rimasta a metà dopo i recuperi", string.Join(", ", named));
+                SaveJournal.CrashAt = "move-out";
+                Saves.Import(found, T, Saves.ImportMode.Replace);
+                SaveJournal.CrashAt = null;
+                told = Saves.Recover(true);
+                player = Directory.GetFiles(cur, "0", SearchOption.AllDirectories).First(f => f.Contains("Player~"));
+                Ok(told != null && File.ReadAllText(player) == "partita vecchia" && !Directory.GetDirectories(Path.GetDirectoryName(Saves.Root(T))).Any(d => d.Contains(".prima-")),
+                    "importazione interrotta: annullata all'avvio, nessuna cartella lasciata", told);
+            }
+            finally { SaveJournal.CrashAt = null; }
         }
 
         static void FixTests(string testRoot)

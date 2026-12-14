@@ -1,0 +1,74 @@
+name: Verifica della release pubblicata
+
+# Dopo la pubblicazione, a mano da Actions: i file della release come li scarica chiunque (SHA-256, firma del manifesto,
+# collaudo con il codice del launcher) e l'aggiornamento di un launcher già pubblicato che trova da solo la nuova
+# versione su GitHub, con il profilo di un utente.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Versione pubblicata da verificare (X.Y.Z)
+        required: true
+      from:
+        description: Versione installata da cui aggiornare (X.Y.Z)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  files:
+    name: File della release, SHA-256 e firma
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Scarica e verifica
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Versione non valida: $VERSION"; exit 1; }
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          [ "$latest" = "v$VERSION" ] || { echo "::error::L'ultima release è $latest, non v$VERSION"; exit 1; }
+          mkdir rel && cd rel
+          # the addresses the launcher itself reads: latest/download for the manifest, the version's tag for the package
+          base="https://github.com/$GITHUB_REPOSITORY/releases"
+          curl -fsSL -o launcher-update.json "$base/latest/download/launcher-update.json"
+          curl -fsSL -o launcher-update.json.sig "$base/latest/download/launcher-update.json.sig"
+          for f in "GIMZZY-Launcher-$VERSION-win-x64.zip" "GIMZZY-Launcher-$VERSION-FULL-win-x64.zip" SHA256SUMS.txt; do
+            curl -fsSL -o "$f" "$base/download/v$VERSION/$f"
+          done
+          ls -l
+          sha256sum -c SHA256SUMS.txt
+          base64 -d launcher-update.json.sig > sig.bin
+          openssl dgst -sha256 -verify ../tools/launcher-signing-public.pem -signature sig.bin launcher-update.json
+          python3 -c "import json,sys; m=json.load(open('launcher-update.json')); print(json.dumps(m, indent=2)[:2000]); sys.exit(0 if m.get('version')=='$VERSION' else 1)"
+          cd ..
+          dotnet run --project tools/release/verify -c Release -- \
+            rel/launcher-update.json rel/launcher-update.json.sig \
+            "rel/GIMZZY-Launcher-$VERSION-win-x64.zip" "rel/GIMZZY-Launcher-$VERSION-FULL-win-x64.zip"
+
+  update:
+    name: Aggiornamento dal launcher installato (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Il launcher installato trova, scarica e installa la nuova versione
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ inputs.from }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:FROM -notmatch '^\d+\.\d+\.\d+$' -or $env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Versioni non valide' }
+          ./tools/release/collaudo-aggiornamento-github.ps1 -From $env:FROM -Expect $env:VERSION -Repo $env:GITHUB_REPOSITORY -Out verifica-aggiornamento
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verifica-aggiornamento
+          path: verifica-aggiornamento/
+          if-no-files-found: ignore

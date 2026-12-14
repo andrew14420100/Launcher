@@ -49,9 +49,35 @@ function Snap([string]$root) {
     }
     $h
 }
+# What the register of the ports says about the user's ports: every field but the engine scan the launcher keeps as a
+# cache (size, date and options of the program, read again when the file's date changes) and the result of the last probe.
+function Port-Facts([string]$file) {
+    $r = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+    $lines = @("attivo: $($r.Active)", "impostazioni di: $($r.SettingsFor)", "ultimo avvio: $($r.LastRun)")
+    foreach ($p in @($r.Ports) | Sort-Object Id) {
+        $f = $p | Select-Object * -ExcludeProperty Profile, Verified, VerifiedNote
+        $lines += "port $($p.Id): " + ($f | ConvertTo-Json -Depth 8 -Compress)
+    }
+    $lines
+}
 function Compare-Snap($a, $b) {
     $diff = @()
-    foreach ($k in $a.Keys) { if (-not $b.Contains($k)) { $diff += "sparito: $k" } elseif ($a[$k] -ne $b[$k]) { $diff += "cambiato: $k" } }
+    foreach ($k in $a.Keys) {
+        if (-not $b.Contains($k)) { $diff += "sparito: $k" }
+        elseif ($a[$k] -ne $b[$k]) {
+            if ($k -eq 'UserData\ports.json' -and $portsBefore) {
+                $now = Port-Facts (Join-Path $root $k)
+                $cmp = Compare-Object $portsBefore $now
+                $tag = "registro-$((Get-Date).ToString('HHmmss'))"
+                Copy-Item (Join-Path $root $k) (Join-Path $Out "$tag.json")
+                Write-Host "UserData\ports.json riscritto (salvato come $tag.json; prima: registro-prima.json):"
+                Compare-Object (Get-Content (Join-Path $Out 'registro-prima.json')) (Get-Content (Join-Path $Out "$tag.json")) | ForEach-Object { "  $($_.SideIndicator) $($_.InputObject)" } | Write-Host
+                if ($cmp) { $cmp | ForEach-Object { "  $($_.SideIndicator) $($_.InputObject)" } | Write-Host; $diff += "cambiato nei port: $k" }
+                else { Write-Host '  port, versioni, cartelle, repository, port attivo e impostazioni attribuite identici' }
+            }
+            else { $diff += "cambiato: $k" }
+        }
+    }
     # the files a newer launcher may add: the guide it writes into the pictures folder (Immagini\LEGGIMI.txt) and, from 2.0,
     # its register of ports (UserData\ports.json, checked on its own by Test-PortRegister); anything else new counts
     foreach ($k in $b.Keys) { if (-not $a.Contains($k) -and $k -ne 'Immagini\LEGGIMI.txt' -and $k -ne 'UserData\ports.json') { $diff += "nuovo: $k" } }
@@ -155,6 +181,8 @@ $old = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru
 if (-not (Wait-Ready $root $t0 90)) { Save-Logs $root 'avvio'; throw "Il launcher $oldVersion non si è aperto" }
 Start-Sleep -Seconds 15   # icons applied to the exe and to the engine, as at every start with a custom profile
 $before = Snap $root
+$pj = Join-Path $root 'UserData\ports.json'
+$portsBefore = if (Test-Path $pj) { Copy-Item $pj (Join-Path $Out 'registro-prima.json'); Port-Facts $pj } else { $null }
 Write-Host "File dell'utente controllati: $($before.Count)"
 
 Step "Aggiornamento $oldVersion -> $NewVersion con GIMZZY Updater.exe"

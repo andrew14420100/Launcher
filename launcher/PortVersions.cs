@@ -80,7 +80,7 @@ namespace GimzzyLauncher.Porting
         {
             if (m != null)
             {
-                var named = Find(m.Id ?? "") ?? Find(PortIdentity.IdOf(m.Name) ?? "");
+                var named = PortIdentity.Match(State.Ports, m);
                 if (named != null) return named;
             }
             return Find(forPort ?? "") ?? Active;

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -12,6 +12,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Path = System.Windows.Shapes.Path;
+using Win32Exception = System.ComponentModel.Win32Exception;
 
 namespace GimzzyLauncher
 {
@@ -45,9 +46,8 @@ namespace GimzzyLauncher
         [DllImport("kernel32.dll", SetLastError = true)] static extern bool GlobalMemoryStatusEx([In, Out] MemoryStatus status);
 
         ulong lastIdle, lastTotal;
-        readonly Dictionary<string, PerformanceCounter> engines = new Dictionary<string, PerformanceCounter>();
-        readonly Dictionary<string, PerformanceCounter> memory = new Dictionary<string, PerformanceCounter>();
-        DateTime enginesRead = DateTime.MinValue; bool noGpuCounters;
+        Pdh engines, memory;
+        bool noGpuCounters;
         readonly object gate = new object();
 
         public Sample Read()
@@ -72,33 +72,31 @@ namespace GimzzyLauncher
         {
             try
             {
-                // engines come and go with the processes that use them: the list is read again every five seconds
-                if (DateTime.UtcNow - enginesRead > TimeSpan.FromSeconds(5))
+                if (engines == null)
                 {
-                    enginesRead = DateTime.UtcNow;
-                    if (!PerformanceCounterCategory.Exists("GPU Engine")) { noGpuCounters = true; return; }
-                    Refresh(engines, "GPU Engine", "Utilization Percentage", n => n.EndsWith("engtype_3D", StringComparison.OrdinalIgnoreCase));
-                    if (PerformanceCounterCategory.Exists("GPU Adapter Memory")) Refresh(memory, "GPU Adapter Memory", "Dedicated Usage", n => true);
+                    // one query for every instance of a counter, collected once per reading (as Task Manager does): reading
+                    // each instance through its own PerformanceCounter makes Windows rebuild the whole category for every one
+                    engines = Pdh.Open(@"\GPU Engine(*engtype_3D)\Utilization Percentage");
+                    if (engines == null) { noGpuCounters = true; Log.W("live hardware: GPU engine counters unavailable"); return; }
+                    memory = Pdh.Open(@"\GPU Adapter Memory(*)\Dedicated Usage");
                 }
                 // as Task Manager counts it: each engine is the sum of what every process uses on it, the GPU is its busiest engine
                 var perEngine = new Dictionary<string, double>();
-                foreach (var kv in engines.ToList())
+                var read = engines.Read();
+                if (read == null) return;   // the first collection of a rate: no value yet
+                foreach (var kv in read)
                 {
-                    float v;
-                    try { v = kv.Value.NextValue(); } catch (InvalidOperationException) { kv.Value.Dispose(); engines.Remove(kv.Key); continue; }
                     var engine = Engine(kv.Key);
-                    perEngine[engine] = (perEngine.TryGetValue(engine, out var sum) ? sum : 0) + v;
+                    perEngine[engine] = (perEngine.TryGetValue(engine, out var sum) ? sum : 0) + kv.Value;
                 }
                 // no 3D engine in use is a reading too: nothing draws right now
                 s.Gpu = perEngine.Count == 0 ? 0 : Math.Max(0, Math.Min(1, perEngine.Values.Max() / 100));
                 long used = -1;
-                foreach (var kv in memory.ToList())
-                {
-                    try { used = Math.Max(used, (long)kv.Value.NextValue()); } catch (InvalidOperationException) { kv.Value.Dispose(); memory.Remove(kv.Key); }
-                }
+                var mem = memory?.Read();
+                if (mem != null) foreach (var v in mem.Values) used = Math.Max(used, (long)v);
                 s.VramUsed = used;
             }
-            catch (Exception e) when (e is UnauthorizedAccessException || e is InvalidOperationException || e is System.ComponentModel.Win32Exception || e is FormatException)
+            catch (Exception e) when (e is Win32Exception || e is InvalidOperationException)
             {
                 // counters switched off or broken in this Windows: say so once and stop asking
                 Log.W("live hardware: GPU counters unavailable: " + e.Message);
@@ -106,17 +104,6 @@ namespace GimzzyLauncher
             }
         }
 
-        static void Refresh(Dictionary<string, PerformanceCounter> into, string category, string counter, Func<string, bool> keep)
-        {
-            var names = new HashSet<string>(new PerformanceCounterCategory(category).GetInstanceNames().Where(keep));
-            foreach (var gone in into.Keys.Where(k => !names.Contains(k)).ToList()) { into[gone].Dispose(); into.Remove(gone); }
-            foreach (var n in names.Where(n => !into.ContainsKey(n)))
-            {
-                var pc = new PerformanceCounter(category, counter, n, true);
-                pc.NextValue();   // the first reading of a rate is always 0
-                into[n] = pc;
-            }
-        }
         // pid_1234_luid_0x00000000_0x0000D1E4_phys_0_eng_0_engtype_3D -> luid_0x00000000_0x0000D1E4_phys_0_eng_0_engtype_3D
         internal static string Engine(string instance)
         {
@@ -128,10 +115,57 @@ namespace GimzzyLauncher
         {
             lock (gate)
             {
-                foreach (var c in engines.Values.Concat(memory.Values)) c.Dispose();
-                engines.Clear(); memory.Clear();
+                engines?.Dispose(); memory?.Dispose();
+                engines = memory = null;
             }
         }
+    }
+
+    // A PDH query on one counter path with a wildcard instance (\\GPU Engine(*)\\...): every instance in one collection.
+    sealed class Pdh : IDisposable
+    {
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern uint PdhOpenQuery(string source, IntPtr user, out IntPtr query);
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern uint PdhAddEnglishCounter(IntPtr query, string path, IntPtr user, out IntPtr counter);
+        [DllImport("pdh.dll")] static extern uint PdhCollectQueryData(IntPtr query);
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern uint PdhGetFormattedCounterArray(IntPtr counter, uint format, ref uint bytes, out uint count, IntPtr items);
+        [DllImport("pdh.dll")] static extern uint PdhCloseQuery(IntPtr query);
+        const uint FmtDouble = 0x00000200, FmtNoCap100 = 0x00008000, MoreData = 0x800007D2;
+        IntPtr query, counter;
+
+        public static Pdh Open(string path)
+        {
+            if (PdhOpenQuery(null, IntPtr.Zero, out var q) != 0) return null;
+            if (PdhAddEnglishCounter(q, path, IntPtr.Zero, out var c) != 0) { PdhCloseQuery(q); return null; }
+            PdhCollectQueryData(q);   // a rate needs two collections: the first one is the baseline
+            return new Pdh { query = q, counter = c };
+        }
+
+        // instance name -> value; null while there is no valid value yet (or nothing to read)
+        public Dictionary<string, double> Read()
+        {
+            if (query == IntPtr.Zero || PdhCollectQueryData(query) != 0) return null;
+            uint bytes = 0;
+            uint st = PdhGetFormattedCounterArray(counter, FmtDouble | FmtNoCap100, ref bytes, out var count, IntPtr.Zero);
+            if (st != MoreData || bytes == 0) return st == 0 ? new Dictionary<string, double>() : null;
+            var buf = Marshal.AllocHGlobal((int)bytes);
+            try
+            {
+                if (PdhGetFormattedCounterArray(counter, FmtDouble | FmtNoCap100, ref bytes, out count, buf) != 0) return null;
+                // PDH_FMT_COUNTERVALUE_ITEM_W: the name, then { DWORD CStatus; double } aligned to 8: 24 bytes an item
+                var r = new Dictionary<string, double>();
+                for (int i = 0; i < count; i++)
+                {
+                    var item = buf + i * 24;
+                    if (Marshal.ReadInt32(item, 8) > 1) continue;   // PDH_CSTATUS_VALID_DATA or NEW_DATA only
+                    var name = Marshal.PtrToStringUni(Marshal.ReadIntPtr(item));
+                    if (name != null) r[name] = (r.TryGetValue(name, out var v) ? v : 0) + BitConverter.Int64BitsToDouble(Marshal.ReadInt64(item, 16));
+                }
+                return r;
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+
+        public void Dispose() { if (query != IntPtr.Zero) { PdhCloseQuery(query); query = IntPtr.Zero; } }
     }
 
     public partial class Shell
@@ -187,7 +221,7 @@ namespace GimzzyLauncher
             // the GPU's temperature from its driver (NVIDIA); the processor's is not readable without a kernel driver
             var smi = gpu?.Vendor == "NVIDIA" ? new NvidiaSmi() : null;
             string gpuPart = rGpu.part.Text;
-            var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
+            var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(Eco ? 2 : 1) };
             Action<LiveHw.Sample> show = s =>
             {
                 bool playing = Run.Running;
@@ -219,11 +253,11 @@ namespace GimzzyLauncher
                 var pids = Run.Running ? Run.TreePids() : null;
                 Task.Run(() => { var r = live.Read(); if (pids != null) r.GameBytes = LiveHw.WorkingSet(pids); return r; }).ContinueWith(t => { busy = false; if (t.Status == TaskStatus.RanToCompletion && timer.IsEnabled) show(t.Result); }, TaskScheduler.FromCurrentSynchronizationContext());
             };
-            var page = PageOf("Prestazioni e hardware", "Cosa sta facendo il PC. I valori si aggiornano ogni secondo, anche mentre il gioco è aperto.", topPane, detail, BenchCard(), BoosterCard(), EngineCard());
+            var page = PageOf("Prestazioni e hardware", "Cosa sta facendo il PC. I valori si aggiornano " + (Eco ? "ogni 2 secondi" : "ogni secondo") + ", anche mentre il gioco è aperto.", topPane, detail, BenchCard(), BoosterCard(), EngineCard());
             // readings only while the page is on screen: leaving it stops the timer, the counters and nvidia-smi
             if (page is FrameworkElement fe)
             {
-                fe.Loaded += (s, e) => { if (!timer.IsEnabled) { timer.Start(); smi?.Start(); Task.Run(() => live.Read()); } };
+                fe.Loaded += (s, e) => { if (!timer.IsEnabled && !Trial("perfpause")) { timer.Start(); smi?.Start(); Task.Run(() => live.Read()); } };
                 fe.Unloaded += (s, e) => { timer.Stop(); smi?.Dispose(); Task.Run(() => live.Dispose()); };
             }
             return page;
@@ -253,9 +287,12 @@ namespace GimzzyLauncher
             var partText = new TextBlock { Text = part, FontSize = 12.5, Foreground = Ink2, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
             tx.Children.Add(partText);
             Grid.SetColumn(tx, 1); g.Children.Add(tx);
+            double shownArc = -1;   // nothing shown yet: the first reading always draws
             Action<double, string> set = (v, text) =>
             {
                 value.Text = text;
+                if (v.Equals(shownArc) || !double.IsNaN(v) && !double.IsNaN(shownArc) && Math.Abs(v - shownArc) < .002) return;   // under a fifth of a degree: the same arc
+                shownArc = v;
                 arc.Visibility = double.IsNaN(v) || v <= 0.001 ? Visibility.Collapsed : Visibility.Visible;
                 if (double.IsNaN(v)) return;
                 double a = Math.Min(.9999, Math.Max(0, v)) * 2 * Math.PI;
@@ -270,16 +307,23 @@ namespace GimzzyLauncher
         {
             var sp = new StackPanel { Orientation = Orientation.Horizontal };
             var text = new TextBlock { Text = "—", FontSize = 13, Foreground = Ink2, MinWidth = 64, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-            var track = new Border { Width = 180, Height = 8, CornerRadius = new CornerRadius(4), Background = TrackBrush, VerticalAlignment = VerticalAlignment.Center };
-            var fill = new Border { Width = 0, CornerRadius = new CornerRadius(4), Background = BarBrush, HorizontalAlignment = HorizontalAlignment.Left };
+            // the fill is a full-width rounded bar sliding in from the left under the track's rounded clip: a transform only
+            // redraws, where animating its width or its clip (InvalidateVisual) would lay the page out again on every frame
+            var track = new Border { Width = 180, Height = 8, CornerRadius = new CornerRadius(4), Background = TrackBrush, VerticalAlignment = VerticalAlignment.Center,
+                Clip = new RectangleGeometry(new Rect(0, 0, 180, 8), 4, 4) };
+            var shift = new TranslateTransform(-180, 0);
+            var fill = new Border { Width = 180, CornerRadius = new CornerRadius(4), Background = BarBrush, HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = shift };
             track.Child = fill;
             sp.Children.Add(text); sp.Children.Add(track);
+            double shown = 0;
             Action<double, string> set = (v, t) =>
             {
                 text.Text = t;
                 double w = double.IsNaN(v) ? 0 : 180 * Math.Min(1, Math.Max(0, v));
-                if (Motion.Still) fill.Width = w;
-                else fill.BeginAnimation(FrameworkElement.WidthProperty, new DoubleAnimation(w, Motion.Ms(400)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                if (Math.Abs(w - shown) < .5) return;   // the same reading: nothing moves, nothing is drawn
+                shown = w;
+                if (Motion.Still) { shift.BeginAnimation(TranslateTransform.XProperty, null); shift.X = w - 180; }
+                else shift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(w - 180, Motion.Ms(400)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
             };
             return (sp, set);
         }

@@ -33,6 +33,9 @@ namespace GimzzyLauncher
         readonly Dictionary<string, RadioButton> navButtons = new Dictionary<string, RadioButton>();
         string current;
         DispatcherTimer liveTimer;
+        bool wasAsleep;
+        // views that start or stop something endless with the window's state (minimised or not)
+        internal readonly WeakViews WindowStateViews = new WeakViews();
         long pipelinesAtStart = -1;
         public Release PendingUpdate; public string PendingUpdateUrl;
 
@@ -57,6 +60,7 @@ namespace GimzzyLauncher
         public Shell(Runner run = null, bool splash = true)
         {
             if (run != null) Run = run;
+            TrackTyping();
             startParts.Add("before the window " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0"));
             string xaml;
             using (var s = typeof(Shell).Assembly.GetManifestResourceStream("MainWindow.xaml")) using (var r = new StreamReader(s)) xaml = r.ReadToEnd();
@@ -76,17 +80,31 @@ namespace GimzzyLauncher
             ((Button)W.FindName("BtnClose")).Click += (s, e) => W.Close();
             W.StateChanged += (s, e) =>
             {
-                ((TextBlock)W.FindName("MaxGlyph")).Text = W.WindowState == WindowState.Maximized ? "" : "";
+                var maxGlyph = (System.Windows.Shapes.Path)W.FindName("MaxGlyph"); var maxBtn = (Button)W.FindName("BtnMax");
+                bool max = W.WindowState == WindowState.Maximized;
+                // maximised: two overlapping squares (restore), otherwise one
+                maxGlyph.Data = Geometry.Parse(max ? "M4,1.5 H8.5 A2,2 0 0 1 10.5,3.5 V8 M1.5,5 A1.5,1.5 0 0 1 3,3.5 H7.5 A1.5,1.5 0 0 1 9,5 V9 A1.5,1.5 0 0 1 7.5,10.5 H3 A1.5,1.5 0 0 1 1.5,9 Z"
+                    : "M1.5,3.5 A2,2 0 0 1 3.5,1.5 H8.5 A2,2 0 0 1 10.5,3.5 V8.5 A2,2 0 0 1 8.5,10.5 H3.5 A2,2 0 0 1 1.5,8.5 Z");
+                maxBtn.ToolTip = max ? "Ripristina" : "Ingrandisci";
                 rootGrid.Margin = W.WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
+                // minimised: endless animations and live readings rest; back on screen they start again from the current state
+                bool asleep = W.WindowState == WindowState.Minimized;
+                if (asleep != wasAsleep)
+                {
+                    wasAsleep = asleep;
+                    Log.W(asleep ? "window minimised: animations and live readings paused" : "window restored: animations and live readings resumed");
+                    UpdatePill();
+                    WindowStateViews.Run();
+                }
             };
             var inst = Updater.Installed();
             statusRight.Text = "Motore " + inst.version + " · launcher " + AppInfo.LauncherVersion;
             W.SourceInitialized += (s, e) => { try { Custom.ApplyWindowIcons(W); } catch (Exception ex) { Log.W("window icons: " + ex.Message); } };
 
             sideCol = (ColumnDefinition)W.FindName("SideCol");
-            Motion.Mode = Cfg["motion", Cfg.Flag("animations", true) ? "full" : "none"];
+            Motion.Mode = Trial("still") ? "none" : Cfg["motion", Cfg.Flag("animations", true) ? "full" : "none"];
             BuildWorld(); StartPart("world");
-            BuildChrome(); ApplyBranding(); BuildRail(); SetupGlass(); SetupNotes(); StartPart("chrome");
+            BuildChrome(); ApplyBranding(); BuildRail(); SetupGlass(); SetupNotes(); WatchRenderTier(); StartPart("chrome");
             if (Custom.LastDrop.applied != null && Custom.LastDrop.applied.Count > 0) Note("ok", "Immagini aggiornate dalla cartella Immagini", string.Join(", ", Custom.LastDrop.applied), "custom");
             if (Custom.LastDrop.problems != null) foreach (var pr in Custom.LastDrop.problems) Note("warn", "Un file della cartella Immagini non è stato usato", pr, "custom");
             W.Loaded += (s, e) => { DrawRibbons(); if (splash) Splash(); };
@@ -103,6 +121,13 @@ namespace GimzzyLauncher
                     Ask("Il gioco è in esecuzione", "Chiudendo il launcher il gioco continua a funzionare; il log di questa sessione si ferma. Riaprendo il launcher potrai di nuovo seguirne lo stato e arrestarlo in modo sicuro.",
                         ("Chiudi il launcher", true, () => { TeardownRunUi(); Run = new Runner(); W.Close(); }), ("Annulla", false, null));
                 }
+                else if ((pkgBusy || fixBusy) && !reloading && !closeAnyway)
+                {
+                    // closing now would cut the install half-way: the next start would undo it, but better not to get there
+                    e.Cancel = true;
+                    Ask("Installazione in corso", "Se chiudi ora l'operazione si interrompe a metà: al prossimo avvio il launcher rimetterà la versione di prima. Attendendo qualche istante finisce normalmente.",
+                        ("Attendi", true, null), ("Chiudi comunque", false, () => { closeAnyway = true; W.Close(); }));
+                }
                 else if (!reloading) TeardownRunUi();
             };
             Run.Exited += OnEngineExit;
@@ -115,18 +140,22 @@ namespace GimzzyLauncher
             // the first layout pass, apart from drawing: tells the measure which of the two the first frame waits on
             EventHandler laidOut = null; laidOut = (s, e) => { W.LayoutUpdated -= laidOut; if (splash) StartPart("layout"); }; W.LayoutUpdated += laidOut;
             EnableDrop();
-            if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in Motore e file", Game.Ok ? "ok" : "warn");
+            if (!Run.Running) SetStatus(Game.Ok ? "Pronto per giocare" : "Indica la cartella del gioco", Game.Ok ? "ok" : "warn");
             Task.Run(() => Hw.Read()).ContinueWith(t => { Hw = t.Result; if (current == "diag" || current == "graphics" || current == "input" || current == "perf") Show(current); }, TaskScheduler.FromCurrentSynchronizationContext());
-            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("render and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + ")"); LauncherUpdatesStartup(); PortUpdatesStartup(); AutoUpdateCheck(); FixStartup();
+            W.ContentRendered += (s, e) => { if (!splash) return; StartPart("render and first frame"); Log.W("ui ready in " + (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds.ToString("0") + " ms (ms per part: " + string.Join(", ", startParts) + "; effects " + Material + ", " + AutoWhy() + (UiTest && fxTrial.Length > 0 ? "; trial " + string.Join(",", fxTrial) : "") + ")"); RecoverInterruptedInstalls(); LauncherUpdatesStartup(); PortUpdatesStartup(); AutoUpdateCheck(); FixStartup(); if (UiTest) { WatchAnimations(); Log.W("uitest ui thread " + GetCurrentThreadId()); }
                 // a power plan left switched by a session the launcher did not see end goes back now
                 if (!string.IsNullOrEmpty(Cfg["boost_power_restore", ""])) Bg(() => Runner.EngineAlreadyRunning(), running => { if (!running && !Run.Running) { var r = Booster.End(Cfg); if (r != null) Log.W("game booster at start: " + r); } });
             };
         }
 
         // ---------- navigation ----------
+        bool closeAnyway;
         public void Show(string key)
         {
             if (key == "search") { RunSearch(); return; }
+            // the page already on screen, shown again because something changed (a check finished, a port was verified):
+            // redrawn in place, where the user had scrolled to and with what they were typing, without the entrance
+            if (key == current && pageHost.Children.Count > 0) { Refresh(); return; }
             ((Border)W.FindName("NotesPanel")).Visibility = Visibility.Collapsed;
             Remember(current, key);
             current = key;
@@ -149,6 +178,42 @@ namespace GimzzyLauncher
                 tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(280)) { EasingFunction = ease });
             }
         }
+        // the fields the user has typed in (keys or paste), so a refresh keeps only their text, never a value set by the page
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextBox, object> Typed = new System.Runtime.CompilerServices.ConditionalWeakTable<TextBox, object>();
+        static bool typingTracked;
+        static void TrackTyping()
+        {
+            if (typingTracked) return; typingTracked = true;
+            EventManager.RegisterClassHandler(typeof(TextBox), UIElement.PreviewTextInputEvent, new System.Windows.Input.TextCompositionEventHandler((s, e) => Mark(s)));
+            EventManager.RegisterClassHandler(typeof(TextBox), UIElement.PreviewKeyDownEvent, new System.Windows.Input.KeyEventHandler((s, e) => { if (e.Key == System.Windows.Input.Key.Back || e.Key == System.Windows.Input.Key.Delete) Mark(s); }));
+            EventManager.RegisterClassHandler(typeof(TextBox), System.Windows.Input.CommandManager.PreviewExecutedEvent, new System.Windows.Input.ExecutedRoutedEventHandler((s, e) => { if (e.Command == System.Windows.Input.ApplicationCommands.Paste || e.Command == System.Windows.Input.ApplicationCommands.Cut) Mark(s); }));
+        }
+        static void Mark(object s) { if (s is TextBox t && !Typed.TryGetValue(t, out _)) Typed.Add(t, null); }
+        void Refresh()
+        {
+            var old = pageHost.Children[0];
+            var scroll = Descendants(old).OfType<ScrollViewer>().Select(v => (v.VerticalOffset, v.HorizontalOffset)).ToList();
+            var boxes = Descendants(old).OfType<TextBox>().ToList();
+            var texts = boxes.Select(b => b.Text).ToList();
+            int focused = boxes.FindIndex(b => b.IsKeyboardFocusWithin);
+            Rebuild();
+            if (pageHost.Children.Count == 0 || ReferenceEquals(pageHost.Children[0], old)) return;
+            var page = pageHost.Children[0];
+            var now = Descendants(page).OfType<TextBox>().ToList();
+            // the same page built again has the same fields in the same order: what was typed and not yet used stays, in the
+            // field being typed in and in one the user left to click elsewhere (a field the action itself emptied is empty in both)
+            if (now.Count == texts.Count)
+                for (int i = 0; i < now.Count; i++)
+                    if (!now[i].IsReadOnly && string.IsNullOrEmpty(now[i].Text) && !string.IsNullOrEmpty(texts[i]) && (i == focused || Typed.TryGetValue(boxes[i], out _))) { now[i].Text = texts[i]; Mark(now[i]); }
+            W.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                var views = Descendants(page).OfType<ScrollViewer>().ToList();
+                if (views.Count == scroll.Count)
+                    for (int i = 0; i < views.Count; i++) { views[i].ScrollToVerticalOffset(scroll[i].VerticalOffset); views[i].ScrollToHorizontalOffset(scroll[i].HorizontalOffset); }
+                if (focused >= 0 && focused < now.Count && now.Count == texts.Count) { now[focused].Focus(); now[focused].CaretIndex = now[focused].Text.Length; }
+            }), DispatcherPriority.Loaded);
+        }
+
         // The same page drawn again in place (after a resize or a change), without the entrance animation.
         void Rebuild()
         {
@@ -157,8 +222,88 @@ namespace GimzzyLauncher
             try { page = Build(current); } catch (Exception e) { Log.W("page " + current + ": " + e); return; }
             pageHost.Children.Clear(); pageHost.Children.Add(page);
         }
+        // --uitest: the elements with an animation running, written when the set changes, so the CPU the tests measure at
+        // rest can be put down to what keeps the window redrawing
+        // --uitest only: the animation clocks that are running (not those holding their last value), sampled twice a second,
+        // written every 5 s when the set changes. WPF keeps them in its time manager, which it does not expose: read by
+        // reflection, and if a later .NET moves it the diagnosis says so and stops.
+        void WatchAnimations()
+        {
+            var counts = new Dictionary<string, int>(); int samples = 0; string last = null;
+            // what the interface thread runs, by method: the drawing of a frame is one of them (MediaContext.RenderMessageHandler)
+            var ops = new Dictionary<string, int>(); var opsSince = DateTime.UtcNow;
+            var method = typeof(DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Dispatcher.CurrentDispatcher.Hooks.OperationCompleted += (s, e) =>
+            {
+                var d = method?.GetValue(e.Operation) as Delegate;
+                var k = (d == null ? "?" : d.Method.DeclaringType?.Name + "." + d.Method.Name) + "@" + e.Operation.Priority;
+                ops[k] = (ops.TryGetValue(k, out var n) ? n : 0) + 1;
+            };
+            var t = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
+            t.Tick += (s, e) =>
+            {
+                List<string> now;
+                try { now = ActiveClocks().ToList(); }
+                catch (Exception ex) { t.Stop(); Log.W("uitest clocks: not readable (" + ex.GetType().Name + ")"); return; }
+                samples++;
+                foreach (var d in now.Distinct()) counts[d] = (counts.TryGetValue(d, out var n) ? n : 0) + 1;
+                if (samples < 10) return;
+                double secs = Math.Max(.5, (DateTime.UtcNow - opsSince).TotalSeconds); opsSince = DateTime.UtcNow;
+                double frames = ops.Where(kv => kv.Key.StartsWith("MediaContext.RenderMessageHandler") || kv.Key.StartsWith("MediaContext.AnimatedRenderMessageHandler")).Sum(kv => kv.Value) / secs;
+                Log.W("uitest dispatcher " + current + ": " + (ops.Values.Sum() / secs).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "/s, fotogrammi " + frames.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "/s · " +
+                    string.Join(", ", ops.OrderByDescending(kv => kv.Value).Take(6).Select(kv => kv.Key + " " + (kv.Value / secs).ToString("0.0") + "/s")));
+                ops.Clear();
+                var line = counts.Count == 0 ? "nessuno" : string.Join(", ", counts.OrderByDescending(kv => kv.Value).Select(kv => kv.Key + " (" + kv.Value + "/" + samples + ")"));
+                counts.Clear(); samples = 0;
+                line = current + ": " + line;
+                if (line == last) return;
+                last = line;
+                Log.W("uitest clocks " + line);
+            };
+            t.Start();
+        }
+        static IEnumerable<string> ActiveClocks()
+        {
+            var mcType = typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext", true);
+            var from = mcType.GetMethod("From", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(Dispatcher) }, null);
+            var mc = from.Invoke(null, new object[] { Dispatcher.CurrentDispatcher });
+            var tm = mcType.GetProperty("TimeManager", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic).GetValue(mc);
+            var root = tm.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Select(f => f.GetValue(tm)).OfType<ClockGroup>().First();
+            var rootChildren = typeof(ClockGroup).GetField("_rootChildren", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                ?? typeof(Clock).GetField("_rootChildren", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                ?? throw new MissingFieldException("ClockGroup._rootChildren");
+            var stack = new Stack<Clock>(); stack.Push(root);
+            while (stack.Count > 0)
+            {
+                var c = stack.Pop();
+                if (c is ClockGroup g)
+                {
+                    if (g.Children != null) foreach (var ch in g.Children) stack.Push(ch);
+                    // the time manager's own clock keeps the clocks begun from code (BeginAnimation) apart, held weakly
+                    if (c == root && rootChildren.GetValue(c) is System.Collections.IEnumerable weak)
+                        foreach (var w in weak) if (w is WeakReference r && r.Target is Clock rc) stack.Push(rc);
+                    if (c != root && c.CurrentState == ClockState.Active && !(c.Timeline is ParallelTimeline)) yield return Describe(c.Timeline);
+                    continue;
+                }
+                if (c.CurrentState == ClockState.Active) yield return Describe(c.Timeline);
+            }
+        }
+        static string Describe(Timeline tl)
+        {
+            string range = tl is DoubleAnimation da ? " " + (da.From?.ToString("0.##") ?? "") + "→" + (da.To?.ToString("0.##") ?? "") : tl is ColorAnimation ca ? " →" + ca.To : "";
+            return tl.GetType().Name + range + " " + (tl.Duration.HasTimeSpan ? tl.Duration.TimeSpan.TotalMilliseconds.ToString("0") + " ms" : tl.Duration.ToString()) + (tl.RepeatBehavior == RepeatBehavior.Forever ? " sempre" : "") + (Timeline.GetDesiredFrameRate(tl) is int fps ? " @" + fps : "") + (string.IsNullOrEmpty(tl.Name) ? "" : " [" + tl.Name + "]");
+        }
+
+        // --uitest: every page built is written to the log, so the tests can tell a refresh from a needless rebuild
+        public static bool UiTest;
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern int GetCurrentThreadId();
+        // --uitest with GIMZZY_UITEST_FX: effects left out (or caches added) one at a time, so the interface test can measure
+        // what each one costs; without --uitest the variable is ignored
+        static readonly string[] fxTrial = (Environment.GetEnvironmentVariable("GIMZZY_UITEST_FX") ?? "").Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        internal static bool Trial(string what) => UiTest && Array.IndexOf(fxTrial, what) >= 0;
         UIElement Build(string key)
         {
+            if (UiTest && !indexing) Log.W("uitest build " + key);
             switch (key)
             {
                 case "home": return HomePage();
@@ -217,6 +362,7 @@ namespace GimzzyLauncher
             if (!string.IsNullOrEmpty(label)) { var l = T(label, "Body"); l.FontWeight = FontWeights.SemiBold; left.Children.Add(l); }
             if (!string.IsNullOrEmpty(help)) { var h = T(help, "Muted"); h.Margin = new Thickness(0, 2, 0, 0); left.Children.Add(h); }
             g.Children.Add(left);
+            if (!string.IsNullOrEmpty(label)) LabelButtons(control, label);
             if (control is FrameworkElement fe) fe.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(control, 1); g.Children.Add(control);
             bool stacked = false;
@@ -232,6 +378,14 @@ namespace GimzzyLauncher
                 left.Margin = stack ? new Thickness(0) : new Thickness(0, 0, 24, 0);
             };
             return g;
+        }
+        // A button in a row says which row it acts on (screen readers read it after the name; the interface tests find
+        // "Aggiorna" of one port among several by it).
+        static void LabelButtons(object e, string label)
+        {
+            if (e is ButtonBase b) { if (string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetHelpText(b))) System.Windows.Automation.AutomationProperties.SetHelpText(b, label); }
+            else if (e is Panel p) foreach (var c in p.Children) LabelButtons(c, label);
+            else if (e is Decorator d) LabelButtons(d.Child, label);
         }
         Button Btn(string text, Action click, bool primary = false, string glyph = null)
         {
@@ -302,9 +456,11 @@ namespace GimzzyLauncher
             Grid.SetColumn(sp, 1); g.Children.Add(sp);
             return g;
         }
-        void Bg<TR>(Func<TR> work, Action<TR> done, Action<Exception> fail = null)
+        void Bg<TR>(Func<TR> work, Action<TR> done, Action<Exception> fail = null, [System.Runtime.CompilerServices.CallerMemberName] string caller = null)
         {
             if (indexing) return; // pages drawn only to index the settings search load nothing
+            // --uitest: each piece of background work with its length, so the CPU the tests measure can be put down to it
+            if (UiTest) { var inner = work; work = () => { var c = Stopwatch.StartNew(); try { return inner(); } finally { if (c.ElapsedMilliseconds >= 200) Log.W("uitest bg " + caller + " " + c.ElapsedMilliseconds + " ms"); } }; }
             Task.Run(work).ContinueWith(t =>
             {
                 if (t.IsFaulted) { var ex = t.Exception.GetBaseException(); Log.W("bg: " + ex); if (fail != null) fail(ex); else Error("Operazione non riuscita", ex.Message); }
@@ -316,6 +472,7 @@ namespace GimzzyLauncher
         public void Toast(string text, string kind)
         {
             if (indexing) return;
+            if (UiTest) Log.W("uitest toast " + text);
             toastText.Text = text;
             ((TextBlock)W.FindName("ToastIcon")).Text = kind == "err" ? "\ue783" : kind == "warn" ? "\ue7ba" : kind == "info" ? "\ue946" : "\ue73e";
             var sb = new Storyboard();
@@ -329,6 +486,7 @@ namespace GimzzyLauncher
         public void SetStatus(string text, string kind)
         {
             statusText.Text = text;
+            statusText.ToolTip = text;
             statusDot.Fill = kind == "ok" ? Ok : kind == "run" ? (Brush)W.FindResource("AccentBrush") : kind == "err" ? Err : Warn;
         }
 
@@ -528,6 +686,7 @@ namespace GimzzyLauncher
             liveTimer.Tick += (s, e) =>
             {
                 if (!Run.Running) { liveTimer.Stop(); return; }
+                if (W.WindowState == WindowState.Minimized || !W.IsVisible) return;   // while the game is in front: nothing read, nothing drawn
                 state.Text = Run.LabelNow(Run.State) + " da " + Fmt(DateTime.Now - Run.Started) + (Run.State == RunState.Compiling ? " · " + Run.CompileText() : "") + " · memoria " + Util.Size(SafeMem());
                 if (busy) return; busy = true;
                 Bg(() => Directory.Exists(pdir) ? Directory.EnumerateFiles(pdir, "*", SearchOption.AllDirectories).LongCount() : 0L, n =>
@@ -1082,7 +1241,17 @@ namespace GimzzyLauncher
                 catch (System.ComponentModel.Win32Exception) { Toast("Operazione annullata: servono i permessi di amministratore"); }
             };
             nvState.Text = !hasNv ? "Driver NVIDIA non presente: non necessario." : File.Exists(System.IO.Path.Combine(P.UserData, "nvidia-profile.txt")) ? "Applicato da questo launcher." : "Non applicato.";
+            var profileWas = RenderProfile.Choice(Cfg);
             var behaviour = Card("Generale", null,
+                Row("Profilo grafico", "Automatica sceglie in base alla scheda video e all'alimentazione: ora " + RenderProfile.Name(RenderProfile.Resolve(Cfg, out var profileWhy)) + " (" + profileWhy + "). Qualità massima: vetro liquido e animazioni a " + RenderProfile.DisplayHz + " Hz. Risparmio risorse: vetro leggero, 60 fotogrammi, letture ogni 2 secondi. La fluidità delle animazioni cambia al prossimo avvio.",
+                    Named(Combo(new[] { ("auto", "Automatica"), ("max", "Qualità massima"), ("eco", "Risparmio risorse") }, profileWas, v =>
+                    {
+                        if (v == profileWas) return;
+                        Cfg["graphics_profile"] = v; autoMaterial = null;
+                        Log.W("graphics profile chosen " + v);
+                        // the glass and the readings change now; the frames a second of the animations at the next start
+                        Reload();
+                    }), "render-profile", "Profilo grafico")),
                 Row("Animazioni", "Transizioni e sfondo animato. Spente: meno uso di CPU e GPU.", Toggle(Cfg.Flag("animations", true), v => { Cfg.SetFlag("animations", v); Motion.Mode = v ? "full" : "none"; })),
                 Row("Controlla aggiornamenti all'apertura", "Cerca una nuova versione del pacchetto ogni volta che apri il launcher.", Toggle(Cfg.Flag("update_auto", true), v => Cfg.SetFlag("update_auto", v))),
                 Row("Lingua", "Lingua dell'interfaccia del launcher.", T("Italiano", "Body")));

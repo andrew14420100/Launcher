@@ -94,7 +94,7 @@ namespace GimzzyLauncher.Porting
             var tmp = f + ".tmp";
             using (var s = System.IO.File.Create(tmp))
                 new DataContractJsonSerializer(typeof(List<string>)).WriteObject(s, repos.Select(Normalize).Where(x => x != null).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
-            if (System.IO.File.Exists(f)) System.IO.File.Replace(tmp, f, null); else System.IO.File.Move(tmp, f);
+            SafeWrite.Commit(tmp, f);
         }
 
         // The API answers lists; the files come from github.com and its storage hosts, the same ones the launcher's own update uses.
@@ -133,17 +133,6 @@ namespace GimzzyLauncher.Porting
         // A newer release than the version installed, for a port imported from this repository
         public static GhRelease Newer(IEnumerable<GhRelease> releases, string installed)
             => releases.Where(r => Semver.Compare(r.Version, installed) > 0).OrderByDescending(r => r.Version, Comparer<string>.Create(Semver.Compare)).FirstOrDefault();
-
-        // Which ZIP of a release to take: an update package when the port is installed and the release has one built on
-        // that version, else the full one. Names decide only between files of the same release, never what a package is.
-        public static GhAsset Pick(GhRelease r, bool installed)
-        {
-            var zips = r.Packages.ToList();
-            if (zips.Count <= 1) return zips.FirstOrDefault();
-            Func<GhAsset, bool> upd = a => Regex.IsMatch(a.Name, @"(^|[-_ .])(update|upd|patch|incrementale)([-_ .]|$)", RegexOptions.IgnoreCase);
-            var pick = installed ? zips.FirstOrDefault(upd) : null;
-            return pick ?? zips.FirstOrDefault(a => !upd(a)) ?? zips[0];
-        }
 
         public static string SafeName(string asset) => SafeAsset.IsMatch(asset ?? "") ? asset : null;
 
@@ -196,7 +185,7 @@ namespace GimzzyLauncher.Porting
                 var tmp = file + ".tmp";
                 using (var s = System.IO.File.Create(tmp))
                     new DataContractJsonSerializer(typeof(List<DownloadRecord>)).WriteObject(s, list);
-                if (System.IO.File.Exists(file)) System.IO.File.Replace(tmp, file, null); else System.IO.File.Move(tmp, file);
+                SafeWrite.Commit(tmp, file);
             }
         }
 

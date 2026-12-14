@@ -101,6 +101,7 @@ namespace GimzzyLauncher.SelfUpdate
     public class UpdateException : Exception
     {
         public readonly UpdateProblem Kind;
+        public DateTime? Until;   // Busy: when GitHub lifts its limit
         public UpdateException(UpdateProblem kind, string message, Exception inner = null) : base(message, inner) { Kind = kind; }
     }
 
@@ -152,6 +153,14 @@ namespace GimzzyLauncher.SelfUpdate
         public Func<bool> Paused = () => false;          // while true the download waits (the game is running, for example)
         public string NotFoundMessage = "Nessuna versione del launcher è ancora pubblicata.";
 
+        // Interface tests only (--uitest): requests for the authorised hosts are served by a local copy of GitHub on this
+        // computer. Set at start from the command line, loopback addresses only; every check on the address the launcher
+        // asked for, on sizes, SHA-256 and signatures stays as it is.
+        public static Uri Mirror;
+        public static bool SetMirror(string origin) { Mirror = MirrorOf(origin); return Mirror != null; }
+        public static Uri MirrorOf(string origin)
+            => Uri.TryCreate(origin, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttp && u.IsLoopback && u.AbsolutePath == "/" && string.IsNullOrEmpty(u.Query) ? u : null;
+
         public Http(UpdateSource source, HttpMessageHandler handler = null)
         {
             src = source;
@@ -176,7 +185,7 @@ namespace GimzzyLauncher.SelfUpdate
             for (int hop = 0; hop < 6; hop++)
             {
                 Allowed(u);
-                var req = new HttpRequestMessage(HttpMethod.Get, u);
+                var req = new HttpRequestMessage(HttpMethod.Get, Mirror == null ? u : new Uri(Mirror, u.Host + u.PathAndQuery));
                 if (from > 0) req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(from, null);
                 using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
@@ -203,6 +212,7 @@ namespace GimzzyLauncher.SelfUpdate
                 using (var res = await Send(url, 0, ct).ConfigureAwait(false))
                 {
                     if (res.StatusCode == HttpStatusCode.NotFound) throw new UpdateException(UpdateProblem.Network, NotFoundMessage);
+                    Limited(res);
                     if (!res.IsSuccessStatusCode) throw new IOException("Risposta " + (int)res.StatusCode + " dal server degli aggiornamenti.");
                     using (var s = await res.Content.ReadAsStreamAsync().ConfigureAwait(false))
                     using (var ms = new MemoryStream())
@@ -227,8 +237,12 @@ namespace GimzzyLauncher.SelfUpdate
                 if (have == size) return 0;
                 using (var res = await Send(url, have, ct).ConfigureAwait(false))
                 {
+                    Limited(res);
+                    // the part on disk does not fit the file on the server any more: start again from zero on the next attempt
+                    if ((int)res.StatusCode == 416) { File.Delete(part); throw new IOException("La parte già scaricata non corrisponde più al file pubblicato."); }
+                    // an error is retried as it is, never taken for the file (nor for a restart from zero)
+                    if (!res.IsSuccessStatusCode) throw new IOException("Risposta " + (int)res.StatusCode + " dal server degli aggiornamenti.");
                     if (have > 0 && res.StatusCode != HttpStatusCode.PartialContent) have = 0;   // no resume offered: from the start
-                    else if (!res.IsSuccessStatusCode) throw new IOException("Risposta " + (int)res.StatusCode + " dal server degli aggiornamenti.");
                     long total = have + (res.Content.Headers.ContentLength ?? (size - have));
                     if (total != size) throw new UpdateException(UpdateProblem.Integrity, "La dimensione del download non è quella dichiarata dall'aggiornamento firmato.");
                     using (var s = await res.Content.ReadAsStreamAsync().ConfigureAwait(false))
@@ -267,6 +281,22 @@ namespace GimzzyLauncher.SelfUpdate
                 }
                 return 0;
             }, ct).ConfigureAwait(false);
+        }
+
+        // GitHub's limit on requests without an account (60 an hour per address): retrying only spends the next ones, so
+        // the user is told when it lifts instead
+        public static void Limited(HttpResponseMessage res)
+        {
+            int code = (int)res.StatusCode;
+            if (code != 403 && code != 429) return;
+            string Header(string n) => res.Headers.TryGetValues(n, out var v) ? v.FirstOrDefault() : null;
+            DateTime? until = null;
+            if (long.TryParse(Header("X-RateLimit-Reset"), out var epoch) && epoch > 0) until = DateTimeOffset.FromUnixTimeSeconds(epoch).LocalDateTime;
+            else if (res.Headers.RetryAfter?.Delta is TimeSpan d) until = DateTime.Now + d;
+            if (code == 403 && Header("X-RateLimit-Remaining") != "0" && res.Headers.RetryAfter == null) return;
+            throw new UpdateException(UpdateProblem.Busy, "GitHub ha raggiunto il limite di richieste per questa connessione" +
+                (until != null ? ": riprova dopo le " + until.Value.ToString("HH:mm") + "." : ": riprova tra un'ora.") + " Non è stato scaricato nulla.")
+                { Until = until ?? DateTime.Now.AddHours(1) };
         }
 
         async Task WhilePaused(CancellationToken ct) { while (Paused()) await Task.Delay(1000, ct).ConfigureAwait(false); }
@@ -425,6 +455,29 @@ namespace GimzzyLauncher.SelfUpdate
         }
     }
 
+    // One argument on a Windows command line, read back exactly by CommandLineToArgvW (the runtime of every program
+    // the launcher starts): quotes escaped, and the backslashes before a quote or before the closing quote doubled, so a
+    // path that ends with \ (D:\) or an argument with " cannot run into the next one.
+    public static class CommandLine
+    {
+        public static string Quote(string s)
+        {
+            s = s ?? "";
+            if (s.Length > 0 && s.IndexOfAny(new[] { ' ', '\t', '\n', '\v', '"' }) < 0) return s;
+            var b = new StringBuilder("\"");
+            int slashes = 0;
+            foreach (var c in s)
+            {
+                if (c == '\\') { slashes++; continue; }
+                if (c == '"') b.Append('\\', slashes * 2 + 1).Append('"');
+                else b.Append('\\', slashes).Append(c);
+                slashes = 0;
+            }
+            return b.Append('\\', slashes * 2).Append('"').ToString();
+        }
+        public static string Join(IEnumerable<string> args) => string.Join(" ", args.Select(Quote));
+    }
+
     public sealed class SwapArgs
     {
         public string Root, Staging, From, To, LauncherName; public int Pid;
@@ -432,7 +485,7 @@ namespace GimzzyLauncher.SelfUpdate
         {
             return string.Join(" ", new[] { "--root", Root, "--staging", Staging, "--pid", Pid.ToString(CultureInfo.InvariantCulture), "--from", From, "--to", To, "--launcher", LauncherName }.Select(Quote));
         }
-        static string Quote(string s) { return "\"" + s.Replace("\"", "") + "\""; }
+        static string Quote(string s) => CommandLine.Quote(s.Replace("\"", ""));
         public static SwapArgs Parse(string[] a)
         {
             Func<string, string> get = k => { int i = Array.IndexOf(a, k); return i >= 0 && i + 1 < a.Length ? a[i + 1] : null; };

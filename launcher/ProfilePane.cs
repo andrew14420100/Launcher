@@ -115,6 +115,7 @@ namespace GimzzyLauncher
             return row;
         }
         static void AutomationProperties(UIElement e, string name) { System.Windows.Automation.AutomationProperties.SetName(e, name); }
+        static T Named<T>(T e, string id, string name) where T : UIElement { System.Windows.Automation.AutomationProperties.SetAutomationId(e, id); System.Windows.Automation.AutomationProperties.SetName(e, name); return e; }
 
         // the profile in force, for the benchmark's record (null when the values match none)
         string CurrentProfileName()

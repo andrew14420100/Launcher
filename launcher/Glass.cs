@@ -50,7 +50,7 @@ namespace GimzzyLauncher
                 bool liquid = mat == Mat.Lg && lens.HasValue && style == "liquido" && Look.HasLens;
                 int sigma = mat == Mat.Slab ? 34 : mat == Mat.Acr ? 30 : liquid ? Snap(lens.Value.Blur) : 14;
                 backdropFill.Fill = sh.WorldBlur(sigma);
-                if (Look.HasLens)
+                if (Look.HasLens && !Shell.Trial("nolens"))
                 {
                     // blur(14) saturate(1.9) brightness(1.06) without refraction; the slab: blur(34) saturate(1.35) brightness(.9); menus saturate(1.6)
                     var spec = liquid ? lens.Value : new LensSpec(radius, 1, 0, 0, mat == Mat.Slab ? 1.35 : mat == Mat.Acr ? 1.6 : 1.9);
@@ -179,7 +179,7 @@ namespace GimzzyLauncher
         {
             double sigma = blur / 2, f = sigma >= 10 ? 4 : 1;
             var b = new Border { Background = new SolidColorBrush(Color.FromArgb(A(a), 0, 0, 0)), CornerRadius = new CornerRadius(Math.Max(0, (r + spread) / f)), IsHitTestVisible = false };
-            b.Effect = new BlurEffect { Radius = sigma * Shell.BlurK / f, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
+            if (!Shell.Trial("noblur")) b.Effect = new BlurEffect { Radius = sigma * Shell.BlurK / f, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
             var host = new Canvas { IsHitTestVisible = false, ClipToBounds = false };
             host.Children.Add(b);
             b.CacheMode = new BitmapCache(1);
@@ -240,13 +240,26 @@ namespace GimzzyLauncher
         {
             get
             {
+                if (Trial("opaco")) return "opaco";
+                if (Trial("liquido")) return "liquido";
                 var m = Cfg["material", "auto"];
                 if (m == "liquido" || m == "leggero" || m == "opaco") return m;
-                return autoMaterial ?? (autoMaterial = AutoMaterial(out _));
+                return autoMaterial ?? (autoMaterial = ProfileMaterial(out _));
             }
         }
         static string MaterialName(string m) { return m == "liquido" ? "vetro liquido" : m == "leggero" ? "vetro leggero" : "opaco"; }
-        string AutoWhy() { var m = Cfg["material", "auto"]; if (m == "liquido" || m == "leggero" || m == "opaco") return "scelta tua"; AutoMaterial(out var why); return why; }
+        string AutoWhy() { var m = Cfg["material", "auto"]; if (m == "liquido" || m == "leggero" || m == "opaco") return "scelta tua"; ProfileMaterial(out var why); return why; }
+        // the material Automatica stands for: the hardware's choice, or the one the graphics profile asks for
+        internal string ProfileMaterial(out string why)
+        {
+            var choice = RenderProfile.Choice(Cfg);
+            if (choice == "auto" || SystemParameters.HighContrast) return AutoMaterial(out why);
+            why = "profilo grafico " + RenderProfile.Name(choice);
+            return choice == "max" ? "liquido" : "leggero";
+        }
+        // Risparmio risorse, chosen or picked by Automatica: fewer frames of the pointer's parallax and sparser readings
+        bool? eco;
+        internal bool Eco => eco ?? (eco = RenderProfile.Resolve(Cfg, out _) == "eco").Value;
         internal static string AutoMaterial(out string why)
         {
             if (SystemParameters.HighContrast) { why = "contrasto elevato attivo"; return "opaco"; }
@@ -265,7 +278,7 @@ namespace GimzzyLauncher
         }
         static readonly string[] SoftwareAdapters = { "Basic Display", "Basic Render", "Hyper-V Video", "Remote Display", "Standard VGA" };
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-        struct DisplayDevice
+        internal struct DisplayDevice
         {
             public int cb;
             [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
@@ -275,7 +288,7 @@ namespace GimzzyLauncher
             [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 128)] public string Key;
         }
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-        static extern bool EnumDisplayDevices(string device, int index, ref DisplayDevice dd, int flags);
+        internal static extern bool EnumDisplayDevices(string device, int index, ref DisplayDevice dd, int flags);
         // the adapter that drives the primary display, as Windows names it (no WMI: this runs during start)
         internal static string PrimaryAdapter()
         {

@@ -210,7 +210,7 @@ namespace GimzzyLauncher
                     case RunState.Stopping: SetStatus(Run.LabelNow(st) + (detail.Length > 0 ? ": " + detail : ""), "warn"); break;
                     case RunState.Stopped: SetStatus(detail.Length > 0 ? detail : "Gioco arrestato", "ok"); break;
                     case RunState.Error: SetStatus("Errore di esecuzione" + (detail.Length > 0 ? ": " + detail : ""), "err"); break;
-                    default: SetStatus(Game != null && Game.Ok ? "Pronto per giocare" : "Gioco non trovato: indica la cartella in Motore e file", Game != null && Game.Ok ? "ok" : "warn"); break;
+                    default: SetStatus(Game != null && Game.Ok ? "Pronto per giocare" : "Indica la cartella del gioco", Game != null && Game.Ok ? "ok" : "warn"); break;
                 }
             }
         }
@@ -241,29 +241,34 @@ namespace GimzzyLauncher
             }
         }
         // .fxoff: while the game runs, the title bar says the launcher has put its effects to rest (hidden in a compact window)
+        readonly Endless pillPulse = new Endless();
         void UpdatePill()
         {
             var pill = (Border)W.FindName("RunPill"); var st = Run.State;
             bool show = st == RunState.Running && !compactRail;
             pill.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            if (!show) return;
             var pulse = (Ellipse)W.FindName("RunPillPulse");
-            ((TextBlock)W.FindName("RunPillText")).Text = "Effetti sospesi mentre giochi";
-            ((Button)W.FindName("RunPillStop")).Visibility = Visibility.Collapsed;
-            pill.ToolTip = null;
             var sc = (ScaleTransform)W.FindName("RunPillPulseScale");
-            bool live = Run.Running && Cfg.Flag("animations", true);
+            // the pulse is an endless clock: it runs only while the pill is on screen, and stops with the game, with the pill
+            // hidden and with the window minimised (where it would tick for nobody, beside the game)
+            bool live = show && Run.Running && Cfg.Flag("animations", true) && W.WindowState != WindowState.Minimized;
+            if (show)
+            {
+                ((TextBlock)W.FindName("RunPillText")).Text = "Effetti sospesi mentre giochi";
+                ((Button)W.FindName("RunPillStop")).Visibility = Visibility.Collapsed;
+                pill.ToolTip = null;
+            }
             if (live && pulse.Tag as string != "on")
             {
                 pulse.Tag = "on";
                 var a = new DoubleAnimation(1, 2.2, TimeSpan.FromSeconds(1.4)) { RepeatBehavior = RepeatBehavior.Forever };
                 var o = new DoubleAnimation(0.6, 0, TimeSpan.FromSeconds(1.4)) { RepeatBehavior = RepeatBehavior.Forever };
                 Timeline.SetDesiredFrameRate(a, 24); Timeline.SetDesiredFrameRate(o, 24);
-                sc.BeginAnimation(ScaleTransform.ScaleXProperty, a); sc.BeginAnimation(ScaleTransform.ScaleYProperty, a); pulse.BeginAnimation(UIElement.OpacityProperty, o);
+                pillPulse.Add(sc, ScaleTransform.ScaleXProperty, a).Add(sc, ScaleTransform.ScaleYProperty, a).Add(pulse, UIElement.OpacityProperty, o);
             }
             else if (!live && pulse.Tag as string == "on")
             {
-                pulse.Tag = null; sc.BeginAnimation(ScaleTransform.ScaleXProperty, null); sc.BeginAnimation(ScaleTransform.ScaleYProperty, null); pulse.BeginAnimation(UIElement.OpacityProperty, null); pulse.Opacity = 0;
+                pulse.Tag = null; pillPulse.Stop(); pulse.Opacity = 0;
             }
         }
 
@@ -351,9 +356,19 @@ namespace GimzzyLauncher
                 Data = Geometry.Parse("M 9,1.5 A 7.5,7.5 0 1 1 1.5,9"), RenderTransformOrigin = new Point(0.5, 0.5), VerticalAlignment = VerticalAlignment.Center };
             var rt = new RotateTransform(); arc.RenderTransform = rt;
             var a = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.9)) { RepeatBehavior = RepeatBehavior.Forever }; Timeline.SetDesiredFrameRate(a, 30);
-            // an endless clock keeps what it turns alive: it runs only while the spinner is on screen
-            sp.Loaded += (s, e) => rt.BeginAnimation(RotateTransform.AngleProperty, a);
-            sp.Unloaded += (s, e) => rt.BeginAnimation(RotateTransform.AngleProperty, null);
+            if (UiTest) a.Name = "spinner_" + System.Text.RegularExpressions.Regex.Replace(text, "[^A-Za-z0-9]+", "_").Trim('_');
+            // an endless clock keeps what it turns alive: it runs only while the spinner is on screen and the window is not minimised
+            var turn = new Endless();
+            Action sync = () =>
+            {
+                bool on = sp.IsLoaded && sp.IsVisible && W.WindowState != WindowState.Minimized;
+                if (on == turn.Running) return;
+                if (on) turn.Add(rt, RotateTransform.AngleProperty, a); else turn.Stop();
+            };
+            sp.Loaded += (s, e) => sync();
+            sp.Unloaded += (s, e) => sync();
+            sp.IsVisibleChanged += (s, e) => sync();
+            WindowStateViews.Add(sp, sync);
             sp.Children.Add(arc);
             var t = T(text, "Muted"); t.Margin = new Thickness(10, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; sp.Children.Add(t);
             return sp;
@@ -536,13 +551,15 @@ namespace GimzzyLauncher
         {
             CloseDialog();
             CloseToolTips();
+            if (UiTest) Log.W("uitest dialog " + title);
             var overlay = new Border { Background = new SolidColorBrush(Color.FromArgb(0x9A, 4, 2, 10)) };
             var card = new Border { Style = (Style)W.FindResource("Card"), MaxWidth = maxWidth, MinWidth = Math.Min(440, maxWidth), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(30, 26, 30, 24), Margin = new Thickness(28),
                 Background = new LinearGradientBrush(Color.FromRgb(0x1C, 0x13, 0x2E), Color.FromRgb(0x12, 0x0D, 0x1E), 90), Effect = new DropShadowEffect { BlurRadius = 50, ShadowDepth = 12, Opacity = 0.6, Color = Colors.Black, RenderingBias = RenderingBias.Performance } };
             var sp = new StackPanel();
             var accent = new Border { Height = 3, Width = 46, CornerRadius = new CornerRadius(2), Background = (Brush)W.FindResource("SunsetBrush"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 14) };
             sp.Children.Add(accent);
-            sp.Children.Add(T(title, "H2", 22));
+            var head = T(title, "H2", 22); sp.Children.Add(head);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(head, "dialog-title");
             if (!string.IsNullOrEmpty(sub)) { var s = T(sub, "Muted"); s.Margin = new Thickness(0, -4, 0, 14); sp.Children.Add(s); }
             if (body is FrameworkElement bf) bf.Margin = new Thickness(0, 0, 0, 20);
             sp.Children.Add(body);
@@ -552,6 +569,7 @@ namespace GimzzyLauncher
             {
                 var bb = b; var btn = Btn(bb.label, () => { CloseDialog(); bb.act?.Invoke(); });
                 btn.Style = (Style)W.FindResource(bb.style); btn.Margin = new Thickness(10, 0, 0, 6); bp.Children.Add(btn);
+                System.Windows.Automation.AutomationProperties.SetAutomationId(btn, "dialog-" + bb.style);
                 if (first == null) first = btn;
             }
             sp.Children.Add(bp); card.Child = sp; overlay.Child = card;

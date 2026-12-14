@@ -51,15 +51,23 @@ namespace GimzzyLauncher
             if (reg.Active?.Id == id) return;
             if (Run.Running || Runner.EngineAlreadyRunning()) { Error("Gioco in esecuzione", "Chiudi il gioco prima di cambiare port."); Show(current); return; }
             var p = reg.Find(id); if (p == null) return;
-            BackupSavesBefore("prima del passaggio a " + p.Display);
-            try { reg.Activate(id); }
-            catch (Exception e) { Error("Port non selezionato", e.Message); return; }
-            Log.W("port chosen: " + p.Signature);
-            EnsureEngineSettings();
-            VerifySoon(p);
-            Toast(p.Display + " pronto per giocare", "ok");
-            Show(current);
+            if (pkgBusy || switching) { Toast("Attendi la fine dell'operazione in corso", "info"); return; }
+            // the copy of the saves can take a while with many slots: off the window's thread, and one switch at a time
+            switching = true;
+            Bg(() => { BackupSavesBefore("prima del passaggio a " + p.Display); return true; }, _ =>
+            {
+                switching = false;
+                if (Run.Running || Runner.EngineAlreadyRunning()) { Error("Gioco in esecuzione", "Chiudi il gioco prima di cambiare port."); return; }
+                try { reg.Activate(id); }
+                catch (Exception e) { Error("Port non selezionato", e.Message); return; }
+                Log.W("port chosen: " + p.Signature);
+                EnsureEngineSettings();
+                VerifySoon(p);
+                Toast(p.Display + " pronto per giocare", "ok");
+                Show(current);
+            }, e => { switching = false; Error("Port non selezionato", e.Message); });
         }
+        bool switching;
 
         // larp family: "<engine> --version" must answer. Other engines are verified by the first session that lasts.
         void VerifySoon(PortEntry p)
@@ -276,15 +284,21 @@ namespace GimzzyLauncher
         // quiet: an update started by the launcher on its own; the outcome goes to the notifications, not to a dialog
         void InstallPort(string file, string sha, PortProposal prop, string engine, string args, string release = null, bool authorize = false, Action<PortEntry> after = null, bool quiet = false, Action<Exception> failed = null)
         {
-            if (Run.Running || Runner.EngineAlreadyRunning()) { Error("Gioco in esecuzione", "Chiudi il gioco prima di installare."); return; }
+            if (Run.Running || Runner.EngineAlreadyRunning())
+            {
+                if (quiet || failed != null) { Note("info", prop.Name + ": installazione rimandata", "Il gioco è in esecuzione: chiudilo, poi premi Aggiorna in Gestione port.", "ports"); failed?.Invoke(new InvalidOperationException("gioco in esecuzione")); }
+                else Error("Gioco in esecuzione", "Chiudi il gioco prima di installare.");
+                return;
+            }
             pkgBusy = true;
             var back = current == "ports" ? "ports" : "updates";
             Show(back);
             var report = PkgReporter();
+            var releaseTag = release != null && releaseOf.TryGetValue(file, out var rt) ? rt : null;   // read here, on the window's thread
             Bg(() =>
             {
                 BackupSavesBefore((prop.Existing == null ? "prima dell'installazione di " : "prima dell'aggiornamento di ") + prop.Name);
-                try { return P.Ports.Install(file, sha, prop, engine, args, Runner.EngineAlreadyRunning, report, default(System.Threading.CancellationToken), release); }
+                try { return P.Ports.Install(file, sha, prop, engine, args, Runner.EngineAlreadyRunning, report, default(System.Threading.CancellationToken), release, releaseTag); }
                 catch (PackageException ex) when (ex.Kind == ProblemKind.Integrity)
                 {
                     throw new PackageException(ProblemKind.Integrity, "Lo ZIP è cambiato dopo l'anteprima o non è più leggibile. Selezionalo di nuovo: non è stato installato nulla.", ex);

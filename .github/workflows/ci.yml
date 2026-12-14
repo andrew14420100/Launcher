@@ -50,7 +50,7 @@ jobs:
           dotnet build tools/release/rehearsal/Rehearsal.csproj -c Release --nologo -v:minimal -o "$env:RUNNER_TEMP/rehearsal"
           if ($LASTEXITCODE -ne 0) { throw 'Compilazione dello strumento di collaudo non riuscita' }
           $light = (Get-Item dist/GIMZZY-Launcher-*-win-x64.zip | Where-Object Name -notlike '*FULL*').FullName
-          foreach ($old in '1.3.1', '1.3.3') {
+          foreach ($old in '1.3.1', '1.3.3', '2.0.0') {
             $zip = Join-Path $env:RUNNER_TEMP "GIMZZY-Launcher-$old-FULL-win-x64.zip"
             Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$old/GIMZZY-Launcher-$old-FULL-win-x64.zip" -OutFile $zip
             ./tools/release/collaudo-aggiornamento.ps1 -OldFull $zip -NewLight $light -NewVersion ${{ steps.version.outputs.version }} `
@@ -58,9 +58,12 @@ jobs:
           }
       - name: Misure delle prestazioni (ultima versione pubblicata e questa)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force prestazioni | Out-Null
-          $rel = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest"
+          # with the job's token: the runners share addresses, and the anonymous limit of the API is often used up
+          $rel = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
           $pub = $rel.tag_name.TrimStart('v')
           $zip = Join-Path $env:RUNNER_TEMP "GIMZZY-Launcher-$pub-FULL-win-x64.zip"
           Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$pub/GIMZZY-Launcher-$pub-FULL-win-x64.zip" -OutFile $zip
@@ -108,6 +111,45 @@ jobs:
           path: dist/*.zip
           retention-days: 30
           compression-level: 0
+
+  uitest:
+    name: Collaudo dell'interfaccia (Windows, UI Automation)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compila launcher e strumento di collaudo
+        shell: pwsh
+        run: |
+          ./launcher/build.ps1 -OutDir out
+          [xml]$p = Get-Content Directory.Build.props
+          python tools/release/package.py $p.Project.PropertyGroup.Version out dist
+          if ($LASTEXITCODE -ne 0) { throw 'Pacchetti non creati' }
+          dotnet build tools/uitest/UiTest.csproj -c Release --nologo -v:minimal -o "$env:RUNNER_TEMP/uitest"
+          if ($LASTEXITCODE -ne 0) { throw 'Compilazione dello strumento di collaudo non riuscita' }
+      - name: Collaudo dell'interfaccia sul launcher installato da zero
+        shell: pwsh
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "Risoluzione dello schermo non cambiata: $($_.Exception.Message)" }
+          $dest = Join-Path $env:RUNNER_TEMP 'installato'
+          Expand-Archive -Path (Get-Item dist/*-FULL-win-x64.zip).FullName -DestinationPath $dest
+          & "$env:RUNNER_TEMP/uitest/UiTest.exe" (Join-Path $dest 'GIMZZY Launcher') collaudo-ui
+          $code = $LASTEXITCODE
+          Copy-Item (Join-Path $dest 'GIMZZY Launcher\UserData\logs\launcher.log') collaudo-ui/ -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force collaudo-ui/pacchetti -ErrorAction SilentlyContinue
+          if ($code -ne 0) { throw "Collaudo dell'interfaccia: scenari non riusciti (codice $code)" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collaudo-interfaccia
+          path: collaudo-ui/
+          if-no-files-found: ignore
 
   linux:
     name: Test e verifica dei pacchetti (Linux)

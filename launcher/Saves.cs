@@ -52,7 +52,21 @@ namespace GimzzyLauncher
         // Saves of runtimes with another format are not interchangeable: they are never restored, converted or moved across.
         public static string FormatKey(GimzzyLauncher.Porting.PortEntry p)
             => p == null ? "larp" : !string.IsNullOrEmpty(p.SaveFormat) ? p.SaveFormat : p.Contract == GimzzyLauncher.Porting.Contract.Larp ? "larp" : "port:" + p.Id;
-        public static string ActiveProfile { get { return Get("profilo", "Principale"); } }
+        // Profiles belong to one saves folder: ports that keep their saves elsewhere (isolated, another format, their own
+        // layout) have their own profiles. The shared folder of the larp format keeps the key and the folders of before 2.0.1.
+        public static string Scope
+        {
+            get
+            {
+                var dir = Generic ? Root(null) : P.Data;
+                var rel = Util.IsUnder(dir, P.UserData) ? dir.Substring(P.UserData.Length).Trim('\\') : dir;
+                return rel.ToLowerInvariant().Replace('\\', '/');
+            }
+        }
+        const string LegacyScope = "data";
+        static string ProfileKey(string scope) => scope == LegacyScope ? "profilo" : "profilo@" + scope;
+        public static string ActiveProfile { get { return Get(ProfileKey(Scope), "Principale"); } }
+        static string Journal => Path.Combine(Home, "operazione-in-corso.txt");
         public static bool Busy(Runner run) { return (run != null && run.Running) || Runner.EngineAlreadyRunning(); }
 
         static readonly Regex Hex16 = new Regex("^[0-9A-Fa-f]{16}$"), Guidish = new Regex("^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"),
@@ -249,22 +263,44 @@ namespace GimzzyLauncher
             return stage;
         }
         // The current saves are replaced by the staged ones (the old ones are backed up first and kept until the swap is done).
-        static void Swap(string titleId, string stage)
+        static void Swap(string titleId, string stage) { SaveJournal.Swap(Journal, Root(titleId), stage); }
+
+        // An operation on the saves cut short by a crash or a power cut: finished or undone from its journal, before any
+        // other. Copies left in the temporary folder by an interrupted import go too (the originals were never touched).
+        public static string Recover(bool atStart = false)
         {
-            var dst = Root(titleId); Directory.CreateDirectory(Path.GetDirectoryName(dst));
-            var aside = dst + ".prima-" + DateTime.Now.ToString("yyyyMMddHHmmssfff");
-            if (Directory.Exists(dst)) Directory.Move(dst, aside);
-            try { Directory.Move(stage, dst); }
-            catch { if (Directory.Exists(aside)) Directory.Move(aside, dst); throw; }
-            if (Directory.Exists(aside)) Directory.Delete(aside, true);
+            lock (Gate) return RecoverLocked(atStart);
         }
+        // One operation on the saves at a time, whatever thread asks.
+        static readonly object Gate = new object();
+        static string RecoverLocked(bool atStart)
+        {
+            string told = null;
+            if (File.Exists(Journal))
+            {
+                var roots = new List<string> { P.UserData };
+                var gen = Generic ? Root(null) : null;
+                if (gen != null && !Util.IsUnder(gen, P.UserData)) roots.Add(Path.GetDirectoryName(gen));
+                told = SaveJournal.Recover(Journal, roots, n => SetActive(n), Log.W);
+            }
+            var tmp = Path.Combine(Home, "tmp");
+            if (atStart && !File.Exists(Journal) && Directory.Exists(tmp))
+                foreach (var d in Directory.GetDirectories(tmp)) try { Directory.Delete(d, true); } catch (Exception e) { Log.W("saves tmp: " + e.Message); }
+            return told;
+        }
+        static void SetActive(string name) => Set(ProfileKey(Scope), name);
 
         public enum ImportMode { Replace, NewProfile }
         public static string Import(SaveSet set, string titleId, ImportMode mode, string profileName = null)
         {
+            lock (Gate) return ImportLocked(set, titleId, mode, profileName);
+        }
+        static string ImportLocked(SaveSet set, string titleId, ImportMode mode, string profileName)
+        {
             if (Generic || FormatKey(P.Port) != "larp")
                 throw new InvalidDataException((P.Port?.Display ?? "Il port in uso") + " non usa i salvataggi del motore GIMZZY/larp: il launcher non li converte. Passa a un port compatibile per importarli.");
             var why = Incompatible(set, titleId); if (why != null) throw new InvalidDataException(why);
+            RecoverLocked(false);
             var bak = Backup(titleId, "prima dell'importazione", false);
             var stage = Stage(set);
             if (mode == ImportMode.Replace)
@@ -274,15 +310,21 @@ namespace GimzzyLauncher
                 return "Importati " + set.Slots.Count + " salvataggi nel profilo «" + ActiveProfile + "»." + (bak != null ? " I precedenti sono nel backup " + Path.GetFileName(bak.File) + "." : "");
             }
             var name = CleanProfile(profileName);
-            var pdir = Path.Combine(Profiles, Safe(name));
-            if (Directory.Exists(pdir) || name.Equals(ActiveProfile, StringComparison.OrdinalIgnoreCase)) { Directory.Delete(stage, true); throw new InvalidOperationException("Esiste già un profilo «" + name + "»."); }
+            var pdir = Path.Combine(Profiles, Safe(name) + "-" + DateTime.Now.ToString("HHmmssfff"));
+            if (ProfileNames().Contains(name, StringComparer.OrdinalIgnoreCase)) { Directory.Delete(stage, true); throw new InvalidOperationException("Esiste già un profilo «" + name + "»."); }
             Directory.CreateDirectory(pdir);
-            Directory.Move(stage, Path.Combine(pdir, titleId)); File.WriteAllText(Path.Combine(pdir, "nome.txt"), name, new UTF8Encoding(false));
+            SaveJournal.WriteName(pdir, name, Scope);    // named before the saves go in: a crash between leaves an empty profile, never nameless saves
+            Directory.Move(stage, Path.Combine(pdir, titleId));
             Log.W("saves imported as profile " + name + " from " + set.SavesRoot);
             return "Creato il profilo «" + name + "» con " + set.Slots.Count + " salvataggi. Selezionalo per usarlo.";
         }
         public static string Restore(string zip, string titleId)
         {
+            lock (Gate) return RestoreLocked(zip, titleId);
+        }
+        static string RestoreLocked(string zip, string titleId)
+        {
+            RecoverLocked(false);
             var tmp = Path.Combine(Home, "tmp", "ripristino-" + DateTime.Now.ToString("yyyyMMddHHmmssfff"));
             Directory.CreateDirectory(tmp);
             try
@@ -361,57 +403,59 @@ namespace GimzzyLauncher
             if (n.Length == 0 || n.Length > 40) throw new ArgumentException("Nome del profilo non valido (da 1 a 40 caratteri).");
             return n;
         }
+        // The profiles of the saves folder in use, the active one first. A folder without ambito.txt is from before 2.0.1:
+        // it belongs to the shared folder of the larp format, the only one profiles had then.
         public static List<string> ProfileNames()
         {
             var list = new List<string> { ActiveProfile };
-            if (Directory.Exists(Profiles))
-                foreach (var d in Directory.GetDirectories(Profiles))
-                {
-                    var f = Path.Combine(d, "nome.txt"); var n = File.Exists(f) ? File.ReadAllText(f).Trim() : Path.GetFileName(d);
-                    if (!list.Contains(n, StringComparer.OrdinalIgnoreCase)) list.Add(n);
-                }
+            foreach (var (_, n) in ProfileDirs())
+                if (!list.Contains(n, StringComparer.OrdinalIgnoreCase)) list.Add(n);
             return list;
         }
-        static string ProfileDir(string name)
+        static IEnumerable<(string dir, string name)> ProfileDirs()
         {
-            if (!Directory.Exists(Profiles)) return null;
+            if (!Directory.Exists(Profiles)) yield break;
+            var scope = Scope;
             foreach (var d in Directory.GetDirectories(Profiles))
             {
-                var f = Path.Combine(d, "nome.txt"); var n = File.Exists(f) ? File.ReadAllText(f).Trim() : Path.GetFileName(d);
-                if (n.Equals(name, StringComparison.OrdinalIgnoreCase)) return d;
+                var sf = Path.Combine(d, SaveJournal.ScopeFile);
+                var s = File.Exists(sf) ? File.ReadAllText(sf).Trim() : LegacyScope;
+                if (!s.Equals(scope, StringComparison.OrdinalIgnoreCase)) continue;
+                var f = Path.Combine(d, SaveJournal.NameFile);
+                yield return (d, File.Exists(f) ? File.ReadAllText(f).Trim() : Path.GetFileName(d));
             }
-            return null;
         }
+        static string ProfileDir(string name) => ProfileDirs().Where(p => p.name.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(p => p.dir).FirstOrDefault();
         public static void NewProfile(string name, string titleId)
         {
             name = CleanProfile(name);
             if (ProfileNames().Contains(name, StringComparer.OrdinalIgnoreCase)) throw new InvalidOperationException("Esiste già un profilo «" + name + "».");
             var d = Path.Combine(Profiles, Safe(name) + "-" + DateTime.Now.ToString("HHmmssfff")); Directory.CreateDirectory(Path.Combine(d, titleId));
-            File.WriteAllText(Path.Combine(d, "nome.txt"), name, new UTF8Encoding(false));
+            SaveJournal.WriteName(d, name, Scope);
         }
+        // The saves in use go to a profile folder of their own and the chosen profile's take their place, through the
+        // journal: a crash at any step is finished or undone at the next start, and the saves always keep their profile.
         public static void SwitchProfile(string name, string titleId)
         {
+            lock (Gate) SwitchLocked(name, titleId);
+        }
+        static void SwitchLocked(string name, string titleId)
+        {
+            RecoverLocked(false);
             if (name.Equals(ActiveProfile, StringComparison.OrdinalIgnoreCase)) return;
             var target = ProfileDir(name) ?? throw new DirectoryNotFoundException("Profilo «" + name + "» non trovato.");
+            // a profile from before 2.0.1 does not say which port wrote it: it goes in only if it holds saves of the larp layout
+            var incoming = Path.Combine(target, titleId);
+            if (!File.Exists(Path.Combine(target, SaveJournal.ScopeFile)) && Directory.Exists(incoming) && Directory.EnumerateFiles(incoming, "*", SearchOption.AllDirectories).Any() && Find(incoming).Slots.Count == 0)
+                throw new InvalidDataException("Il profilo «" + name + "» contiene file che non sono salvataggi del motore GIMZZY/larp: probabilmente li ha scritti un altro port. Il launcher non li mette in uso qui; la cartella resta intatta in " + target + ".");
             Backup(titleId, "cambio profilo", false);
-            var cur = SavesDir(titleId); var incoming = Path.Combine(target, titleId);
-            var park = Path.Combine(Profiles, Safe(ActiveProfile) + "-" + DateTime.Now.ToString("yyyyMMddHHmmssfff"));
-            Directory.CreateDirectory(park); File.WriteAllText(Path.Combine(park, "nome.txt"), ActiveProfile, new UTF8Encoding(false));
-            if (Directory.Exists(cur)) Directory.Move(cur, Path.Combine(park, titleId));
-            try
+            var plan = new SaveSwitchPlan
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(cur));
-                if (Directory.Exists(incoming)) Directory.Move(incoming, cur); else Directory.CreateDirectory(cur);
-            }
-            catch
-            {
-                if (Directory.Exists(Path.Combine(park, titleId)) && !Directory.Exists(cur)) Directory.Move(Path.Combine(park, titleId), cur);
-                throw;
-            }
-            // Other titles' saves of the profile coming in stay in its folder; an empty one goes.
-            if (!Directory.EnumerateFileSystemEntries(target).Any(e => !e.EndsWith("nome.txt"))) Directory.Delete(target, true);
-            Set("profilo", name);
-            Log.W("saves profile -> " + name);
+                Title = titleId, From = ActiveProfile, To = name, Scope = Scope, Current = Root(titleId), Target = target,
+                Park = Path.Combine(Profiles, Safe(ActiveProfile) + "-" + DateTime.Now.ToString("yyyyMMddHHmmssfff")),
+            };
+            SaveJournal.Switch(Journal, plan, n => SetActive(n));
+            Log.W("saves profile -> " + name + " (" + plan.Scope + ")");
         }
     }
 }

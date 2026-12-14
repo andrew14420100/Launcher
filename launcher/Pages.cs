@@ -1,4 +1,4 @@
-// GIMZZY Launcher (unofficial) - the sections added in 1.1: Salvataggi, Personalizzazione, Gestione Fix, Informazioni,
+﻿// GIMZZY Launcher (unofficial) - the sections added in 1.1: Salvataggi, Personalizzazione, Gestione Fix, Informazioni,
 // plus the look (backgrounds, skyline, splash, branding) and the fix system's hooks (new engine at start, pending installs).
 using System;
 using System.Collections.Generic;
@@ -105,7 +105,8 @@ namespace GimzzyLauncher
             else ((TextBlock)W.FindName("SplashLetter")).Text = Custom.SidebarName.Length > 0 ? Custom.SidebarName.Substring(0, 1).ToUpperInvariant() : "G";
             ((TextBlock)W.FindName("SplashName")).Text = Custom.LauncherName;
             sp.Visibility = Visibility.Visible; sp.Opacity = 1;
-            ((TranslateTransform)W.FindName("SplashBarShift")).BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-80, 220, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = RepeatBehavior.Forever });
+            splashBar.Stop();
+            splashBar.Add((TranslateTransform)W.FindName("SplashBarShift"), TranslateTransform.XProperty, new DoubleAnimation(-80, 220, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = RepeatBehavior.Forever, Name = "splash" });
             var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
             var st = new ScaleTransform(1, 1); var box = (Border)W.FindName("SplashLogoBox"); box.RenderTransformOrigin = new Point(0.5, 0.5); box.RenderTransform = st;
             st.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.86, 1, TimeSpan.FromMilliseconds(700)) { EasingFunction = ease });
@@ -113,12 +114,17 @@ namespace GimzzyLauncher
             var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(450)) { BeginTime = TimeSpan.FromMilliseconds(1150), EasingFunction = ease };
             fade.Completed += (s, e) => HideSplash();
             sp.BeginAnimation(UIElement.OpacityProperty, fade);
+            // the endless bar must not outlive the splash: if the fade is replaced or its end never arrives, stop it anyway
+            var stop = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2400) };
+            stop.Tick += (s, e) => { stop.Stop(); if (sp.Visibility == Visibility.Visible) { Log.W("splash: fade did not end, hidden"); HideSplash(); } };
+            stop.Start();
         }
+        readonly Endless splashBar = new Endless();
         void HideSplash()
         {
             var sp = (Grid)W.FindName("Splash");
             sp.BeginAnimation(UIElement.OpacityProperty, null); sp.Visibility = Visibility.Collapsed;
-            ((TranslateTransform)W.FindName("SplashBarShift")).BeginAnimation(TranslateTransform.XProperty, null);
+            splashBar.Stop();
         }
 
         // ---------- pictures in pages ----------
@@ -500,20 +506,15 @@ namespace GimzzyLauncher
                     ("Annulla", false, null));
             });
         }
+        // A name to type, in the same dialog as every other question: Invio confirms, Esc closes.
         void Prompt(string title, string text, string def, Action<string> ok)
         {
-            CloseDialog();
-            var box = new TextBox { Text = def, Width = 460, Margin = new Thickness(0, 4, 0, 18) };
-            var overlay = new Border { Background = new SolidColorBrush(Color.FromArgb(0xB0, 5, 2, 12)) };
-            var card = new Border { Style = (Style)W.FindResource("Card"), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(28), Background = new SolidColorBrush(Color.FromRgb(0x1A, 0x10, 0x2C)) };
-            var sp = new StackPanel(); sp.Children.Add(T(title, "H2", 21)); sp.Children.Add(T(text, "Body")); sp.Children.Add(box);
-            var bp = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-            var go = Btn("OK", () => { var v = box.Text; CloseDialog(); try { ok(v); } catch (Exception e) { Error("Operazione non riuscita", e.Message); } }, true);
-            var no = Btn("Annulla", CloseDialog); no.Margin = new Thickness(10, 0, 0, 0); go.Margin = new Thickness(10, 0, 0, 0);
-            bp.Children.Add(no); bp.Children.Add(go); sp.Children.Add(bp); card.Child = sp; overlay.Child = card;
-            Grid.SetColumnSpan(overlay, 2); rootGrid.Children.Add(overlay); dialog = overlay;
+            var box = new TextBox { Text = def, MinWidth = 420, Margin = new Thickness(0, 8, 0, 0) };
+            Action go = () => { var v = box.Text; CloseDialog(); try { ok(v); } catch (Exception e) { Error("Operazione non riuscita", e.Message); } };
+            var sp = new StackPanel(); sp.Children.Add(T(text, "Body")); sp.Children.Add(box);
             box.Loaded += (s, e) => { box.Focus(); box.SelectAll(); };
-            box.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) go.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); };
+            box.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; go(); } };
+            ShowDialog(title, null, sp, 560, ("OK", "PrimaryButton", () => { try { ok(box.Text); } catch (Exception e) { Error("Operazione non riuscita", e.Message); } }), ("Annulla", "GhostButton", null));
         }
 
         // ---------- PERSONALIZZAZIONE ----------

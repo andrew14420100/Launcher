@@ -160,7 +160,7 @@ namespace Launcher.Tests
             }
         }
 
-        static (string, object)[] Package300(string container = "gizmmy-3.0.0/")
+        internal static (string, object)[] Package300(string container = "gizmmy-3.0.0/")
         {
             // The shape of the GIMZZY LARP packages: a container folder, the program in bin\, the scripts and texts beside it,
             // and a stray empty folder at the top of the archive.

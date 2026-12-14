@@ -95,18 +95,18 @@ namespace GimzzyLauncher
             artImage.RenderTransformOrigin = new Point(.5, .5);
             artScale = new ScaleTransform(1.04, 1.04); artShift = new TranslateTransform();
             artImage.RenderTransform = new TransformGroup { Children = { artScale, artShift } };
-            if (Look.Shader("Grade") != null) artImage.Effect = artGrade = new GradeEffect();
+            if (Look.Shader("Grade") != null && !Trial("noworldfx")) artImage.Effect = artGrade = new GradeEffect();
             artHost.Children.Add(artImage);
             lower.Children.Add(artHost);
 
             // .tint, soft-light over field and picture
-            if (Look.Shader("Blend") != null) lower.Effect = tintFx = new BlendEffect { C3 = c3, C1 = c1, C2 = c2 };
+            if (Look.Shader("Blend") != null && !Trial("noworldfx")) lower.Effect = tintFx = new BlendEffect { C3 = c3, C1 = c1, C2 = c2 };
             world.Children.Add(lower);
 
             ribbonsHost = BuildRibbons();
             world.Children.Add(ribbonsHost);
             // .grain, overlay over everything below the shade
-            if (Look.Shader("Blend") != null) world.Effect = grainFx = new BlendEffect { Size = new Point4D(1, 1, 0, .07) };
+            if (Look.Shader("Blend") != null && !Trial("noworldfx")) world.Effect = grainFx = new BlendEffect { Size = new Point4D(1, 1, 0, .07) };
             scene.Children.Add(world);
 
             // .shade: left, bottom and top darkening for legibility
@@ -123,6 +123,7 @@ namespace GimzzyLauncher
             backdrop.SizeChanged += (s, e) => LayoutWorld();
             W.MouseMove += (s, e) => Parallax(e.GetPosition(W));
             W.MouseLeave += (s, e) => { pointer = new Point(-999, -999); };
+            W.DpiChanged += (s, e) => LayoutWorld();
             artPalette = null;
             ApplyWorld(current ?? "home", false);
         }
@@ -188,7 +189,7 @@ namespace GimzzyLauncher
                 b.Freeze(); return b;
             }
             const string p1 = "M-80,760 C260,560 520,900 860,640 S1380,300 1700,420", p2 = "M-60,880 C340,760 700,980 1040,780 S1500,620 1700,700", p3 = "M-40,300 C300,420 640,180 980,330 S1460,520 1680,260";
-            var glow = new Canvas { Width = 1600, Height = 1000, Opacity = .9, Effect = new BlurEffect { Radius = 14 * BlurK, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance } };
+            var glow = new Canvas { Width = 1600, Height = 1000, Opacity = .9, Effect = Trial("noblur") ? null : new BlurEffect { Radius = 14 * BlurK, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance } };
             glow.Children.Add(Ribbon(p1, G(0), 26)); glow.Children.Add(Ribbon(p2, G(1), 18));
             cv.Children.Add(glow);
             cv.Children.Add(Ribbon(p1, G(0), 3)); cv.Children.Add(Ribbon(p2, G(1), 2));
@@ -222,7 +223,7 @@ namespace GimzzyLauncher
         {
             double f = sigma >= 20 ? 4 : sigma >= 6 ? 2 : 1;
             var src = new VisualBrush(scene) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top };
-            var rect = new Rectangle { Fill = src, Effect = sigma == 0 ? null : new BlurEffect { Radius = sigma * BlurK / f, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance } };
+            var rect = new Rectangle { Fill = src, Effect = sigma == 0 || Trial("noblur") ? null : new BlurEffect { Radius = sigma * BlurK / f, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance } };
             var host = new Grid { ClipToBounds = true, Tag = f, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
             host.Children.Add(rect);
             blurHosts.Children.Add(host);
@@ -238,6 +239,22 @@ namespace GimzzyLauncher
             if (tintFx != null) tintFx.Size = new Point4D(w, h, tintFx.Size.Z, 0);
             if (grainFx != null) grainFx.Size = new Point4D(w, h, 0, oled ? 0 : .07);
             LayoutArtImage(w, h);
+            // the world composed once and reused until it changes: a reading that changes on a page then redraws that page,
+            // not the picture's, the tint's and the grain's shaders over the whole window. Up to the size a texture can have
+            // (the field reaches 10% past the window on each side).
+            // WPF sizes a cache by the primary display's DPI, read once: on a monitor with a higher scale the cache is
+            // rendered at the window's own pixels, or the scene would be magnified and soft.
+            var dpi = VisualTreeHelper.GetDpi(scene);
+            double at = Math.Max(dpi.DpiScaleX, dpi.DpiScaleY) / PrimaryDpiScale;
+            bool cache = w * 1.2 * dpi.DpiScaleX <= 8192 && h * 1.2 * dpi.DpiScaleY <= 8192 && !Trial("nocache");
+            var had = scene.CacheMode as BitmapCache;
+            if (!cache) scene.CacheMode = null;
+            else if (had == null || Math.Abs(had.RenderAtScale - at) > .001)
+            {
+                scene.CacheMode = new BitmapCache(at);
+                Log.W(string.Format(System.Globalization.CultureInfo.InvariantCulture, "world cache: {0:0}x{1:0} px, scale {2:0.##} (window dpi {3:0.##}, primary {4:0.##})",
+                    w * 1.2 * dpi.DpiScaleX, h * 1.2 * dpi.DpiScaleY, at, dpi.DpiScaleX, PrimaryDpiScale));
+            }
             // the blurred copies: a margin of 3 sigma around the window keeps the edges from fading to black
             foreach (var host in blurHosts.Children.OfType<Grid>())
             {
@@ -249,6 +266,22 @@ namespace GimzzyLauncher
                 ((VisualBrush)rect.Fill).Viewbox = new Rect(-pad * f, -pad * f, w + 2 * pad * f, h + 2 * pad * f);
             }
         }
+        static double? primaryDpi;
+        static double PrimaryDpiScale
+        {
+            get
+            {
+                if (primaryDpi == null)
+                {
+                    uint d = 0;
+                    try { d = GetDpiForSystem(); } catch (EntryPointNotFoundException) { }
+                    primaryDpi = d > 0 ? d / 96.0 : 1;
+                }
+                return primaryDpi.Value;
+            }
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetDpiForSystem();
+
         void LayoutArtImage(double w, double h)
         {
             if (artSource == null) return;
@@ -435,7 +468,7 @@ namespace GimzzyLauncher
         {
             pointer = p;
             PointerViews.Run();
-            if (!atHome || !Motion.Full || Run.Running || parallaxQueued) return;
+            if (!atHome || !Motion.Full || Run.Running || Eco || parallaxQueued) return;
             parallaxQueued = true;
             W.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, new Action(() =>
             {
