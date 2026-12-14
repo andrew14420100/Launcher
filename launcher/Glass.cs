@@ -50,7 +50,9 @@ namespace GimzzyLauncher
                 bool liquid = mat == Mat.Lg && lens.HasValue && style == "liquido" && Look.HasLens;
                 int sigma = mat == Mat.Slab ? 34 : mat == Mat.Acr ? 30 : liquid ? Snap(lens.Value.Blur) : 14;
                 backdropFill.Fill = sh.WorldBlur(sigma);
-                if (Look.HasLens && !Shell.Trial("nolens"))
+                // light glass is the cheap material: the blurred copy and the tint carry it, without a shader
+                // per surface just to saturate and brighten what is behind it
+                if (!lite && Look.HasLens && !Shell.Trial("nolens"))
                 {
                     // blur(14) saturate(1.9) brightness(1.06) without refraction; the slab: blur(34) saturate(1.35) brightness(.9); menus saturate(1.6)
                     var spec = liquid ? lens.Value : new LensSpec(radius, 1, 0, 0, mat == Mat.Slab ? 1.35 : mat == Mat.Acr ? 1.6 : 1.9);
@@ -77,11 +79,13 @@ namespace GimzzyLauncher
                           : Shell.Css(170, (0, W(.10)), (.40, W(.02)), (1, W(.02)));
                 Children.Add(Layer(sheen, cr));
             }
-            // the light of the pointer on the glass (radial-gradient(420px circle at the pointer, white .12, transparent 62%))
-            if (mat == Mat.Lg && !solid)
+            // the light of the pointer on the glass (radial-gradient(420px circle at the pointer, white .12, transparent 62%));
+            // Risparmio risorse and the light and opaque materials do without it: it repaints on every move
+            bool pointerLight = !solid && !lite && !sh.Eco;
+            if (mat == Mat.Lg && pointerLight)
             {
                 pointerR = 420;
-                pointerFill = PointerLight(.12, .62);
+                pointerFill = PointerLight(.12, .62, pointerR);
                 Children.Add(new Border { CornerRadius = cr, Background = pointerFill, IsHitTestVisible = false });
             }
             // specular and caustic (::after): white from the top left, the scene's second colour from the bottom right, the first from the left
@@ -115,18 +119,29 @@ namespace GimzzyLauncher
                 var ring = Shell.Css(150, (0, W(.62)), (.30, W(.10)), (.58, W(.03)), (1, default));
                 ring.GradientStops[3] = sh.SceneStop(2, 1, 1, .30);
                 Children.Add(Rim(ring, 1.25, cr));
-                rimR = 240; pointerRim = PointerLight(.95, .70);
-                Children.Add(new Border { CornerRadius = cr, BorderThickness = new Thickness(1.25), BorderBrush = pointerRim, IsHitTestVisible = false });
+                if (pointerLight)
+                {
+                    rimR = 240; pointerRim = PointerLight(.95, .70, rimR);
+                    Children.Add(new Border { CornerRadius = cr, BorderThickness = new Thickness(1.25), BorderBrush = pointerRim, IsHitTestVisible = false });
+                }
             }
             else if (mat == Mat.Slab && !lite)
             {
                 Children.Add(Rim(Shell.Css(160, (0, W(.30)), (.40, W(0))), 1, cr));
-                rimR = 300; pointerRim = PointerLight(.55, .70);
-                Children.Add(new Border { CornerRadius = cr, BorderThickness = new Thickness(1), BorderBrush = pointerRim, IsHitTestVisible = false });
+                if (pointerLight)
+                {
+                    rimR = 300; pointerRim = PointerLight(.55, .70, rimR);
+                    Children.Add(new Border { CornerRadius = cr, BorderThickness = new Thickness(1), BorderBrush = pointerRim, IsHitTestVisible = false });
+                }
             }
 
             SizeChanged += (s, e) => Fit();
-            if (pointerFill != null || pointerRim != null) { sh.PointerViews.Add(this, FollowPointer); Loaded += (s, e) => FollowPointer(); }
+            if (pointerFill != null || pointerRim != null)
+            {
+                sh.PointerViews.Add(this, FollowPointer);
+                Loaded += (s, e) => FollowPointer();
+                IsVisibleChanged += (s, e) => { if (IsVisible) FollowPointer(); };
+            }
         }
 
         public UIElement Child { get => content.Child; set => content.Child = value; }
@@ -192,39 +207,62 @@ namespace GimzzyLauncher
             Children.Add(host);
         }
 
-        RadialGradientBrush PointerLight(double a, double end)
+        RadialGradientBrush PointerLight(double a, double end, double radius)
         {
-            var g = new RadialGradientBrush { MappingMode = BrushMappingMode.Absolute, Center = new Point(-9999, -9999), GradientOrigin = new Point(-9999, -9999) };
+            // the radius never changes: set it here, not on every move of the pointer
+            var g = new RadialGradientBrush { MappingMode = BrushMappingMode.Absolute, Center = new Point(-9999, -9999), GradientOrigin = new Point(-9999, -9999), RadiusX = radius, RadiusY = radius };
             g.GradientStops.Add(new GradientStop(W(a), 0)); g.GradientStops.Add(new GradientStop(W(0), end));
             return g;
         }
+        bool pointerLit; Point pointerAt = new Point(-9999, -9999);
         void FollowPointer()
         {
             if (!IsVisible) return;
             Point p;
             try { p = sh.W.TranslatePoint(sh.pointer, this); } catch { return; }
             if (sh.pointer.X < -900) p = new Point(-9999, -9999);
-            if (pointerFill != null) { pointerFill.Center = pointerFill.GradientOrigin = p; pointerFill.RadiusX = pointerFill.RadiusY = pointerR; }
-            if (pointerRim != null) { pointerRim.Center = pointerRim.GradientOrigin = p; pointerRim.RadiusX = pointerRim.RadiusY = rimR; }
+            // a surface the light cannot reach is left alone; when the pointer leaves its reach it is put out once
+            double reach = Math.Max(pointerFill != null ? pointerR : 0, pointerRim != null ? rimR : 0);
+            if (p.X < -reach || p.Y < -reach || p.X > ActualWidth + reach || p.Y > ActualHeight + reach)
+            {
+                if (!pointerLit) return;
+                pointerLit = false; pointerAt = new Point(-9999, -9999);
+                var off = new Point(-9999, -9999);
+                if (pointerFill != null) pointerFill.Center = pointerFill.GradientOrigin = off;
+                if (pointerRim != null) pointerRim.Center = pointerRim.GradientOrigin = off;
+                return;
+            }
+            if (pointerLit && Math.Abs(p.X - pointerAt.X) < .5 && Math.Abs(p.Y - pointerAt.Y) < .5) return;
+            pointerLit = true; pointerAt = p;
+            if (pointerFill != null) pointerFill.Center = pointerFill.GradientOrigin = p;
+            if (pointerRim != null) pointerRim.Center = pointerRim.GradientOrigin = p;
         }
 
+        Size fitted = new Size(double.NaN, double.NaN);
         void Fit()
         {
             double w = ActualWidth, h = ActualHeight;
-            backdropClip.Clip = new RectangleGeometry(new Rect(0, 0, w, h), Math.Min(r, Math.Min(w, h) / 2), Math.Min(r, Math.Min(w, h) / 2));
-            fx?.Resize(w, h);
+            if (double.IsNaN(fitted.Width) || Math.Abs(fitted.Width - w) >= .5 || Math.Abs(fitted.Height - h) >= .5)
+            {
+                fitted = new Size(w, h);
+                backdropClip.Clip = new RectangleGeometry(new Rect(0, 0, w, h), Math.Min(r, Math.Min(w, h) / 2), Math.Min(r, Math.Min(w, h) / 2));
+                fx?.Resize(w, h);
+            }
             Place();
         }
         // keep the copy of the world aligned with where the surface is on screen
-        Point last = new Point(double.NaN, double.NaN);
+        Point last = new Point(double.NaN, double.NaN); Size lastRoot = new Size(double.NaN, double.NaN);
         internal void Place()
         {
-            if (!IsVisible || ActualWidth < 1) return;
+            if (!IsVisible || ActualWidth < 1 || ActualHeight < 1) return;
             var root = sh.RootGrid;
+            if (root.ActualWidth < 1 || root.ActualHeight < 1) return;
             Point o;
             try { o = TransformToAncestor(root).Transform(new Point(0, 0)); } catch { return; }
-            backdropFill.Width = root.ActualWidth; backdropFill.Height = root.ActualHeight;
-            if (o == last) return;
+            // invariance first: writing the backdrop's size again would invalidate layout on every layout pass
+            bool sameRoot = Math.Abs(lastRoot.Width - root.ActualWidth) < .5 && Math.Abs(lastRoot.Height - root.ActualHeight) < .5;
+            if (sameRoot && Math.Abs(o.X - last.X) < .5 && Math.Abs(o.Y - last.Y) < .5) return;
+            if (!sameRoot) { lastRoot = new Size(root.ActualWidth, root.ActualHeight); backdropFill.Width = root.ActualWidth; backdropFill.Height = root.ActualHeight; }
             last = o;
             Canvas.SetLeft(backdropFill, -o.X); Canvas.SetTop(backdropFill, -o.Y);
         }
@@ -266,7 +304,9 @@ namespace GimzzyLauncher
             if ((RenderCapability.Tier >> 16) < 2) { why = "la scheda video non accelera il disegno della finestra"; return "leggero"; }
             // WPF reports tier 2 on Windows' own software renderer too: a display without a vendor driver draws on the CPU
             var adapter = PrimaryAdapter();
-            if (adapter != null && SoftwareAdapters.Any(a => adapter.IndexOf(a, StringComparison.OrdinalIgnoreCase) >= 0)) { why = "scheda video senza driver del produttore (" + adapter + ")"; return "leggero"; }
+            // no adapter found is no proof of acceleration: Automatica starts light rather than liquid and slow
+            if (string.IsNullOrWhiteSpace(adapter)) { why = "scheda video non rilevata"; return "leggero"; }
+            if (SoftwareAdapters.Any(a => adapter.IndexOf(a, StringComparison.OrdinalIgnoreCase) >= 0)) { why = "scheda video senza driver del produttore (" + adapter + ")"; return "leggero"; }
             if (SystemParameters.IsRemoteSession) { why = "desktop remoto"; return "leggero"; }
             try
             {
@@ -332,8 +372,11 @@ namespace GimzzyLauncher
         }
         void PlaceAll()
         {
-            panes.RemoveAll(w => !w.TryGetTarget(out var p));
-            foreach (var w in panes) if (w.TryGetTarget(out var p) && p.IsLoaded) p.Place();
+            for (int i = panes.Count - 1; i >= 0; i--)
+            {
+                if (!panes[i].TryGetTarget(out var p)) { panes.RemoveAt(i); continue; }
+                if (p.IsLoaded && p.IsVisible) p.Place();
+            }
         }
         // page transitions and other transforms move surfaces without a layout pass: follow them frame by frame for a while
         internal void FollowGlass(double ms)

@@ -229,8 +229,23 @@ namespace GimzzyLauncher.Porting
             if (m == null) throw new PackageException(ProblemKind.Structure, path + " è vuoto.");
             if (m.Type != null && !m.IsUpdate && !string.Equals(m.Type, "full", StringComparison.OrdinalIgnoreCase))
                 throw new PackageException(ProblemKind.Structure, path + ": type deve essere full o update, non " + m.Type + ".");
+            m.Type = m.Type?.Trim().ToLowerInvariant();
+            // "bin/vodka.exe" names the same program as "vodka.exe": only the file name is kept, then checked as
+            // before. A path that climbs out ("../x.exe") is not reduced: it stays invalid and is refused below.
+            if (string.IsNullOrWhiteSpace(m.Engine)) m.Engine = null;
+            else
+            {
+                var parts = m.Engine.Trim().Replace('\\', '/').Split('/');
+                if (parts.Length > 1 && parts.All(x => x.Length > 0 && x != "." && x != ".." && x.IndexOf(':') < 0)) m.Engine = parts.Last();
+            }
             if (m.Engine != null && !SafeName(m.Engine)) throw new PackageException(ProblemKind.Security, path + ": nome del programma non valido.");
+            // "Larp" and "CUSTOM" are the contracts the launcher speaks, written with other capitals
+            m.Contract = string.IsNullOrWhiteSpace(m.Contract) ? null : m.Contract.Trim().ToLowerInvariant();
             if (m.Contract != null && m.Contract != Porting.Contract.Larp && m.Contract != Porting.Contract.Custom) throw new PackageException(ProblemKind.Structure, path + ": contract deve essere larp o custom.");
+            // A version that is not one ("2.1abc") is treated as absent, not as a reason to refuse the whole
+            // manifest: the rest of what the package declares about itself stays valid.
+            m.Version = Semver.Normalize(m.Version);
+            m.Base = Semver.Normalize(m.Base) ?? m.Base?.Trim();
             m.Env = m.Env ?? new List<string>(); m.Dependencies = m.Dependencies ?? new List<string>(); m.Delete = m.Delete ?? new List<string>();
             foreach (var d in m.Delete)
             {
@@ -268,7 +283,7 @@ namespace GimzzyLauncher.Porting
             if (ob != null) { a.Provenance = Provenance.Official; a.ProvenanceNote = "corrisponde al pacchetto ufficiale " + ob.What + " (profilo " + op.Id + ")"; }
             else if (!string.IsNullOrEmpty(publishedSha256) && Sha256Text.Same(publishedSha256, plan.Sha256)) { a.Provenance = Provenance.Published; a.ProvenanceNote = "corrisponde all'hash pubblicato da " + (publishedBy ?? "chi distribuisce il pacchetto"); }
             else if (!string.IsNullOrEmpty(publishedSha256)) throw new PackageException(ProblemKind.Integrity, "Il file non corrisponde all'hash pubblicato da " + (publishedBy ?? "chi lo distribuisce") + ": scaricato male o modificato. Non è stato installato nulla.");
-            else { a.Provenance = Provenance.Unknown; a.ProvenanceNote = "provenienza sconosciuta: nessun hash ufficiale per questo file"; }
+            else { a.Provenance = Provenance.Unknown; a.ProvenanceNote = "origine non verificata automaticamente: non c'è un hash ufficiale o pubblicato con cui confrontare questo file"; }
 
             if (engineFile != null && File.Exists(engineFile))
             {

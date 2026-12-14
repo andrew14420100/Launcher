@@ -552,7 +552,10 @@ namespace GimzzyLauncher
             CloseDialog();
             CloseToolTips();
             if (UiTest) Log.W("uitest dialog " + title);
-            var overlay = new Border { Background = new SolidColorBrush(Color.FromArgb(0x9A, 4, 2, 10)) };
+            // Risparmio risorse, light or opaque glass, or software drawing: no blur over the whole layout
+            // (it repaints everything behind the dialog); a deeper veil separates the card instead
+            bool cheap = Eco || Material != "liquido" || (RenderCapability.Tier >> 16) < 2;
+            var overlay = new Border { Background = new SolidColorBrush(Color.FromArgb(cheap ? (byte)0xC4 : (byte)0x9A, 4, 2, 10)) };
             var card = new Border { Style = (Style)W.FindResource("Card"), MaxWidth = maxWidth, MinWidth = Math.Min(440, maxWidth), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(30, 26, 30, 24), Margin = new Thickness(28),
                 Background = new LinearGradientBrush(Color.FromRgb(0x1C, 0x13, 0x2E), Color.FromRgb(0x12, 0x0D, 0x1E), 90), Effect = new DropShadowEffect { BlurRadius = 50, ShadowDepth = 12, Opacity = 0.6, Color = Colors.Black, RenderingBias = RenderingBias.Performance } };
             var sp = new StackPanel();
@@ -575,7 +578,7 @@ namespace GimzzyLauncher
             sp.Children.Add(bp); card.Child = sp; overlay.Child = card;
             rootGrid.Children.Add(overlay); dialog = overlay;
             var layout = (UIElement)W.FindName("Layout");
-            if (Cfg.Flag("animations", true)) layout.Effect = new BlurEffect { Radius = 6, RenderingBias = RenderingBias.Performance };
+            if (!cheap && Cfg.Flag("animations", true)) layout.Effect = new BlurEffect { Radius = 6, RenderingBias = RenderingBias.Performance };
             overlay.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(170)));
             var st = new ScaleTransform(0.95, 0.95); var tt = new TranslateTransform(0, 10); var tg = new TransformGroup(); tg.Children.Add(st); tg.Children.Add(tt);
             card.RenderTransformOrigin = new Point(0.5, 0.5); card.RenderTransform = tg;

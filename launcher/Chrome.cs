@@ -75,13 +75,32 @@ namespace GimzzyLauncher
             // .find:focus-within widens the search: clamp(420px, 38vw, 680px)
             FitSearch(on);
         }
+        bool? searchFocused; double searchTarget = double.NaN, searchAnimatingTo = double.NaN; bool chromeResizing; DoubleAnimation searchAnimation;
         void FitSearch(bool focused)
         {
             double w = WinW;
             double to = focused ? Math.Max(420, Math.Min(680, w * .38)) : Math.Max(320, Math.Min(560, w * .30));
             var wrap = (Grid)W.FindName("SearchWrap");
-            if (double.IsNaN(wrap.Width) || !IsLoadedWindow) { wrap.Width = to; return; }
-            wrap.BeginAnimation(FrameworkElement.WidthProperty, Motion.To(to, Motion.Gentle, Motion.Spring));
+            double current = wrap.ActualWidth > 0 ? wrap.ActualWidth : wrap.Width;
+            bool same = searchFocused == focused && Math.Abs(searchTarget - to) < .5;
+            // FitChrome runs on every page shown and on every resize step: restarting a Width animation there
+            // relayouts the title bar frame after frame for a pill that is already where it belongs.
+            if (same && !chromeResizing && (Math.Abs(current - to) < .5 || Math.Abs(searchAnimatingTo - to) < .5)) return;
+            searchFocused = focused; searchTarget = to;
+            // while the window itself is being resized the pill follows it at once, without an animation of its own
+            if (chromeResizing || double.IsNaN(wrap.Width) || !IsLoadedWindow || Motion.Still)
+            {
+                searchAnimatingTo = double.NaN; searchAnimation = null;
+                wrap.BeginAnimation(FrameworkElement.WidthProperty, null);
+                if (double.IsNaN(wrap.Width) || Math.Abs(wrap.Width - to) >= .5) wrap.Width = to;
+                return;
+            }
+            if (Math.Abs(current - to) < .5) { searchAnimatingTo = double.NaN; searchAnimation = null; return; }
+            searchAnimatingTo = to;
+            var a = Motion.To(to, Motion.Gentle, Motion.Spring);
+            searchAnimation = a;
+            a.Completed += (s, e) => { if (ReferenceEquals(searchAnimation, a)) { searchAnimation = null; searchAnimatingTo = double.NaN; } };
+            wrap.BeginAnimation(FrameworkElement.WidthProperty, a);
         }
         bool IsLoadedWindow => W.IsLoaded;
 
@@ -116,7 +135,7 @@ namespace GimzzyLauncher
             }
             ((ContentControl)W.FindName("RailPlay")).Content = RailPlay();
             ((FrameworkElement)W.FindName("RailState")).MouseLeftButtonUp += (s, e) => Show(Run.State == RunState.Ready ? "home" : "play");
-            W.SizeChanged += (s, e) => FitChrome();
+            W.SizeChanged += (s, e) => { chromeResizing = true; try { FitChrome(); } finally { chromeResizing = false; } };
             nav.SizeChanged += (s, e) => MoveLens(false);
             FitChrome();
         }

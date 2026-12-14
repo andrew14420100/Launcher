@@ -526,5 +526,124 @@ namespace Launcher.Tests
                 PackageInstaller.Install(zip, Fixture.Hash(zip), fx.Layout, () => false);
             }
         }
+        static PackagePlan PlanOf(Fixture fx, string zip)
+        {
+            using (var z = PackageInstaller.OpenZip(zip)) return PackageInstaller.Prepare(zip, z, Fixture.Hash(zip));
+        }
+
+        // version.ini as packages write it: key in any case, quoted value, beside bin\ as well as in it,
+        // and a one-number version.
+        [Theory]
+        [InlineData("Version = \"2.3.4\"\n", "2.3.4")]
+        [InlineData("VERSION='5'\n", "5")]
+        [InlineData("version=5\n", "5")]
+        [InlineData("  Version = v1.2.3.4 ; commento\n", "1.2.3.4")]
+        public void Reads_version_ini_variants(string ini, string expected)
+        {
+            using (var fx = new Fixture())
+            {
+                var zip = fx.Zip("pacchetto.zip", new (string, object)[] { ("bin/larp.exe", Fixture.Larp("x")), ("bin/version.ini", ini) });
+                var plan = PlanOf(fx, zip);
+                Assert.Equal(expected, plan.Version);
+                Assert.Equal("bin\\version.ini", plan.VersionSource);
+            }
+        }
+
+        [Fact]
+        public void Reads_a_version_ini_beside_bin()
+        {
+            using (var fx = new Fixture())
+            {
+                var zip = fx.Zip("pacchetto.zip", new (string, object)[]
+                {
+                    ("Port/bin/larp.exe", Fixture.Larp("x")), ("Port/version.ini", "Version = 1.9.0\nname = Port\n"),
+                });
+                var plan = PlanOf(fx, zip);
+                Assert.Equal("1.9.0", plan.Version);
+                Assert.Equal("version.ini", plan.VersionSource);
+                Assert.Equal("Port", plan.DeclaredName);
+            }
+        }
+
+        // The version in a file or folder name: one number with its "v", four parts never truncated,
+        // platform and card suffixes dropped, a random tag after the version dropped.
+        [Theory]
+        [InlineData("GIMZZY V5.zip", "5")]
+        [InlineData("Port-5.zip", "5")]
+        [InlineData("Port-1.2.3.4.zip", "1.2.3.4")]
+        [InlineData("Port-2.0.0-nvidia.zip", "2.0.0")]
+        [InlineData("Port-2.0.0-hotfix.zip", "2.0.0")]
+        [InlineData("Port-2.0.0-amd-gpu.zip", "2.0.0")]
+        [InlineData("Port-2.0.0-intel-arc.zip", "2.0.0")]
+        [InlineData("Port-4.0.4-UPDATE.zip", "4.0.4")]
+        [InlineData("Port-1.2.0-win64-full.zip", "1.2.0")]
+        [InlineData("Port-1.2.0-beta.1-nvidia.zip", "1.2.0-beta.1")]
+        [InlineData("import-Port-1.2-abcd1234.zip", "1.2")]
+        [InlineData("Port-1.2.0-DLSS-3.5.zip", "1.2.0")]
+        public void Reads_the_version_from_the_file_name(string file, string expected)
+        {
+            using (var fx = new Fixture())
+            {
+                var zip = fx.Zip(file, new (string, object)[] { ("bin/larp.exe", Fixture.Larp("x")) });
+                var plan = PlanOf(fx, zip);
+                Assert.Equal(expected, plan.Version);
+                Assert.Equal("nome del file", plan.VersionSource);
+            }
+        }
+
+        [Fact]
+        public void Reads_a_one_number_version_from_the_folder_name()
+        {
+            using (var fx = new Fixture())
+            {
+                var zip = fx.Zip("pacchetto.zip", new (string, object)[] { ("v5/bin/larp.exe", Fixture.Larp("x")) });
+                var plan = PlanOf(fx, zip);
+                Assert.Equal("5", plan.Version);
+                Assert.Contains("cartella", plan.VersionSource);
+            }
+        }
+
+        // "sconosciuta" in version.ini declares nothing: the program's own version, then the version.ini
+        // beside bin\, are read instead. The key is read in any case, quoted or not.
+        [Fact]
+        public void An_unknown_declared_version_does_not_win_over_a_found_one()
+        {
+            using (var fx = new Fixture())
+            {
+                fx.Write("bin/larp.exe", Fixture.Larp("GIMZZY v3.2.1"));
+                fx.Write("bin/version.ini", "Version = \"sconosciuta\"\n");
+                Assert.Equal("3.2.1", PackageInstaller.InstalledVersion(fx.Layout));
+                fx.Write("version.ini", "VERSION=2.0\n");
+                Assert.Equal("2.0", PackageInstaller.InstalledVersion(fx.Layout));
+                fx.Write("bin/version.ini", "VERSION = '4.0'\n");
+                Assert.Equal("4.0", PackageInstaller.InstalledVersion(fx.Layout));
+            }
+        }
+
+        // An update stamps the version it brings into the version.ini that stays: the key is added when
+        // missing and rewritten in any case.
+        [Fact]
+        public void An_update_stamps_its_version_into_version_ini()
+        {
+            using (var fx = new Fixture().Installed("1.0.0"))
+            {
+                fx.Write("bin/version.ini", "name = Port\n");
+                var zip = fx.Zip("update-1.1.0.zip", new (string, object)[] { ("bin/dati.txt", "nuovo") });
+                var r = PackageInstaller.Install(zip, Fixture.Hash(zip), fx.Layout, () => false, updateOf: "larp.exe");
+                Assert.Equal("1.1.0", r.Version);
+                Assert.Contains("name = Port", fx.Read("bin/version.ini"));
+                Assert.Contains("version = 1.1.0", fx.Read("bin/version.ini"));
+                Assert.Equal("1.1.0", PackageInstaller.InstalledVersion(fx.Layout));
+            }
+            using (var fx = new Fixture().Installed("1.0.0"))
+            {
+                fx.Write("bin/version.ini", "VERSION = 1.0.0\n");
+                var zip = fx.Zip("update-1.2.0.zip", new (string, object)[] { ("bin/dati.txt", "nuovo") });
+                PackageInstaller.Install(zip, Fixture.Hash(zip), fx.Layout, () => false, updateOf: "larp.exe");
+                Assert.Contains("1.2.0", fx.Read("bin/version.ini"));
+                Assert.Equal("1.2.0", PackageInstaller.InstalledVersion(fx.Layout));
+            }
+        }
+
     }
 }

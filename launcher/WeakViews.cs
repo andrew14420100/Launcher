@@ -20,15 +20,17 @@ namespace GimzzyLauncher
             list.Add(update);
         }
 
-        // every live owner that is on screen; the gone ones are dropped from the list
-        public void Run(Action<Exception> failed = null)
+        // every live owner that is on screen; the gone ones are dropped from the list. visibleOnly is for the
+        // pointer's light: a surface nobody can see has nothing to light until it is shown again.
+        public void Run(Action<Exception> failed = null, bool visibleOnly = false)
         {
             for (int i = owners.Count - 1; i >= 0; i--)
             {
                 if (!owners[i].TryGetTarget(out var o)) { owners.RemoveAt(i); continue; }
-                if (!o.IsLoaded || !actions.TryGetValue(o, out var list)) continue;
-                foreach (var a in list.ToArray())
-                    try { a(); } catch (Exception e) { failed?.Invoke(e); }
+                if (!o.IsLoaded || (visibleOnly && !o.IsVisible) || !actions.TryGetValue(o, out var list)) continue;
+                int n = list.Count;   // an update may register another view; it runs from the next pass, not this one
+                for (int j = 0; j < n; j++)
+                    try { list[j](); } catch (Exception e) { failed?.Invoke(e); }
             }
         }
 

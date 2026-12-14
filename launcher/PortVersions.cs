@@ -103,6 +103,21 @@ namespace GimzzyLauncher.Porting
             return (plan, Analyze(zip, plan, published, publishedBy));
         }
 
+        // The version port.json declares, resolved before the preview is shown: a package whose only version is
+        // in its manifest no longer previews as "sconosciuta", and an incremental update is not blocked for a
+        // version it does declare. A version the package itself declares (version.ini, VERSION, the program)
+        // still wins; the manifest only replaces a guess from the file or folder name, or nothing at all.
+        public static void ApplyManifestVersion(PackagePlan plan, PortManifest manifest)
+        {
+            var v = Semver.Normalize(manifest?.Version);
+            if (plan == null || v == null) return;
+            if (plan.Version != null && plan.VersionSource != "nome del file" &&
+                !(plan.VersionSource ?? "").StartsWith("cartella", StringComparison.Ordinal)) return;
+            plan.Version = v;
+            plan.VersionSource = manifest.Path ?? "port.json";
+            plan.Warnings.RemoveAll(w => w.Contains("viene installato come") && w.Contains("sconosciuta"));
+        }
+
         public PortAnalysis Analyze(string zip, PackagePlan plan, string publishedSha256 = null, string publishedBy = null)
         {
             string tmp = null;
@@ -122,6 +137,7 @@ namespace GimzzyLauncher.Porting
                         if (tmp != null) try { scanned = EngineScanner.Scan(tmp, KnownKeys, KnownNames); } catch (Exception e) { Log("scan of the package's engine: " + e.Message); }
                     }
                 }
+                ApplyManifestVersion(plan, manifest);
                 var sys = new List<string> { Environment.SystemDirectory };
                 var a = Catalog.Analyze(plan, manifest, scanned, tmp, sys, publishedSha256, publishedBy, State.Ports);
                 if (plan.IsUpdate && manifest?.Engine == null && manifest != null && manifest.Base == null)
@@ -135,26 +151,60 @@ namespace GimzzyLauncher.Porting
         // A folder with the engine (bin\<program>, or the program at its top) is packed as it is, without compression, into a
         // ZIP under UserData\updates: from there it follows the same path as any archive (analysis, staging, transaction).
         // The launcher's own folders, the user's data and the game's content are never taken.
-        static readonly string[] NotTaken = { "UserData", "cache", "Game", "ports", "logs", "launcher-update" };
+        static readonly string[] NotTaken = { "UserData", "cache", "Game", "ports", "logs", "launcher-update", "data", "saves", "Salvataggi" };
+
+        // A program the launcher could start: in bin\, in bin\x64\ or bin\win64\, or at the folder's top.
+        static bool HasProgram(string folder)
+        {
+            foreach (var dir in new[] { Path.Combine(folder, "bin"), Path.Combine(folder, "bin", "x64"), Path.Combine(folder, "bin", "win64"), folder })
+            {
+                try
+                {
+                    if (Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*.exe", SearchOption.TopDirectoryOnly)
+                            .Any(f => !PackageInspector.IsTool(Path.GetFileName(f)))) return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        static bool IsReparse(string path)
+        {
+            try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; } catch { return true; }
+        }
+
         public string PackFolder(string folder, Action<long, long> progress = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken))
         {
             folder = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar);
             if (!Directory.Exists(folder)) throw new PackageException(ProblemKind.Structure, "La cartella non esiste più.");
             if (SafeZip.IsUnder(folder, Root) || SafeZip.IsUnder(Root, folder)) throw new PackageException(ProblemKind.Structure, "Questa cartella è quella del launcher o la contiene: scegli la cartella del port da importare.");
-            var engines = PackageInspector.KnownEngines;
-            bool hasBin = Directory.Exists(Path.Combine(folder, "bin"));
-            string source = hasBin ? Path.Combine(folder, "bin") : folder;
-            bool anyProgram = Directory.EnumerateFiles(source, "*.exe", SearchOption.TopDirectoryOnly).Any(f => !PackageInspector.IsTool(Path.GetFileName(f)));
-            if (!anyProgram) throw new PackageException(ProblemKind.Structure, "Nella cartella " + (hasBin ? "bin\\ " : "") + "non c'è il programma di un motore. Scegli la cartella che contiene bin\\ oppure il programma del motore.");
+            if (!HasProgram(folder))
+            {
+                // the folder above the port's own, holding one port folder inside it: that inner folder is the port
+                var inner = Directory.EnumerateDirectories(folder)
+                    .Where(d => !IsReparse(d) && !NotTaken.Contains(Path.GetFileName(d), StringComparer.OrdinalIgnoreCase) && HasProgram(d)).ToList();
+                if (inner.Count == 1)
+                {
+                    folder = inner[0];
+                    if (SafeZip.IsUnder(folder, Root) || SafeZip.IsUnder(Root, folder)) throw new PackageException(ProblemKind.Structure, "Questa cartella è quella del launcher o la contiene: scegli la cartella del port da importare.");
+                }
+                else if (inner.Count > 1)
+                    throw new PackageException(ProblemKind.Structure, "Questa cartella contiene più cartelle con un motore (" + string.Join(", ", inner.Select(Path.GetFileName)) + "): scegli quella del port da importare.");
+                else
+                    throw new PackageException(ProblemKind.Structure, "Nella cartella " + (Directory.Exists(Path.Combine(folder, "bin")) ? "bin\\ " : "") + "non c'è il programma di un motore. Scegli la cartella che contiene bin\\ oppure il programma del motore.");
+            }
             var files = new List<(string full, string rel)>();
             foreach (var f in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
             {
                 var rel = f.Substring(folder.Length + 1).Replace(Path.DirectorySeparatorChar, '/');
                 var first = rel.Split('/')[0];
                 if (rel.Contains("/") && NotTaken.Contains(first, StringComparer.OrdinalIgnoreCase)) continue;
-                if (hasBin && rel.Contains("/") && !first.Equals("bin", StringComparison.OrdinalIgnoreCase) && !first.Equals("docs", StringComparison.OrdinalIgnoreCase)) continue;
-                var attr = File.GetAttributes(f);
-                if ((attr & FileAttributes.ReparsePoint) != 0) continue;   // links can point anywhere: not followed
+                // links can point anywhere: neither the file nor a folder above it is followed. Every other
+                // folder beside bin\ is taken as it is, as it would be installed from a ZIP of the same port.
+                if (IsReparse(f)) continue;
+                var parts = rel.Split('/'); var above = folder; bool linked = false;
+                for (int i = 0; i + 1 < parts.Length && !linked; i++) { above = Path.Combine(above, parts[i]); linked = IsReparse(above); }
+                if (linked) continue;
                 files.Add((f, rel));
             }
             long total = files.Sum(x => new FileInfo(x.full).Length), done = 0;
@@ -162,7 +212,11 @@ namespace GimzzyLauncher.Porting
             var dir = Path.Combine(UserData, "updates"); Directory.CreateDirectory(dir);
             long free = PackageInstaller.FreeBytes(dir);
             if (free >= 0 && free < total + (64L << 20)) throw new PackageException(ProblemKind.Space, "Servono " + PackageInstaller.Size(total) + " liberi per preparare l'importazione, ce ne sono " + PackageInstaller.Size(free) + ".");
-            var zip = Path.Combine(dir, "import-" + Regex.Replace(Path.GetFileName(folder), "[^0-9A-Za-z._-]", "_") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".zip");
+            // The unique tag goes in the folder, never in the file name: the name is read for the version, and a
+            // random tag after it ("import-Port-1.2-abcd1234.zip") must not pollute what the preview shows.
+            var packDir = Path.Combine(dir, "import-" + Guid.NewGuid().ToString("N").Substring(0, 12));
+            Directory.CreateDirectory(packDir);
+            var zip = Path.Combine(packDir, "import-" + Regex.Replace(Path.GetFileName(folder), "[^0-9A-Za-z._-]", "_") + ".zip");
             var top = Regex.Replace(Path.GetFileName(folder), @"[\\/:*?""<>|]", "_");
             try
             {
@@ -181,7 +235,7 @@ namespace GimzzyLauncher.Porting
                 }
                 return zip;
             }
-            catch { try { File.Delete(zip); } catch { } throw; }
+            catch { try { Directory.Delete(packDir, true); } catch { } throw; }
         }
 
         // Archives packed from folders that an install or a closed preview left behind.
@@ -190,6 +244,7 @@ namespace GimzzyLauncher.Porting
             var dir = Path.Combine(UserData, "updates");
             if (!Directory.Exists(dir)) return;
             foreach (var f in Directory.GetFiles(dir, "import-*.zip")) try { File.Delete(f); } catch { }
+            foreach (var d in Directory.GetDirectories(dir, "import-*")) try { Directory.Delete(d, true); } catch { }
         }
 
         // ---------- versions ----------

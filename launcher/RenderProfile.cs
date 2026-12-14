@@ -9,7 +9,7 @@ namespace GimzzyLauncher
     // Profilo grafico: how hard the launcher lets the PC work for its looks. The design is the same in every profile; what
     // changes is the glass chosen while "Qualità degli effetti" is on Automatica, the frames a second animations get, how
     // often live readings are taken and whether the world follows the pointer.
-    //   max  · Qualità massima: liquid glass, animations at the display's refresh rate (60 to 240 Hz), parallax
+    //   max  · Qualità massima: liquid glass, animations up to 120 frames a second, parallax
     //   eco  · Risparmio risorse: light glass, animations at 60 frames, readings every 2 s, no parallax
     //   auto · Automatica: max when a graphics card with its vendor's driver draws the window on mains power, eco otherwise
     public static class RenderProfile
@@ -36,8 +36,10 @@ namespace GimzzyLauncher
             applied = true;
             var p = Resolve(cfg, out var why);
             DisplayHz = RefreshRate();
-            // WPF animates at 60 frames a second unless asked: on a 120, 144 or 240 Hz display that is half the motion it can show
-            FrameRate = p == "max" ? Math.Max(60, Math.Min(240, DisplayHz)) : 60;
+            // WPF animates at 60 frames a second unless asked. Qualità massima follows the display up to 120:
+            // past that the extra frames of a launcher's decorative motion cost more than they show, and on a
+            // 240 Hz screen every animation would repaint the glass twice as often for no visible gain.
+            FrameRate = p == "max" ? Math.Max(60, Math.Min(120, DisplayHz)) : 60;
             if (FrameRate != 60) Timeline.DesiredFrameRateProperty.OverrideMetadata(typeof(Timeline), new FrameworkPropertyMetadata { DefaultValue = (int?)FrameRate });
             Log.W("graphics profile " + p + " (" + Choice(cfg) + ": " + why + "), display " + DisplayHz + " Hz, animations " + FrameRate + " fps, render tier " + (RenderCapability.Tier >> 16));
         }

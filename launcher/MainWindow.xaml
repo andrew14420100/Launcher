@@ -451,7 +451,7 @@
                   <Condition Property="IsIndeterminate" Value="True"/>
                   <Condition Property="IsVisible" Value="True"/>
                 </MultiTrigger.Conditions>
-                <MultiTrigger.EnterActions><BeginStoryboard x:Name="sweepAnim"><Storyboard RepeatBehavior="Forever">
+                <MultiTrigger.EnterActions><BeginStoryboard x:Name="sweepAnim"><Storyboard RepeatBehavior="Forever" Timeline.DesiredFrameRate="30">
                   <DoubleAnimation Storyboard.TargetName="sweepX" Storyboard.TargetProperty="X" From="-120" To="900" Duration="0:0:1.4"/>
                 </Storyboard></BeginStoryboard></MultiTrigger.EnterActions>
                 <MultiTrigger.ExitActions><StopStoryboard BeginStoryboardName="sweepAnim"/></MultiTrigger.ExitActions>

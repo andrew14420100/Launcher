@@ -126,7 +126,9 @@ namespace GimzzyLauncher
 
         // ---------- installing ----------
         // Several programs in the archive: the user says which one starts the game.
-        void ChooseEngine(string file, List<string> candidates, string forPort)
+        // published/publishedBy/release/knownSha ride along: choosing the engine must not turn a download
+        // already verified against its published hash into an unverified one
+        void ChooseEngine(string file, List<string> candidates, string forPort, string published = null, string publishedBy = null, string release = null, string knownSha = null)
         {
             var sp = new StackPanel();
             sp.Children.Add(T("Nell'archivio ci sono più programmi. Indica quello che avvia il gioco: gli altri vengono installati accanto, senza avviarli. Il port resta «da verificare» finché una partita non dura almeno un minuto.", "Body"));
@@ -142,7 +144,7 @@ namespace GimzzyLauncher
                 ("Continua", "PrimaryButton", () =>
                 {
                     var pick = sp.Children.OfType<RadioButton>().FirstOrDefault(r => r.IsChecked == true)?.Tag as string;
-                    if (pick != null) Preview(file, forPort, pick);
+                    if (pick != null) Preview(file, forPort, pick, published, publishedBy, release, knownSha);
                 }),
                 ("Annulla", "GhostButton", null));
         }
@@ -155,8 +157,10 @@ namespace GimzzyLauncher
             var prop = reg.Propose(plan, plan.IsUpdate ? reg.UpdateTarget(a?.Manifest, forPort)?.Id : forPort, a);
             var sp = new StackPanel();
             if (a != null)
-                sp.Children.Add(Check(a.Provenance != Provenance.Unknown, a.Provenance == Provenance.Official ? "Pacchetto ufficiale verificato" : a.Provenance == Provenance.Published ? "Corrisponde all'hash pubblicato" : "Provenienza sconosciuta",
-                    char.ToUpper(a.ProvenanceNote[0]) + a.ProvenanceNote.Substring(1) + ".\nSHA-256 " + plan.Sha256 + (a.Provenance == Provenance.Unknown ? "\nInstalla solo pacchetti di cui conosci la fonte." : ""), a.Provenance == Provenance.Unknown));
+                sp.Children.Add(Check(a.Provenance != Provenance.Unknown, a.Provenance == Provenance.Official ? "Pacchetto ufficiale verificato" : a.Provenance == Provenance.Published ? "Corrisponde all'hash pubblicato" : "Origine non verificata automaticamente",
+                    a.Provenance == Provenance.Unknown
+                        ? "Non c'è un hash ufficiale o pubblicato con cui confrontare questo pacchetto: significa solo che il launcher non può verificarne l'origine da solo, non che il pacchetto sia pericoloso.\nSHA-256 " + plan.Sha256 + "\nInstalla solo pacchetti di cui conosci la fonte."
+                        : char.ToUpper(a.ProvenanceNote[0]) + a.ProvenanceNote.Substring(1) + ".\nSHA-256 " + plan.Sha256, a.Provenance == Provenance.Unknown));
             else sp.Children.Add(Check(true, "SHA-256 calcolato dal launcher", plan.Sha256));
             var family = a?.Family != null ? " · famiglia " + a.Family + " (" + a.FamilySource + ")" : "";
             sp.Children.Add(Check(true, "Port: " + prop.Name, "Nome da " + prop.NameSource + family + " · programma " + plan.EngineName + (a?.Arch != null ? " (" + a.Arch + ")" : "") +

@@ -4,6 +4,53 @@ Versioni del **launcher** (GIMZZY Launcher, GIMZZY Updater, APPLICA-FIX). Le ver
 motore contenuto in `bin` sono indipendenti e compaiono nella pagina Aggiornamenti.
 Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazione [SemVer](https://semver.org/lang/it/).
 
+## [2.0.2] - 2026-12-14
+
+Correzioni dai problemi segnalati usando il launcher: port che risultava con fonte sconosciuta,
+versione non trovata, fix che non si applicavano e interfaccia lenta muovendosi e cliccando.
+
+### Port, origine e versione
+- La versione dichiarata in `port.json` viene letta subito, già nell'anteprima: prima compariva
+  solo dopo l'installazione e un aggiornamento incrementale senza versione nel nome del file
+  veniva rifiutato anche con il manifest corretto.
+- Versioni riconosciute in più forme: `V5` e `version = 5` (un solo numero), `Version =` con la
+  maiuscola, valori tra virgolette, `version.ini` anche nella cartella principale del pacchetto,
+  quattro numeri nel nome del file (`1.2.3.4`) e suffissi come `-nvidia`, `-amd`, `-hotfix`.
+- «Provenienza sconosciuta» diventa **«Origine non verificata automaticamente»**, con la
+  spiegazione giusta: significa solo che non esiste un hash ufficiale o pubblicato con cui
+  confrontare il file, non che il pacchetto sia pericoloso. Scegliendo il motore tra più
+  programmi, la verifica di un download GitHub non si perde più.
+- Import da cartella: si può scegliere anche la cartella che contiene quella del port, il motore
+  in `bin\x64` viene riconosciuto, le cartelle accanto a `bin` non vengono più scartate in
+  silenzio e il nome temporaneo non inquina più la versione rilevata.
+- Un `port.json` con `contract: "Larp"` o `engine: "bin/larp.exe"` viene accettato e normalizzato;
+  l'id dichiarato nel manifest viene usato per il nuovo port, così gli aggiornamenti lo ritrovano.
+
+### Fix
+- La pagina Fix mostrava lo stato del port in uso ma applicava i fix a un altro port o alla
+  cartella principale: ora lettura, catalogo, sorgente, backup e installazione puntano tutti
+  allo stesso motore, indicato nella pagina con nome e percorso. Se il port in uso è un altro,
+  viene detto chiaramente invece di applicare i fix altrove in silenzio.
+- APPLICA-FIX legge il registro dei port e trova il motore GIMZZY anche quando sta in `ports\`,
+  invece di cercarlo solo accanto a sé. Da riga di comando, errori e fix saltati danno ora un
+  codice di uscita diverso da zero.
+- Niente più «già aggiornato» quando qualche fix è stato saltato o un interruttore manca: gli
+  interruttori non applicabili vengono segnalati con il motivo.
+- Prima di iniziare viene controllato che ci siano motore, sorgente con versione leggibile e
+  Cargo: se manca qualcosa, il messaggio dice cosa installare invece di fallire dopo minuti.
+  La compilazione punta esplicitamente a Windows x64 e non installa mai un eseguibile rimasto
+  da una compilazione precedente.
+
+### Velocità
+- Cliccare e navigare non riavvia più a ogni pagina l'animazione della ricerca; durante il
+  ridimensionamento della finestra la larghezza si adatta senza animazione.
+- La luce che segue il puntatore si aggiorna al massimo una volta per fotogramma, solo sulle
+  superfici vicine, ed è spenta in Risparmio risorse; la parallasse della Home è limitata a
+  60 fotogrammi e le animazioni in Qualità massima a 120, anche su monitor a 240 Hz.
+- Risparmio risorse è più leggero davvero: niente shader per ogni superficie in vetro leggero e
+  niente sfocatura dell'intera pagina dietro i dialoghi.
+- Le pagine che mostrano lo stato del motore non rileggono più l'intero eseguibile da disco.
+
 ## [2.0.1] - 2026-12-14
 
 Correzioni emerse dal collaudo dopo la 2.0.0. Dettagli e limiti delle verifiche in `docs/COLLAUDO-2.0.1.md`.

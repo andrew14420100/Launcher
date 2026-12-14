@@ -658,7 +658,7 @@ namespace GimzzyLauncher
         {
             try
             {
-                var h = new FixHome(P.FixRoot);
+                var h = new FixHome(P.FixRoot, P.FixExe);
                 if (!File.Exists(h.Larp)) return "Motore non trovato.";
                 var patched = h.Get("icon_patched");
                 bool on = patched.Length == 64 && Sha(h.Larp) == patched;
@@ -674,7 +674,7 @@ namespace GimzzyLauncher
         {
             lock (gate)
             {
-                var h = new FixHome(P.FixRoot); var larp = h.Larp;
+                var h = new FixHome(P.FixRoot, P.FixExe); var larp = h.Larp;
                 if (!File.Exists(larp)) return null;
                 // an install, a fix or an update is working on the engine: the icons are applied on the next occasion
                 GimzzyLauncher.Packaging.InstallLock guard;

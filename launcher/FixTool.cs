@@ -2,6 +2,7 @@
 // Window by default; for automation: --verifica | --applica | --ripristina | --originale | --importa <path>,
 // with --sorgente <dir>, --pacchetto <dir>, --solo-copia (no build), --no-installa, --report <file>.
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -9,6 +10,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -20,28 +22,122 @@ namespace ApplicaFix
     public static class Program
     {
         static string Arg(string[] a, string name) { int i = Array.IndexOf(a, name); return i >= 0 && i + 1 < a.Length ? a[i + 1] : null; }
-        static string PackageRoot(string given)
+
+        // The engine APPLICA-FIX works on: the same target the launcher's fix page uses. The launcher keeps
+        // its ports in UserData\ports.json (the GIMZZY port may live in ports\<id>, not beside this program),
+        // so that register is read first; the classic package layout (bin\larp.exe in the root) is the
+        // fallback when there is no register. No valid target: a clear problem, and nothing is compiled.
+        public class Target { public FixHome Home; public string Name, Problem; }
+        static string Str(Dictionary<string, object> d, string key) { object v; return d != null && d.TryGetValue(key, out v) ? v as string : null; }
+        static bool Bool(Dictionary<string, object> d, string key) { object v; return d != null && d.TryGetValue(key, out v) && v is bool && (bool)v; }
+        static bool IsFixable(Dictionary<string, object> port, string exe)
+        {
+            if (port == null) return false;
+            if (exe != null && Path.GetFileName(exe).Equals("larp.exe", StringComparison.OrdinalIgnoreCase)) return true;
+            object prof; if (port.TryGetValue("Profile", out prof) && Bool(prof as Dictionary<string, object>, "Gimzzy")) return true;
+            foreach (var key in new[] { "Id", "ProfileId", "Family" })
+            {
+                var id = Str(port, key);
+                if (id != null && (id.Equals("gimzzy", StringComparison.OrdinalIgnoreCase) || id.Equals("larp", StringComparison.OrdinalIgnoreCase))) return true;
+            }
+            return false;
+        }
+        static Target FromRegister(string launcherRoot)
+        {
+            var file = Path.Combine(launcherRoot, "UserData", "ports.json");
+            if (!File.Exists(file)) return null;
+            Dictionary<string, object> state;
+            try { state = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Dictionary<string, object>>(File.ReadAllText(file)); }
+            catch (Exception e) { return new Target { Problem = "Registro dei port non leggibile (" + file + "): " + e.Message }; }
+            object raw; var ports = state != null && state.TryGetValue("Ports", out raw) ? (raw as ArrayList ?? new ArrayList()).OfType<Dictionary<string, object>>().Where(x => x != null).ToList() : new List<Dictionary<string, object>>();
+            if (ports.Count == 0) return new Target { Problem = "Nel registro dei port (" + file + ") non c'è nessun port installato: installa prima il port GIMZZY/larp dal launcher." };
+            var activeId = Str(state, "Active");
+            var active = ports.FirstOrDefault(x => Str(x, "Id") == activeId) ?? ports[0];
+            Func<Dictionary<string, object>, string> rootOf = port =>
+            {
+                var rel = Str(port, "Root");
+                if (string.IsNullOrEmpty(rel) || rel == ".") return launcherRoot;
+                var full = Path.GetFullPath(Path.Combine(launcherRoot, rel));
+                var under = Path.GetFullPath(launcherRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                return full.StartsWith(under, StringComparison.OrdinalIgnoreCase) ? full : null;
+            };
+            Func<Dictionary<string, object>, string> exeOf = port =>
+            {
+                var root = rootOf(port); if (root == null) return null;
+                return GimzzyLauncher.Packaging.PackageInstaller.EngineIn(Path.Combine(root, "bin"), Str(port, "Engine"))
+                       ?? Path.Combine(root, "bin", Str(port, "Engine") ?? "larp.exe");
+            };
+            var chosen = IsFixable(active, exeOf(active)) ? active
+                : ports.FirstOrDefault(x => Str(x, "Id") == "gimzzy" || Bool(x.TryGetValue("Profile", out raw) ? raw as Dictionary<string, object> : null, "Gimzzy"));
+            if (chosen == null)
+            {
+                // no GIMZZY/larp port registered: the classic root package, if it is there
+                var classic = Path.Combine(launcherRoot, "bin", "larp.exe");
+                if (File.Exists(classic)) return new Target { Home = new FixHome(launcherRoot), Name = "Pacchetto GIMZZY" };
+                return new Target { Problem = "Nessun port GIMZZY/larp nel registro (" + file + ") e nessun bin\\larp.exe in " + launcherRoot + ": installa il port GIMZZY dal launcher, oppure indica con --pacchetto la cartella del pacchetto classico." };
+            }
+            var chosenRoot = rootOf(chosen);
+            if (chosenRoot == null) return new Target { Problem = "Il port «" + (Str(chosen, "Name") ?? Str(chosen, "Id")) + "» nel registro punta fuori dalla cartella del launcher: non lo uso per i fix." };
+            var exe = exeOf(chosen);
+            var name = (Str(chosen, "Name") ?? Str(chosen, "Id") ?? "GIMZZY") + (string.IsNullOrEmpty(Str(chosen, "Version")) ? "" : " " + Str(chosen, "Version"));
+            var home = new FixHome(chosenRoot, exe);
+            return new Target
+            {
+                Home = home,
+                Name = name,
+                Problem = File.Exists(exe) ? null : "Motore del port «" + name + "» non trovato: " + exe + ". Reinstalla il port dal launcher prima di applicare i fix.",
+            };
+        }
+        public static Target ResolveTarget(string given)
         {
             var exeDir = Path.GetDirectoryName(Path.GetFullPath(typeof(Program).Assembly.Location));
-            foreach (var c in new[] { given, exeDir, Path.GetDirectoryName(exeDir) })
-                if (c != null && File.Exists(Path.Combine(c, "bin", "larp.exe"))) return Path.GetFullPath(c);
-            return given ?? exeDir;
+            var candidates = new[] { given, exeDir, Path.GetDirectoryName(exeDir) }
+                .Where(c => !string.IsNullOrEmpty(c)).Select(c => Path.GetFullPath(c)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            // Nearest candidate first: a register decides for its folder, a classic bin\larp.exe for its own.
+            // Never fall through from a broken register to a different package's engine.
+            foreach (var c in candidates)
+            {
+                var t = FromRegister(c);
+                if (t != null)
+                {
+                    if (t.Home != null) return t;
+                    if (File.Exists(Path.Combine(c, "bin", "larp.exe"))) return new Target { Home = new FixHome(c), Name = "Pacchetto GIMZZY" };
+                    return new Target { Home = new FixHome(c), Name = "Pacchetto GIMZZY", Problem = t.Problem };
+                }
+                if (File.Exists(Path.Combine(c, "bin", "larp.exe"))) return new Target { Home = new FixHome(c), Name = "Pacchetto GIMZZY" };
+            }
+            var root = given ?? exeDir;
+            return new Target
+            {
+                Home = new FixHome(root),
+                Name = "Pacchetto GIMZZY",
+                Problem = "Nessun motore GIMZZY/larp trovato: cercato UserData\\ports.json e bin\\larp.exe in " + string.Join(", ", candidates) + ". Metti APPLICA-FIX nella cartella del launcher (o del pacchetto) oppure indica la cartella con --pacchetto.",
+            };
         }
         public static string DefaultSource(FixHome home) { try { return FixSystem.DefaultSource(home); } catch (Exception e) { home.Log("source: " + e.Message); return null; } }
 
         [STAThread]
         public static int Main(string[] args)
         {
-            var home = new FixHome(PackageRoot(Arg(args, "--pacchetto")));
+            var target = ResolveTarget(Arg(args, "--pacchetto"));
+            var home = target.Home;
             bool cli = args.Any(a => new[] { "--verifica", "--applica", "--ripristina", "--originale", "--importa" }.Contains(a));
-            if (!cli) { var app = new Application(); return app.Run(new ToolWindow(home)); }
+            if (!cli) { var app = new Application(); return app.Run(new ToolWindow(target)); }
             var sb = new StringBuilder(); int code = 0;
             Action<string> say = s => { sb.AppendLine(s); home.Log("[cli] " + s); };
             try
             {
+                say("TARGET " + target.Name + " · " + home.Larp);
+                bool needsEngine = args.Any(a => new[] { "--verifica", "--applica", "--ripristina", "--originale" }.Contains(a));
+                if (target.Problem != null)
+                {
+                    say("ERRORE: " + target.Problem);
+                    if (needsEngine) code = 2;
+                }
                 var problems = new List<string>();
                 var cat = FixSystem.Catalog(home, problems);
-                foreach (var p in problems) say("PACCHETTO NON VALIDO: " + p);
+                foreach (var p in problems) { say("PACCHETTO NON VALIDO: " + p); code = 3; }
+                if (target.Problem != null && needsEngine) throw new InvalidOperationException(target.Problem);
                 var src = Arg(args, "--sorgente") ?? DefaultSource(home);
                 if (args.Contains("--importa")) say(FixSystem.Import(home, Arg(args, "--importa")));
                 if (args.Contains("--verifica"))
@@ -49,7 +145,12 @@ namespace ApplicaFix
                     var eng = EngineInfo.Read(home.Larp);
                     say("MOTORE " + home.Larp + " versione " + eng.Version + " sha " + (eng.Sha256 ?? "-") + (eng.Manifest != null ? " manifest " + eng.Manifest : " (nessun manifest)"));
                     foreach (var r in eng.Report(cat)) say("  motore  " + r.Def.Id.PadRight(20) + FixText.It(r.State) + (r.SwitchReady ? " [interruttore]" : "") + "  " + r.Detail);
-                    if (FixSystem.IsSource(src))
+                    if (!FixSystem.IsSource(src))
+                    {
+                        say("ERRORE: sorgente assente o non valido" + (src != null ? " (" + src + ")" : "") + ": indica con --sorgente la cartella del sorgente della build installata (con Cargo.toml e apps\\larp\\src\\run.rs). Verifica del solo motore completata.");
+                        code = 4;
+                    }
+                    else
                     {
                         var idx = FixSystem.Index(src); var fp = FixSystem.Fingerprint(idx);
                         say("SORGENTE " + src + " versione " + FixSystem.SourceVersion(src) + " impronta " + fp.Substring(0, 16));
@@ -63,8 +164,10 @@ namespace ApplicaFix
                 }
                 if (args.Contains("--applica"))
                 {
-                    if (!FixSystem.IsSource(src)) throw new InvalidOperationException("Indica il sorgente con --sorgente.");
-                    var wanted = (Arg(args, "--fix") ?? string.Join(",", cat.Fixes.Select(f => f.Id))).Split(',');
+                    if (!FixSystem.IsSource(src)) throw new InvalidOperationException("Sorgente assente o non valido: indica con --sorgente la cartella del sorgente della build installata (con Cargo.toml).");
+                    var wanted = (Arg(args, "--fix") ?? string.Join(",", cat.Fixes.Select(f => f.Id))).Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+                    var unknown = wanted.Where(id => cat[id] == null).ToList();
+                    if (unknown.Count > 0) throw new InvalidOperationException("Fix sconosciuti in --fix: " + string.Join(", ", unknown) + ". Fix disponibili: " + string.Join(", ", cat.Fixes.Select(f => f.Id)) + ".");
                     var r = FixSystem.ApplyAll(home, cat, src, wanted, !args.Contains("--solo-copia"), !args.Contains("--no-installa"), say, CancellationToken.None);
                     say("APPLICATI: " + string.Join(", ", r.Applied.Applied));
                     say("INTERRUTTORI: " + string.Join(", ", r.Applied.Switches));
@@ -74,6 +177,12 @@ namespace ApplicaFix
                     say("MANIFEST: " + r.Applied.Manifest);
                     if (r.Comparison != null) say(r.Comparison);
                     say(r.NothingToDo ? "NESSUNA COMPILAZIONE NECESSARIA" : r.Deferred ? "INSTALLAZIONE RIMANDATA ALLA CHIUSURA DEL GIOCO" : r.Installed != null ? "INSTALLATO (backup " + r.Backup + ")" : r.Built ? "COMPILATO" : "SOLO COPIA");
+                    var missing = wanted.Where(id => cat[id].Kind == "source").Where(id => { var a = r.After.FirstOrDefault(x => x.Def.Id == id); return a == null || (a.State != FixState.Applied && a.State != FixState.Integrated); }).ToList();
+                    if (r.Applied.Skipped.Count > 0 || missing.Count > 0)
+                    {
+                        say("ERRORE: non tutti i fix richiesti sono applicati" + (missing.Count > 0 ? " (mancano: " + string.Join(", ", missing) + ")" : "") + ": vedi SALTATO qui sopra.");
+                        code = 5;
+                    }
                 }
                 if (args.Contains("--ripristina"))
                 {
@@ -94,7 +203,7 @@ namespace ApplicaFix
     // A compact dark window with the same functions as the launcher's Gestione Fix.
     public class ToolWindow : Window
     {
-        readonly FixHome home; FixCatalog cat;
+        readonly FixHome home; readonly Program.Target target; FixCatalog cat;
         readonly TextBox srcBox = new TextBox(), logBox = new TextBox();
         readonly StackPanel list = new StackPanel();
         readonly TextBlock engineText = new TextBlock();
@@ -103,15 +212,16 @@ namespace ApplicaFix
             Txt = new SolidColorBrush(Color.FromRgb(0xF3, 0xEC, 0xFF)), Mut = new SolidColorBrush(Color.FromRgb(0xA9, 0x9B, 0xC4)),
             Pink = new SolidColorBrush(Color.FromRgb(0xFF, 0x3D, 0x8B));
 
-        public ToolWindow(FixHome h)
+        public ToolWindow(Program.Target t)
         {
-            home = h;
+            target = t; home = t.Home;
             Title = "APPLICA-FIX · GIMZZY"; Width = 980; Height = 760; Background = Bg; Foreground = Txt; FontFamily = new FontFamily("Segoe UI"); WindowStartupLocation = WindowStartupLocation.CenterScreen;
             try { Icon = System.Windows.Media.Imaging.BitmapFrame.Create(typeof(ToolWindow).Assembly.GetManifestResourceStream("app.ico")); } catch { }
             var root = new DockPanel { Margin = new Thickness(22) };
             var head = new StackPanel(); DockPanel.SetDock(head, Dock.Top);
             head.Children.Add(new TextBlock { Text = "Gestione Fix GIMZZY", FontSize = 26, FontWeight = FontWeights.Black });
             head.Children.Add(new TextBlock { Text = "Verifica, applica e ripristina le correzioni sulla build installata. Stessa logica del launcher.", Foreground = Mut, Margin = new Thickness(0, 2, 0, 14) });
+            head.Children.Add(Row("Motore", new TextBlock { Text = target.Name + " · " + home.Larp, Foreground = Txt, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }));
             head.Children.Add(Row("Pacchetto", new TextBlock { Text = home.Root, Foreground = Txt, VerticalAlignment = VerticalAlignment.Center }));
             srcBox.Text = Program.DefaultSource(home) ?? ""; srcBox.Width = 560; Dark(srcBox);
             var srcRow = new StackPanel { Orientation = Orientation.Horizontal }; srcRow.Children.Add(srcBox);
@@ -135,7 +245,7 @@ namespace ApplicaFix
             DockPanel.SetDock(logBox, Dock.Bottom); root.Children.Add(logBox);
             root.Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 0, 0, 12) });
             Content = root;
-            Loaded += (s, e) => Verify();
+            Loaded += (s, e) => { if (target.Problem != null) Say("Errore: " + target.Problem); Verify(); };
         }
         static void Dark(TextBox t) { t.Background = Card; t.Foreground = Txt; t.BorderBrush = new SolidColorBrush(Color.FromArgb(0x44, 255, 255, 255)); t.Padding = new Thickness(8, 5, 8, 5); }
         FrameworkElement Row(string label, UIElement c)
@@ -200,14 +310,15 @@ namespace ApplicaFix
                 return (eng, sr, cmp);
             }, x =>
             {
-                engineText.Text = "Motore installato: versione " + x.eng.Version + (x.eng.Manifest == null ? " · non dichiara i fix (verifica con il sorgente)" : " · dichiara i propri fix") + (FixSystem.HasPending(home) ? " · installazione in attesa della chiusura del gioco" : "");
+                engineText.Text = target.Name + " · " + home.Larp + " · versione " + x.eng.Version + (x.eng.Manifest == null ? " · non dichiara i fix (verifica con il sorgente)" : " · dichiara i propri fix") + (FixSystem.HasPending(home) ? " · installazione in attesa della chiusura del gioco" : "");
                 Show(x.sr, x.eng.Report(cat));
                 if (x.cmp != null) Say(x.cmp);
-                Say(x.sr == null ? "Motore verificato. Indica il sorgente della build per verificare e applicare i fix." : "Verifica completata.");
+                Say(x.sr == null ? "Motore verificato, sorgente assente o non valido: indica il sorgente della build per verificare e applicare i fix." : "Verifica completata.");
             });
         }
         void ApplyAll()
         {
+            if (target.Problem != null) { Say("Errore: " + target.Problem); return; }
             var src = srcBox.Text.Trim();
             if (!FixSystem.IsSource(src)) { Say("Indica prima il sorgente della build installata."); return; }
             home.Set("source_dir", src);
@@ -215,7 +326,8 @@ namespace ApplicaFix
             Run(() => FixSystem.ApplyAll(home, cat, src, ids, true, true, Say, CancellationToken.None), r =>
             {
                 foreach (var s in r.Applied.Skipped) Say("Non applicato: " + s);
-                Say(r.NothingToDo ? "Nulla da fare: il motore ha già tutti i fix compatibili." : r.Deferred ? "Compilato. Verrà installato alla chiusura del gioco." : "Fatto. Backup: " + (r.Backup ?? "-"));
+                Say(r.Applied.Skipped.Count > 0 ? "Completato con " + r.Applied.Skipped.Count + " fix non applicati (vedi sopra): il motore non ha tutti i fix richiesti."
+                    : r.NothingToDo ? "Nulla da fare: il motore ha già tutti i fix compatibili." : r.Deferred ? "Compilato. Verrà installato alla chiusura del gioco." : "Fatto. Backup: " + (r.Backup ?? "-"));
                 Verify();
             });
         }
@@ -230,6 +342,7 @@ namespace ApplicaFix
         }
         void Restore(bool original)
         {
+            if (target.Problem != null) { Say("Errore: " + target.Problem); return; }
             Run(() =>
             {
                 return FixSystem.Restore(home, original);
