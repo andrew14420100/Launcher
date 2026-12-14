@@ -93,16 +93,21 @@ namespace GimzzyLauncher
         void PlaceGlass()
         {
             if (glassSnap == null) return;
-            double w = rootGrid.ActualWidth, h = rootGrid.ActualHeight; if (w < 10) return;
-            foreach (var b in LiveGlass())
+            double w = rootGrid.ActualWidth, h = rootGrid.ActualHeight; if (w < 10 || h < 10) return;
+            // in place, without building a list on every layout pass; hidden and unmoved panels are left alone
+            for (int i = glassPanels.Count - 1; i >= 0; i--)
             {
-                if (!b.IsVisible || b.ActualWidth < 1) continue;
+                if (!glassPanels[i].TryGetTarget(out var b)) { glassPanels.RemoveAt(i); continue; }
+                if (!b.IsLoaded || !b.IsVisible || b.ActualWidth < 1 || b.ActualHeight < 1) continue;
                 Rect r;
                 try { r = b.TransformToAncestor(rootGrid).TransformBounds(new Rect(0, 0, b.ActualWidth, b.ActualHeight)); } catch { continue; }
                 var vb = new Rect(r.X / w, r.Y / h, Math.Max(0.001, r.Width / w), Math.Max(0.001, r.Height / h));
                 var ib = b.Background as ImageBrush;
+                if (ib != null && !ib.IsFrozen && ib.ImageSource == glassSnap
+                    && Math.Abs(ib.Viewbox.X - vb.X) < .0005 && Math.Abs(ib.Viewbox.Y - vb.Y) < .0005
+                    && Math.Abs(ib.Viewbox.Width - vb.Width) < .0005 && Math.Abs(ib.Viewbox.Height - vb.Height) < .0005) continue;
                 if (ib == null || ib.IsFrozen || ib.ImageSource != glassSnap) { ib = new ImageBrush(glassSnap) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox }; b.Background = ib; }
-                if (ib.Viewbox != vb) ib.Viewbox = vb;
+                ib.Viewbox = vb;
             }
         }
 

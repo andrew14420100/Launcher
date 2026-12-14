@@ -69,8 +69,47 @@ namespace GimzzyLauncher
         }
         public static PortEntry Port => Ports.Active;
         public static string EngineRoot => Port != null ? Ports.RootOf(Port) : Root;
-        // GIMZZY's fixes work on the GIMZZY port, wherever it is installed
-        public static string FixRoot => Updater.GimzzyPort != null ? Ports.RootOf(Updater.GimzzyPort) : Root;
+
+        // The one engine the fix system reads, catalogues, backs up and installs into. It used to read the
+        // active port's engine and install into the GIMZZY port (or the root), so with another port active
+        // the page showed one engine and silently fixed a different one. Now: the active port when it is a
+        // larp/GIMZZY port, else the GIMZZY port wherever it is installed, else the package root.
+        public sealed class FixTargetInfo
+        {
+            public PortEntry Port;          // null: the package root, no registered port
+            public string Root, Exe;        // the port's folder and its engine program
+            public bool IsActive;           // the target is the port that plays
+            public string Name => Port != null ? Port.Display : "Pacchetto GIMZZY";
+        }
+        static bool IsFixablePort(PortEntry port)
+        {
+            if (port == null) return false;
+            var exe = Ports.ExeOf(port) ?? Path.Combine(Ports.RootOf(port), "bin", port.Engine ?? "larp.exe");
+            if (Path.GetFileName(exe).Equals("larp.exe", StringComparison.OrdinalIgnoreCase)) return true;
+            if (port.Profile?.Gimzzy == true) return true;
+            foreach (var id in new[] { port.Id, port.ProfileId, port.Family })
+                if (id != null && (id.Equals("gimzzy", StringComparison.OrdinalIgnoreCase) || id.Equals("larp", StringComparison.OrdinalIgnoreCase))) return true;
+            return false;
+        }
+        static FixTargetInfo TargetOf(PortEntry port)
+        {
+            var root = Ports.RootOf(port);
+            var exe = Ports.ExeOf(port) ?? Path.Combine(root, "bin", port.Engine ?? "larp.exe");
+            return new FixTargetInfo { Port = port, Root = root, Exe = exe, IsActive = Port != null && port.Id == Port.Id };
+        }
+        public static FixTargetInfo FixTarget
+        {
+            get
+            {
+                if (IsFixablePort(Port)) return TargetOf(Port);
+                var gimzzy = Updater.GimzzyPort;
+                if (gimzzy != null) return TargetOf(gimzzy);
+                return new FixTargetInfo { Port = null, Root = Root, Exe = Path.Combine(Root, "bin", "larp.exe"), IsActive = Port == null };
+            }
+        }
+        // Kept for the callers that only need the folder: it is the fix target's folder, never a different port's.
+        public static string FixRoot => FixTarget.Root;
+        public static string FixExe => FixTarget.Exe;
         public static string Bin => Path.Combine(EngineRoot, "bin");
         public static string Larp => (Port != null ? Ports.ExeOf(Port) : null) ?? Path.Combine(Bin, "larp.exe");
         public static string UserData => Path.Combine(Root, "UserData");
@@ -871,10 +910,11 @@ namespace GimzzyLauncher
 
     public static class Updater
     {
-        public static (string version, string build, List<string> features) Installed()
+        public static (string version, string build, List<string> features) Installed() { return InstalledAt(P.EngineRoot); }
+        public static (string version, string build, List<string> features) InstalledAt(string root)
         {
-            var i = new IniFile(P.VersionIni);
-            return (PackageInstaller.InstalledVersion(Layout), i.Get("build", "?"), (i.Get("features", "") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToList());
+            var i = new IniFile(Path.Combine(root, "bin", "version.ini"));
+            return (PackageInstaller.InstalledVersion(new InstallLayout(root)), i.Get("build", "?"), (i.Get("features", "") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToList());
         }
 
         static void CheckUrl(string url)

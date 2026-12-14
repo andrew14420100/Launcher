@@ -426,7 +426,7 @@ namespace GimzzyLauncher
             ex =>
             {
                 pkgBusy = false; PkgDone();
-                if (ex is PackageException pe && pe.EngineCandidates != null && pe.EngineCandidates.Count > 1) { ChooseEngine(file, pe.EngineCandidates, forPort); return; }
+                if (ex is PackageException pe && pe.EngineCandidates != null && pe.EngineCandidates.Count > 1) { ChooseEngine(file, pe.EngineCandidates, forPort, published, publishedBy, release, knownSha); return; }
                 PackageError(ex);
             });
         }

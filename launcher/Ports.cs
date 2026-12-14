@@ -375,7 +375,7 @@ namespace GimzzyLauncher.Porting
             e.Profile = ScanSafe(exe);
             string name = null;
             var vi = Path.Combine(bin, "version.ini");
-            if (File.Exists(vi)) { var m = Regex.Match(File.ReadAllText(vi), @"(?m)^\s*(?:name|product|port)\s*=\s*([^;#\r\n]+?)\s*$"); if (m.Success) name = m.Groups[1].Value.Trim(); }
+            if (File.Exists(vi)) { var m = Regex.Match(File.ReadAllText(vi), @"(?im)^\s*(?:name|product|port)\s*=\s*([^;#\r\n]+?)\s*$"); if (m.Success) name = m.Groups[1].Value.Trim().Trim('"', '\''); }
             if (name == null && e.Profile?.Gimzzy == true) name = "GIMZZY";
             if (name == null && folderId != null) name = folderId;
             if (name == null) name = PortIdentity.NameFrom(e.Engine) ?? "Port";
@@ -420,9 +420,12 @@ namespace GimzzyLauncher.Porting
         {
             var (name, from) = PortIdentity.Of(plan);
             var m = analysis?.Manifest;
+            ApplyManifestVersion(plan, m);   // the preview and the match below see the manifest's version, not a guess
             if (!string.IsNullOrWhiteSpace(m?.Name)) { name = m.Name.Trim(); from = m.Path; }
             if (asPortId == null && m != null && (m.Id != null || plan.IsUpdate)) asPortId = (PortIdentity.Match(State.Ports, m) ?? Find(PortIdentity.IdOf(name) ?? ""))?.Id;
-            var id = PortIdentity.IdOf(name) ?? "port";
+            // a new port registers under the id its manifest declares (normalized as ids are), so the next
+            // package of the same port, naming the same id, finds it instead of installing beside it
+            var id = PortIdentity.IdOf(m?.Id) ?? PortIdentity.IdOf(name) ?? "port";
             var prop = new PortProposal { Id = id, Name = name, NameSource = from };
             prop.Existing = asPortId != null ? Find(asPortId) : Find(id);
             if (prop.Existing != null)
@@ -476,7 +479,7 @@ namespace GimzzyLauncher.Porting
                     if (a?.Manifest != null)
                     {
                         p.Delete.AddRange(a.Manifest.Delete);
-                        if ((p.Version == null || p.VersionSource == "nome del file" || (p.VersionSource ?? "").StartsWith("cartella")) && a.Manifest.Version != null && Regex.IsMatch(a.Manifest.Version, @"^v?\d+(\.\d+){1,3}")) { p.Version = a.Manifest.Version.TrimStart('v', 'V'); p.VersionSource = a.Manifest.Path; }
+                        ApplyManifestVersion(p, a.Manifest);   // safety net, with the same normalization as the preview
                     }
                     if (p.IsUpdate && p.Version == null) return "L'aggiornamento non dichiara la versione a cui porta il port (version.ini o port.json): non viene applicato, per non confondere la versione installata.";
                     if (p.IsUpdate && p.Delete.Any(d => d.Equals(p.EngineName, StringComparison.OrdinalIgnoreCase))) return "L'aggiornamento chiede di eliminare il programma del motore: rifiutato.";

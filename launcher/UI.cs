@@ -1243,7 +1243,7 @@ namespace GimzzyLauncher
             nvState.Text = !hasNv ? "Driver NVIDIA non presente: non necessario." : File.Exists(System.IO.Path.Combine(P.UserData, "nvidia-profile.txt")) ? "Applicato da questo launcher." : "Non applicato.";
             var profileWas = RenderProfile.Choice(Cfg);
             var behaviour = Card("Generale", null,
-                Row("Profilo grafico", "Automatica sceglie in base alla scheda video e all'alimentazione: ora " + RenderProfile.Name(RenderProfile.Resolve(Cfg, out var profileWhy)) + " (" + profileWhy + "). Qualità massima: vetro liquido e animazioni a " + RenderProfile.DisplayHz + " Hz. Risparmio risorse: vetro leggero, 60 fotogrammi, letture ogni 2 secondi. La fluidità delle animazioni cambia al prossimo avvio.",
+                Row("Profilo grafico", "Automatica sceglie in base alla scheda video e all'alimentazione: ora " + RenderProfile.Name(RenderProfile.Resolve(Cfg, out var profileWhy)) + " (" + profileWhy + "). Qualità massima: vetro liquido e animazioni fino a 120 fotogrammi al secondo (ora " + RenderProfile.FrameRate + "). Risparmio risorse: vetro leggero, 60 fotogrammi, letture ogni 2 secondi. La fluidità delle animazioni cambia al prossimo avvio.",
                     Named(Combo(new[] { ("auto", "Automatica"), ("max", "Qualità massima"), ("eco", "Risparmio risorse") }, profileWas, v =>
                     {
                         if (v == profileWas) return;

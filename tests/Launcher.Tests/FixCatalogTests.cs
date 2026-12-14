@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -88,5 +89,124 @@ let mut text: Vec<u16> = caption16\(
         Assert.Contains(cat["mouse-capture"].Integrated, i => i.regex.Contains("LARP_MOUSE_CAPTURE"));
         Assert.Contains(cat["ps5-prompts"].Integrated, i => i.regex.Contains("playstation_wanted"));
         foreach (var f in cat.Fixes) Assert.True(f.Minimum <= f.Version, f.Id);
+    }
+
+    // A dependent fix listed before its prerequisite, hooking into the text the prerequisite creates,
+    // with an on/off switch of its own.
+    const string ChainCatalog = @"@package PROVA
+version: 1.0
+
+@fix child
+version: 1
+name: Figlio
+requires: base
+@op host.rs
+@find
+let value = newer\(\);
+@replace
+let value = newest();
+@done
+let value = newest\(\);
+
+@fix base
+version: 2
+minimum: 1
+name: Base
+runtime: env LARP_BASE_SWITCH
+@op host.rs
+@find
+let value = old\(\);
+@replace
+let value = newer();
+@done
+let value = (?:newer|newest)\(\);
+@op gate.rs optional
+@find
+if gate\(\) \{
+@replace
+if gate() && switch_on() {
+@done
+switch_on\(\)
+";
+    static FixCatalog Chain() { return FixCatalog.Parse(ChainCatalog, "prova", _ => null); }
+    static SourceTree ChainTree(string gateRs)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "gfix-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "host.rs"), "let value = old();");
+        File.WriteAllText(Path.Combine(dir, "gate.rs"), gateRs);
+        return new SourceTree(dir);
+    }
+    static EngineInfo EngineWith(params (string id, int version, FixState state, bool sw)[] fixes)
+    {
+        var e = new EngineInfo { Manifest = "src=abc;ver=1.0.0" };
+        foreach (var f in fixes) e.Fixes[f.id] = (f.version, f.state, f.sw);
+        return e;
+    }
+
+    [Fact]
+    public void DependenciesApplyInTopologicalOrderWhateverTheCatalogueOrder()
+    {
+        var t = ChainTree("if gate() { run(); }");
+        var r = FixAnalyzer.Apply(Chain(), t, new[] { "child", "base" }, "fp", "1.0.0", false);
+        Assert.Equal(new[] { "base", "child" }, r.Applied.ToArray());
+        Assert.Empty(r.Skipped);
+        Assert.Contains("newest()", t.Text("host.rs"));
+        Assert.Contains("switch_on()", t.Text("gate.rs"));
+        Assert.True(r.After.First(x => x.Def.Id == "base").SwitchReady);
+    }
+
+    [Fact]
+    public void OptionalSwitchInConflictIsReportedAsSkipped()
+    {
+        var t = ChainTree("if other() { run(); }");
+        var r = FixAnalyzer.Apply(Chain(), t, new[] { "base", "child" }, "fp", "1.0.0", false);
+        Assert.Contains(r.Skipped, x => x.Contains("Base") && x.Contains("interruttore"));
+        Assert.False(r.After.First(x => x.Def.Id == "base").SwitchReady);
+        // and the engine is not declared already up to date over the missing switch
+        var engine = EngineWith(("base", 2, FixState.Applied, false), ("child", 1, FixState.Applied, false));
+        Assert.False(FixSystem.AlreadyUpToDate(Chain(), new[] { "base", "child" }, r, engine));
+    }
+
+    [Fact]
+    public void AlreadyUpToDateNeedsEveryFixSwitchAndMinimumVersion()
+    {
+        var t = ChainTree("if gate() { run(); }");
+        var r = FixAnalyzer.Apply(Chain(), t, new[] { "base", "child" }, "fp", "1.0.0", false);
+        Assert.True(FixSystem.AlreadyUpToDate(Chain(), new[] { "base", "child" }, r,
+            EngineWith(("base", 1, FixState.Applied, true), ("child", 1, FixState.Integrated, false))));
+        // a fix the engine does not declare, an older-than-minimum fix, a missing switch: none is "updated"
+        Assert.False(FixSystem.AlreadyUpToDate(Chain(), new[] { "base", "child" }, r,
+            EngineWith(("base", 2, FixState.Applied, true))));
+        Assert.False(FixSystem.AlreadyUpToDate(Chain(), new[] { "base", "child" }, r,
+            EngineWith(("base", 0, FixState.Applied, true), ("child", 1, FixState.Applied, false))));
+        Assert.False(FixSystem.AlreadyUpToDate(Chain(), new[] { "base", "child" }, r,
+            EngineWith(("base", 2, FixState.Applied, false), ("child", 1, FixState.Applied, false))));
+        Assert.False(FixSystem.AlreadyUpToDate(Chain(), new[] { "base", "child" }, r, new EngineInfo()));
+        var skipped = FixAnalyzer.Apply(Chain(), ChainTree("if gate() { run(); }"), new[] { "base", "child" }, "fp", "1.0.0", false);
+        skipped.Skipped.Add("Base: incompatibile");
+        Assert.False(FixSystem.AlreadyUpToDate(Chain(), new[] { "base", "child" }, skipped,
+            EngineWith(("base", 2, FixState.Applied, true), ("child", 1, FixState.Applied, false))));
+    }
+
+    [Theory]
+    [InlineData("LARP_PROMPTS", true, false)]
+    [InlineData("LARP_KEY_ICONS", false, true)]
+    public void EngineInfoFindsPromptMarkersInTheSamePass(string marker, bool prompts, bool icons)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "gfix-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var exe = Path.Combine(dir, "larp.exe");
+        var bytes = new List<byte> { 0x4D, 0x5A, 0, 1, 2 };
+        bytes.AddRange(Encoding.ASCII.GetBytes("GIMZZY build\0" + marker + "\0GIMZZY v1.2.3\0"));
+        bytes.AddRange(new byte[4096]);
+        File.WriteAllBytes(exe, bytes.ToArray());
+        var info = EngineInfo.Read(exe);
+        Assert.True(info.Gimzzy);
+        Assert.Equal("1.2.3", info.Version);
+        Assert.Equal(prompts, info.HasLarpPrompts);
+        Assert.Equal(icons, info.HasLarpKeyIcons);
+        Assert.True(info.HasPromptMarkers);
+        Assert.Equal(64, info.Sha256.Length);
     }
 }

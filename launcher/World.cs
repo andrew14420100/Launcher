@@ -122,7 +122,7 @@ namespace GimzzyLauncher
 
             backdrop.SizeChanged += (s, e) => LayoutWorld();
             W.MouseMove += (s, e) => Parallax(e.GetPosition(W));
-            W.MouseLeave += (s, e) => { pointer = new Point(-999, -999); };
+            W.MouseLeave += (s, e) => { pointer = new Point(-999, -999); QueuePointerLight(true); };
             W.DpiChanged += (s, e) => LayoutWorld();
             artPalette = null;
             ApplyWorld(current ?? "home", false);
@@ -340,14 +340,14 @@ namespace GimzzyLauncher
             ((Canvas)((Viewbox)ribbonsHost.Children[0]).Child).Children[0].Visibility = oled ? Visibility.Collapsed : Visibility.Visible;
             if (!home) { Animate(fieldShift, TranslateTransform.XProperty, 0, 1200, Motion.Out, animate); Animate(fieldShift, TranslateTransform.YProperty, 0, 1200, Motion.Out, animate); Animate(ribbonShift, TranslateTransform.XProperty, 0, 1000, Motion.Out, animate); Animate(ribbonShift, TranslateTransform.YProperty, 0, 1000, Motion.Out, animate); }
         }
-        static void Animate(Animatable o, DependencyProperty dp, double to, double ms, IEasingFunction e, bool animate)
+        static void Animate(Animatable o, DependencyProperty dp, double to, double ms, IEasingFunction e, bool animate, int fps = 0)
         {
-            if (animate) o.BeginAnimation(dp, new DoubleAnimation(to, Motion.Ms(ms)) { EasingFunction = e });
+            if (animate) { var a = new DoubleAnimation(to, Motion.Ms(ms)) { EasingFunction = e }; if (fps > 0) Timeline.SetDesiredFrameRate(a, fps); o.BeginAnimation(dp, a); }
             else { o.BeginAnimation(dp, null); o.SetValue(dp, to); }
         }
-        static void Animate(UIElement o, DependencyProperty dp, double to, double ms, IEasingFunction e, bool animate)
+        static void Animate(UIElement o, DependencyProperty dp, double to, double ms, IEasingFunction e, bool animate, int fps = 0)
         {
-            if (animate) o.BeginAnimation(dp, new DoubleAnimation(to, Motion.Ms(ms)) { EasingFunction = e });
+            if (animate) { var a = new DoubleAnimation(to, Motion.Ms(ms)) { EasingFunction = e }; if (fps > 0) Timeline.SetDesiredFrameRate(a, fps); o.BeginAnimation(dp, a); }
             else { o.BeginAnimation(dp, null); o.SetValue(dp, to); }
         }
 
@@ -462,25 +462,58 @@ namespace GimzzyLauncher
 
         // ---------- pointer: parallax on Home, the light on glass rims everywhere ----------
         internal Point pointer = new Point(-999, -999);
-        double px, py; bool parallaxQueued;
+        Point pointerApplied = new Point(-999, -999); bool pointerQueued;
+        double px, py; bool parallaxQueued; DateTime parallaxAt = DateTime.MinValue;
+        System.Windows.Threading.DispatcherTimer parallaxTimer;
         internal readonly WeakViews PointerViews = new WeakViews();
+        // MouseMove can arrive far more often than the screen redraws (a gaming mouse sends a thousand a second):
+        // keep only the latest point and light the glass once, at render priority, so clicks are never queued behind it.
+        void QueuePointerLight(bool force = false)
+        {
+            if (pointerQueued) return;
+            if (!force && pointer.X >= 0 && Math.Abs(pointer.X - pointerApplied.X) < 2 && Math.Abs(pointer.Y - pointerApplied.Y) < 2) return;
+            pointerQueued = true;
+            W.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, new Action(() =>
+            {
+                pointerQueued = false;
+                if (pointer.X >= 0 && Math.Abs(pointer.X - pointerApplied.X) < 2 && Math.Abs(pointer.Y - pointerApplied.Y) < 2) return;
+                pointerApplied = pointer;
+                PointerViews.Run(null, true);
+            }));
+        }
         void Parallax(Point p)
         {
             pointer = p;
-            PointerViews.Run();
+            QueuePointerLight();
             if (!atHome || !Motion.Full || Run.Running || Eco || parallaxQueued) return;
             parallaxQueued = true;
-            W.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, new Action(() =>
+            // the six long drifts are restarted at most about sixty times a second, even on a 240 Hz screen:
+            // more restarts only reset their easing and keep the whole scene repainting
+            double wait = 16 - (DateTime.Now - parallaxAt).TotalMilliseconds;
+            if (wait <= 0)
+                W.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, new Action(ApplyParallax));
+            else
             {
-                parallaxQueued = false;
-                double w = W.ActualWidth, h = W.ActualHeight; if (w < 2) return;
-                double nx = pointer.X / w - .5, ny = pointer.Y / h - .5;
-                if (Math.Abs(nx - px) < .002 && Math.Abs(ny - py) < .002) return;
-                px = nx; py = ny;
-                Animate(fieldShift, TranslateTransform.XProperty, px * 18, 1200, Motion.Out, true); Animate(fieldShift, TranslateTransform.YProperty, py * 12, 1200, Motion.Out, true);
-                Animate(ribbonShift, TranslateTransform.XProperty, px * -8, 1000, Motion.Out, true); Animate(ribbonShift, TranslateTransform.YProperty, py * -5, 1000, Motion.Out, true);
-                Animate(artShift, TranslateTransform.XProperty, px * -16, 900, Motion.Drift, true); Animate(artShift, TranslateTransform.YProperty, py * -10, 900, Motion.Drift, true);
-            }));
+                if (parallaxTimer == null)
+                {
+                    parallaxTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render, W.Dispatcher);
+                    parallaxTimer.Tick += (s, e) => { parallaxTimer.Stop(); ApplyParallax(); };
+                }
+                parallaxTimer.Interval = TimeSpan.FromMilliseconds(wait);
+                parallaxTimer.Start();
+            }
+        }
+        void ApplyParallax()
+        {
+            parallaxQueued = false;
+            if (!atHome || !Motion.Full || Run.Running || Eco || pointer.X < 0) return;
+            double w = W.ActualWidth, h = W.ActualHeight; if (w < 2 || h < 2) return;
+            double nx = pointer.X / w - .5, ny = pointer.Y / h - .5;
+            if (Math.Abs(nx - px) < .004 && Math.Abs(ny - py) < .004) return;
+            px = nx; py = ny; parallaxAt = DateTime.Now;
+            Animate(fieldShift, TranslateTransform.XProperty, px * 18, 1200, Motion.Out, true, 60); Animate(fieldShift, TranslateTransform.YProperty, py * 12, 1200, Motion.Out, true, 60);
+            Animate(ribbonShift, TranslateTransform.XProperty, px * -8, 1000, Motion.Out, true, 60); Animate(ribbonShift, TranslateTransform.YProperty, py * -5, 1000, Motion.Out, true, 60);
+            Animate(artShift, TranslateTransform.XProperty, px * -16, 900, Motion.Drift, true, 60); Animate(artShift, TranslateTransform.YProperty, py * -10, 900, Motion.Drift, true, 60);
         }
     }
 

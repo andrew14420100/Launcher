@@ -24,24 +24,28 @@ namespace GimzzyLauncher
     // The fixes that can be turned on and off at start: each one's environment variable, from the fix catalogue.
     public static class FixSwitches
     {
-        static List<(string id, string env)> map;
+        static List<(string id, string env)> map; static string mapRoot;
         public static List<(string id, string env)> Map
         {
             get
             {
-                if (map == null)
+                var target = P.FixTarget;
+                if (map == null || mapRoot != target.Root)
                 {
-                    try { map = FixSystem.Catalog(new FixHome(P.FixRoot)).Fixes.Where(f => f.Runtime.StartsWith("env ")).Select(f => (f.Id, f.Runtime.Substring(4).Trim())).ToList(); }
+                    mapRoot = target.Root;
+                    try { map = FixSystem.Catalog(new FixHome(target.Root, target.Exe)).Fixes.Where(f => f.Runtime.StartsWith("env ")).Select(f => (f.Id, f.Runtime.Substring(4).Trim())).ToList(); }
                     catch (Exception e) { Log.W("fix switches: " + e.Message); map = new List<(string, string)>(); }
                 }
                 return map;
             }
         }
+        public static void Invalidate() { map = null; mapRoot = null; }
         public static bool On(Config cfg, string id) { return cfg.Flag("fix_" + id, true); }
         public static void AddEnv(Config cfg, Dictionary<string, string> env, string engineVersion = null)
         {
-            // the catalogue's switches are GIMZZY's: another port gets none until a fix is adapted to it
-            if (P.Port != null && P.Port.Profile != null && !P.Port.Profile.Gimzzy) return;
+            // the catalogue's switches belong to the fix target: they reach the game only when the port
+            // that plays is that target (a larp/GIMZZY port, even if its profile was read as plain larp)
+            if (P.Port != null && !P.FixTarget.IsActive) return;
             foreach (var m in Map) if (!On(cfg, m.id)) env[m.env] = "0";
             bool playStation = On(cfg, "ps5-prompts");
             // V4 reads its native F10 choice at startup, before installing the prompt hook.
@@ -150,21 +154,44 @@ namespace GimzzyLauncher
         }
 
         // ---------- fix states, as the installed engine declares them ----------
-        static FixCatalog cat; static (string path, DateTime mtime, long size) engineKey; static EngineInfo engineInfo; static bool enginePrompts;
-        static FixCatalog Cat { get { return cat ?? (cat = FixSystem.Catalog(new FixHome(P.FixRoot))); } }
+        static FixCatalog cat; static string catRoot; static (string path, DateTime mtime, long size) engineKey; static EngineInfo engineInfo; static bool enginePrompts;
+        // Catalogue, engine state, source, pending work, backups and install all belong to the one fix
+        // target (P.FixTarget): when it changes, everything cached for the old target is dropped.
+        static FixCatalog Cat
+        {
+            get
+            {
+                var target = P.FixTarget;
+                if (cat == null || catRoot != target.Root)
+                {
+                    if (catRoot != null && catRoot != target.Root) { srcReport = null; srcInfo = null; engineInfo = null; }
+                    catRoot = target.Root;
+                    cat = FixSystem.Catalog(new FixHome(target.Root, target.Exe));
+                }
+                return cat;
+            }
+        }
         static EngineInfo Engine()
         {
-            var fi = new FileInfo(P.Larp);
+            var exe = P.FixTarget.Exe;
+            var fi = new FileInfo(exe);
             if (engineInfo != null && fi.Exists && engineKey.path == fi.FullName && engineKey.mtime == fi.LastWriteTimeUtc && engineKey.size == fi.Length) return engineInfo;
-            engineInfo = EngineInfo.Read(P.Larp);
+            engineInfo = EngineInfo.Read(exe);
             engineKey = (fi.FullName, fi.Exists ? fi.LastWriteTimeUtc : DateTime.MinValue, fi.Exists ? fi.Length : 0);
+            enginePrompts = engineInfo.HasPromptMarkers;
+            return engineInfo;
+        }
+        // After an install/restore the target engine changed on disk: re-read its profile into the port
+        // register and drop the cached engine/catalogue state, so the page shows the new fix states at once.
+        static void RefreshFixTarget()
+        {
+            engineInfo = null; cat = null; catRoot = null; FixSwitches.Invalidate();
             try
             {
-                var markers = File.Exists(P.Larp) ? Encoding.ASCII.GetString(File.ReadAllBytes(P.Larp)) : "";
-                enginePrompts = markers.Contains("LARP_PROMPTS") || markers.Contains("LARP_KEY_ICONS");
+                var port = P.FixTarget.Port;
+                if (port != null) { P.Ports.Refresh(port); P.Ports.Save(); }
             }
-            catch { enginePrompts = false; }
-            return engineInfo;
+            catch (Exception e) { Log.W("fix target refresh: " + e.Message); }
         }
         static readonly Dictionary<string, string> FeatureOf = new Dictionary<string, string>
         {
@@ -185,7 +212,7 @@ namespace GimzzyLauncher
             }
             if (info.Manifest == null)
             {
-                var feats = Updater.Installed().features;
+                var feats = Updater.InstalledAt(P.FixTarget.Root).features;
                 foreach (var r in list.Where(r => r.State == FixState.Unknown))
                 {
                     string f;
@@ -219,7 +246,7 @@ namespace GimzzyLauncher
         // ---------- fix system: start, end of a session, after an update ----------
         static bool fixBusy; static CancellationTokenSource fixCts; static readonly StringBuilder fixLog = new StringBuilder(); static List<FixReport> srcReport; static string srcInfo;
         TextBox fixLogBox;
-        static FixHome FixHomeOf() { return new FixHome(P.FixRoot); }
+        static FixHome FixHomeOf() { var t = P.FixTarget; return new FixHome(t.Root, t.Exe); }
         void FixSay(string m)
         {
             lock (fixLog) fixLog.AppendLine(DateTime.Now.ToString("HH:mm:ss") + "  " + m);
@@ -242,7 +269,7 @@ namespace GimzzyLauncher
                 return (changed, info.Version, pending);
             }, r =>
             {
-                if (r.pending != null) { engineInfo = null; Toast("Completata l'operazione sui fix rimandata alla chiusura del gioco"); }
+                if (r.pending != null) { RefreshFixTarget(); Toast("Completata l'operazione sui fix rimandata alla chiusura del gioco"); }
                 if (!r.changed) return;
                 if (home.Get("auto", "off") == "on") { Toast("Nuovo motore " + r.Version + ": verifica e applicazione automatica dei fix"); StartFixJob(true); }
                 else Toast("Nuovo motore " + r.Version + " rilevato: verifica i fix in Fix e miglioramenti");
@@ -254,12 +281,12 @@ namespace GimzzyLauncher
             if (home.Get("icon_pending") == "1")
                 Bg(() => { Thread.Sleep(1200); return EngineIcon.SyncNow(); }, r => { if (r == "applied") Toast("Icone del gioco applicate al motore"); }, ex => Log.W("engine icon after exit: " + ex.Message));
             if (!FixSystem.HasPending(home)) return;
-            Bg(() => { Thread.Sleep(1500); return FixSystem.RunPending(home); }, r => { engineInfo = null; if (r != null) Info("Fix e miglioramenti", "Il gioco è stato chiuso: è stata completata l'operazione sui fix rimasta in attesa."); if (current == "fixes") Show("fixes"); },
+            Bg(() => { Thread.Sleep(1500); return FixSystem.RunPending(home); }, r => { RefreshFixTarget(); if (r != null) Info("Fix e miglioramenti", "Il gioco è stato chiuso: è stata completata l'operazione sui fix rimasta in attesa."); if (current == "fixes") Show("fixes"); },
                 ex => Error("Operazione sui fix non completata", ex.Message));
         }
         public void FixAfterUpdate()
         {
-            engineInfo = null;
+            RefreshFixTarget();
             var home = FixHomeOf();
             try { var info = Engine(); if (info.Sha256 != null) home.Set("engine_sha", info.Sha256); } catch { }
             if (home.Get("auto", "off") == "on") StartFixJob(true);
@@ -280,7 +307,7 @@ namespace GimzzyLauncher
                 return FixSystem.ApplyAll(home, c, src, c.Fixes.Where(f => f.Kind == "source").Select(f => f.Id), true, true, FixSay, ct);
             }).ContinueWith(t =>
             {
-                fixBusy = false; engineInfo = null;
+                fixBusy = false; RefreshFixTarget();
                 if (t.IsFaulted)
                 {
                     var m = t.Exception.GetBaseException().Message; FixSay("ERRORE: " + m);
@@ -290,13 +317,14 @@ namespace GimzzyLauncher
                 {
                     var r = t.Result; var a = r.Applied;
                     var lines = new List<string>();
-                    lines.Add(a.Applied.Count > 0 ? "Applicati: " + string.Join(", ", a.Applied.Select(id => Cat[id].Name)) + "." : "Nessun fix nuovo da applicare.");
-                    if (a.Switches.Count > 0) lines.Add("Interruttori aggiunti: " + string.Join(", ", a.Switches.Select(id => Cat[id].Name)) + ".");
+                    lines.Add(a.Applied.Count > 0 ? "Applicati: " + string.Join(", ", a.Applied.Select(id => c[id]?.Name ?? id)) + "." : "Nessun fix nuovo da applicare.");
+                    if (a.Switches.Count > 0) lines.Add("Interruttori aggiunti: " + string.Join(", ", a.Switches.Select(id => c[id]?.Name ?? id)) + ".");
                     foreach (var s in a.Skipped) lines.Add("Non applicato: " + s);
                     lines.Add(r.NothingToDo ? "Il motore installato è già aggiornato." : r.Deferred ? "Il gioco è aperto: il nuovo motore sarà installato alla sua chiusura." : r.Installed != null ? (r.Backup == null ? "Motore già identico." : "Motore installato (backup del precedente in UserData\\fix\\backups).") : "");
-                    srcReport = r.After; srcInfo = "Versione " + r.Version + (r.Comparison != null ? " · " + r.Comparison : "");
+                    if (P.FixTarget.Root == home.Root) { srcReport = r.After; srcInfo = "Versione " + r.Version + (r.Comparison != null ? " · " + r.Comparison : ""); }
+                    else { srcReport = null; srcInfo = null; }
                     Info("Fix e miglioramenti", string.Join("\n\n", lines.Where(l => l.Length > 0)));
-                    var inst = Updater.Installed(); statusRight.Text = "Motore " + inst.version + " · " + Custom.LauncherName + " " + AppInfo.LauncherVersion;
+                    var inst = Updater.InstalledAt(P.FixTarget.Root); statusRight.Text = "Motore " + inst.version + " · " + Custom.LauncherName + " " + AppInfo.LauncherVersion;
                 }
                 if (current == "fixes") Show("fixes");
             }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -305,6 +333,8 @@ namespace GimzzyLauncher
         // ---------- GESTIONE FIX ----------
         UIElement FixPage()
         {
+            var target = P.FixTarget;
+            _ = Cat;   // a changed target drops the old catalogue/source/engine caches first
             var home = FixHomeOf();
             var info = Engine();
             List<FixReport> rep = EngineReport();
@@ -334,7 +364,13 @@ namespace GimzzyLauncher
             var busy = new ProgressBar { IsIndeterminate = true, Visibility = fixBusy ? Visibility.Visible : Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 8) };
             int presentCount = rep.Count(r => r.State == FixState.Applied || r.State == FixState.Integrated);
             int brokenCount = rep.Count(r => r.State == FixState.Incompatible || r.State == FixState.UpdateNeeded);
+            var targetRow = Check(target.IsActive, "Motore dei fix: " + target.Name + " · versione " + (info.Version ?? "?"),
+                target.Exe + (target.Port != null && !string.IsNullOrEmpty(target.Port.Version) ? " · port " + target.Port.Version : "") +
+                (target.IsActive ? " · è il port in uso: stato, sorgente, backup e installazione riguardano questo motore."
+                                 : " · il port in uso è «" + (P.Port?.Display ?? "nessuno") + "»: i fix vengono applicati a questo motore GIMZZY/larp, non al port in uso."),
+                !target.IsActive);
             var stato = Card("Stato", null,
+                targetRow,
                 Row("Fix compatibili con " + (info.Version ?? "questo motore"), presentCount + (presentCount == 1 ? " attivo" : " attivi") + " · " + (brokenCount == 0 ? "nessun conflitto" : brokenCount + " da aggiornare per questa build"),
                     presentCount == rep.Count ? StatePill("Tutti applicati", Ok) : StatePill((rep.Count - presentCount) + " da applicare", Warn)),
                 Row("Applica i fix", "Applica tutti i fix compatibili con il motore installato. Prima viene salvata una copia del motore; se il gioco è aperto, l'installazione avviene alla sua chiusura.", Buttons(
@@ -369,9 +405,9 @@ namespace GimzzyLauncher
                             ("Archivio ZIP…", true, () => { using (var d = new WinForms.OpenFileDialog { Filter = "Archivio ZIP (*.zip)|*.zip" }) if (d.ShowDialog() == WinForms.DialogResult.OK) ImportFix(d.FileName); }),
                             ("Cartella…", false, () => { var d = PickFolder("Cartella del pacchetto Fix", null); if (d != null) ImportFix(d); }), ("Annulla", false, null)), false, ""),
                     Btn("Ripristina modifiche", () => Ask("Ripristinare il motore precedente?", "Torna il motore com'era prima dell'ultima modifica fatta da Fix e miglioramenti (il motore attuale viene salvato prima).",
-                        ("Ripristina", true, () => Bg(() => FixSystem.Restore(home, false), m => { engineInfo = null; Info("Ripristino", m); Show("fixes"); })), ("Annulla", false, null)), false, ""),
+                        ("Ripristina", true, () => Bg(() => FixSystem.Restore(home, false), m => { RefreshFixTarget(); Info("Ripristino", m); Show("fixes"); })), ("Annulla", false, null)), false, ""),
                     Btn("Ripristina versione originale", () => Ask("Ripristinare la versione originale?", "Torna il motore della build com'era prima di qualsiasi fix applicato da qui (il motore attuale viene salvato prima).",
-                        ("Ripristina", true, () => Bg(() => FixSystem.Restore(home, true), m => { engineInfo = null; Info("Ripristino", m); Show("fixes"); })), ("Annulla", false, null)), false, "")),
+                        ("Ripristina", true, () => Bg(() => FixSystem.Restore(home, true), m => { RefreshFixTarget(); Info("Ripristino", m); Show("fixes"); })), ("Annulla", false, null)), false, "")),
                 fixLogBox,
                 Buttons(Btn("Apri log", () => { if (File.Exists(home.LogFile)) Open(home.LogFile); else Toast("Nessun log"); }, false, ""), Btn("Apri cartella fix", () => { Directory.CreateDirectory(home.Dir); Open(home.Dir); }, false, "")));
 
@@ -419,7 +455,7 @@ namespace GimzzyLauncher
         void ImportFix(string path)
         {
             var home = FixHomeOf();
-            Bg(() => FixSystem.Import(home, path), m => { cat = null; Info("Pacchetto Fix", m); Show("fixes"); });
+            Bg(() => FixSystem.Import(home, path), m => { cat = null; catRoot = null; FixSwitches.Invalidate(); Info("Pacchetto Fix", m); Show("fixes"); });
         }
 
         // ---------- SALVATAGGI ----------

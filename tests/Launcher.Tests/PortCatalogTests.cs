@@ -322,6 +322,132 @@ namespace Launcher.Tests
             finally { PortRegistry.KeepVersions = 4; }
         }
     
+        // The version is only in port.json and the file name says nothing: the preview already shows 2.1.0,
+        // with no "installato come sconosciuta" warning, and the origin is described for what it is.
+        [Fact]
+        public void The_manifest_version_is_in_the_plan_before_the_preview()
+        {
+            var f = new Fixture();
+            var r = Registry(f);
+            var zip = f.Zip("pacchetto.zip", new (string, object)[]
+            {
+                ("Port/port.json", @"{ ""name"": ""Vodka"", ""version"": ""2.1.0"", ""type"": ""full"", ""engine"": ""vodka.exe"", ""contract"": ""custom"", ""args"": ""--game \""{game_exe}\"""" }"),
+                ("Port/bin/vodka.exe", Engine("vodka runtime")),
+            });
+            var (plan, a) = r.Read(zip, Sha256Text.OfFile(zip), null);
+            Assert.Equal("2.1.0", plan.Version);
+            Assert.Contains("port.json", plan.VersionSource);
+            Assert.DoesNotContain(plan.Warnings, w => w.Contains("sconosciuta"));
+            Assert.Equal(Provenance.Unknown, a.Provenance);
+            Assert.Contains("non verificata automaticamente", a.ProvenanceNote);
+            Assert.Equal(PortMatch.New, r.Propose(plan, null, a).Match);
+        }
+
+        // An incremental package whose only declared version is in port.json: not blocked, and the
+        // version.ini kept from the installed version is stamped with the new version.
+        [Fact]
+        public void An_incremental_update_with_only_a_manifest_version_is_not_blocked()
+        {
+            var f = new Fixture();
+            var r = Registry(f);
+            var (p, _) = Import(r, f.Zip("Alfa-1.0.0-full.zip", new (string, object)[]
+            {
+                ("A/bin/larp.exe", LarpLike("alfa")), ("A/bin/version.ini", "VERSION = 1.0.0\n"), ("A/bin/dati.txt", "1.0.0"),
+                ("A/port.json", @"{ ""id"": ""alfa"", ""name"": ""Alfa"", ""version"": ""1.0.0"", ""type"": ""full"", ""contract"": ""larp"" }"),
+            }));
+            var upd = f.Zip("aggiornamento.zip", new (string, object)[]
+            {
+                ("port.json", @"{ ""id"": ""alfa"", ""name"": ""Alfa"", ""version"": ""1.1.0"", ""type"": ""update"", ""base"": ""1.0.0"" }"),
+                ("bin/dati.txt", "1.1.0"),
+            });
+            var (plan, a) = r.Read(upd, Sha256Text.OfFile(upd), null);
+            Assert.True(plan.IsUpdate);
+            Assert.Equal("1.1.0", plan.Version);
+            Assert.DoesNotContain(plan.Warnings, w => w.Contains("sconosciuta"));
+            var prop = r.Propose(plan, r.UpdateTarget(a.Manifest, null)?.Id, a);
+            Assert.Same(p, prop.Existing);
+            Assert.Equal(PortMatch.Update, prop.Match);
+            Import(r, upd);
+            Assert.Equal("1.1.0", p.Version);
+            Assert.Contains("1.1.0", File.ReadAllText(Path.Combine(r.BinOf(p), "version.ini")));
+            Assert.Equal("1.1.0", File.ReadAllText(Path.Combine(r.BinOf(p), "dati.txt")));
+        }
+
+        // A new port registers under the manifest's id, a one-number version is a version, and the
+        // contract and engine path are read as packages write them.
+        [Fact]
+        public void A_new_port_registers_under_its_manifest_id_with_a_one_number_version()
+        {
+            var f = new Fixture();
+            var r = Registry(f);
+            var zip = f.Zip("pacchetto.zip", new (string, object)[]
+            {
+                ("Port/port.json", @"{ ""id"": ""collaudo-alfa"", ""name"": ""Alfa"", ""version"": ""v5"", ""type"": ""full"", ""engine"": ""bin/larp.exe"", ""contract"": ""Larp"" }"),
+                ("Port/bin/larp.exe", LarpLike("alfa")),
+            });
+            var (plan, a) = r.Read(zip, Sha256Text.OfFile(zip), null);
+            Assert.Equal("5", plan.Version);
+            var prop = r.Propose(plan, null, a);
+            Assert.Equal("collaudoalfa", prop.Id);
+            Assert.Equal(Contract.Larp, prop.Contract);
+            var (p, _) = Import(r, zip);
+            Assert.Equal("collaudoalfa", p.Id);
+            Assert.Equal("5", p.Version);
+        }
+
+        [Fact]
+        public void A_manifest_is_read_as_packages_write_it()
+        {
+            var m = PortCatalog.ParseManifest(@"{ ""contract"": ""CUSTOM"", ""engine"": ""bin/vodka.exe"", ""version"": "" v5 "" }", "port.json");
+            Assert.Equal(Contract.Custom, m.Contract);
+            Assert.Equal("vodka.exe", m.Engine);
+            Assert.Equal("5", m.Version);
+            // a version that is not one is absent, the rest of the manifest stays valid
+            var dirty = PortCatalog.ParseManifest(@"{ ""contract"": ""Larp"", ""version"": ""2.1abc"" }", "port.json");
+            Assert.Equal(Contract.Larp, dirty.Contract);
+            Assert.Null(dirty.Version);
+        }
+
+        // The folder above the port's own, a folder beside bin\ taken as from a ZIP, and a packed name
+        // with no random tag after the version.
+        [Fact]
+        public void A_folder_import_finds_the_port_inside_and_keeps_the_folders_beside_bin()
+        {
+            var f = new Fixture();
+            var r = Registry(f);
+            var parent = Path.Combine(f.Dir, "Scaricati");
+            var src = Path.Combine(parent, "MioPort 2.0");
+            Directory.CreateDirectory(Path.Combine(src, "bin"));
+            Directory.CreateDirectory(Path.Combine(src, "extras"));
+            Directory.CreateDirectory(Path.Combine(src, "UserData"));
+            File.WriteAllBytes(Path.Combine(src, "bin", "larp.exe"), LarpLike("mio"));
+            File.WriteAllText(Path.Combine(src, "bin", "version.ini"), "version = 2.0\nname = MioPort\n");
+            File.WriteAllText(Path.Combine(src, "extras", "leggi.txt"), "extra");
+            File.WriteAllText(Path.Combine(src, "UserData", "segreto.ini"), "x");
+            var zip = r.PackFolder(parent);
+            Assert.Equal("import-MioPort_2.0.zip", Path.GetFileName(zip));
+            using (var z = System.IO.Compression.ZipFile.OpenRead(zip))
+            {
+                var names = z.Entries.Select(e => e.FullName).ToList();
+                Assert.Contains("MioPort 2.0/extras/leggi.txt", names);
+                Assert.DoesNotContain(names, n => n.Contains("segreto"));
+            }
+            var (p, _) = Import(r, zip);
+            Assert.Equal("2.0", p.Version);
+            Assert.Equal("extra", File.ReadAllText(Path.Combine(r.RootOf(p), "extras", "leggi.txt")));
+            r.CleanPacked();
+            Assert.False(File.Exists(zip));
+
+            // an engine under bin\x64\ is a program, for the folder check at least
+            var x64 = Path.Combine(f.Dir, "PortX64");
+            Directory.CreateDirectory(Path.Combine(x64, "bin", "x64"));
+            File.WriteAllBytes(Path.Combine(x64, "bin", "x64", "larp.exe"), LarpLike("x64"));
+            var packed = r.PackFolder(x64);
+            Assert.True(File.Exists(packed));
+            r.CleanPacked();
+            Assert.False(File.Exists(packed));
+        }
+
         [Fact]
         public void A_runtime_already_on_disk_is_imported_through_the_same_checks()
         {

@@ -475,7 +475,6 @@ KNOWN ISSUES
         static readonly string[] GameExt = { ".rpf", ".xvd", ".xvc", ".ttpf", ".msixvc" };
         static readonly string[] GameNames = { "game_scarlett_master.exe", "MicrosoftGame.Config" };
         static readonly string[] NoteFiles = { "CHANGES.txt", "CHANGELOG.md", "CHANGELOG.txt", "NOVITA.txt", "NOVITÀ.txt", "NEWS.txt", "RELEASE-NOTES.txt", "PACKAGE-README.txt" };
-        static readonly Regex VersionIn = new Regex(@"(?<![0-9])(\d{1,4})\.(\d{1,4})(?:\.(\d{1,6}))?(?:[-+][0-9A-Za-z.-]+)?(?![0-9])");
 
         static bool IsJunk(string path) { return path.Split('/').Any(s => Junk.Contains(s, StringComparer.OrdinalIgnoreCase)); }
 
@@ -558,9 +557,9 @@ KNOWN ISSUES
             ReadNotes(plan, scan);
             if (plan.Notes.Count > 0 && plan.Version != null && plan.Notes[0].StartsWith("GIMZZY", StringComparison.OrdinalIgnoreCase))
             {
-                var noteVersion = VersionIn.Match(plan.Notes[0]);
-                if (noteVersion.Success && Semver.Compare(noteVersion.Value, plan.Version) != 0)
-                    plan.Warnings.Add("Le note incluse nel pacchetto sono intestate alla versione " + noteVersion.Value + ".");
+                var noteVersion = NameVersionIn(plan.Notes[0]);
+                if (noteVersion != null && Semver.Compare(noteVersion, plan.Version) != 0)
+                    plan.Warnings.Add("Le note incluse nel pacchetto sono intestate alla versione " + noteVersion + ".");
             }
             return plan;
         }
@@ -653,7 +652,6 @@ KNOWN ISSUES
 
         // The version from what the package says about itself first, its folder and file name last.
         static readonly string ReleaseNumber = @"[0-9]{1,8}(?:\.[0-9]{1,8}){1,3}(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?";
-        static readonly Regex DeclaredVersion = new Regex(@"\Av?" + ReleaseNumber + @"\z", RegexOptions.IgnoreCase);
 
         static readonly Regex[] EngineMarkers = {
             new Regex(@"GIMZZY-FIXES/1;[ -~]{0,4000};END", RegexOptions.CultureInvariant),
@@ -679,45 +677,129 @@ KNOWN ISSUES
                     foreach (Match match in EngineMarkers[i].Matches(chunk))
                     {
                         var value = i == 0 ? Regex.Match(match.Value, @";ver=([^;]+);").Groups[1].Value : match.Groups[1].Value;
-                        if (DeclaredVersion.IsMatch(value)) versions[i].Add(value.TrimStart('v', 'V'));
+                        var declared = Semver.Normalize(value);
+                        if (declared != null) versions[i].Add(declared);
                     }
             }
             public string Result => versions.Where(set => set.Count == 1).Select(set => set.Single()).FirstOrDefault();
         }
 
-        // "4.0.4-UPDATE", "1.2.0-win64-full": the kind of package and the platform written after a version in a name are not part of it
-        static readonly Regex NameSuffix = new Regex(@"(?:[-+](?:full|update|upd|light|lite|win(?:dows)?(?:64|32)?|x64|x86|amd64|portable|release|setup|pkg|package))+$", RegexOptions.IgnoreCase);
-        static string NameVersion(string v) { var t = NameSuffix.Replace(v, ""); return t.Length > 0 ? t : v; }
+        // "4.0.4-UPDATE", "1.2.0-win64-full", "2.0-nvidia-hotfix": the kind of package, the platform and the card
+        // written after a version in a name are not part of it. A word that is none of those ("-DLSS-3.5") is not
+        // swallowed into the version either: the version ends before it.
+        static readonly string[] NameSuffixWords = { "full", "update", "upd", "light", "lite", "win", "windows", "win64", "win32", "windows64", "windows32",
+            "x64", "x86", "amd64", "portable", "release", "setup", "pkg", "package", "port", "build", "nvidia", "amd", "intel", "radeon", "arc",
+            "hotfix", "final", "finale", "stable", "gpu", "edition", "dlss", "fsr", "xess" };
+        static bool IsNameSuffix(string seg) =>
+            seg.Split('.').All(x => NameSuffixWords.Contains(x, StringComparer.OrdinalIgnoreCase) || Regex.IsMatch(x, @"\A[0-9a-fA-F]{8}\z"));
+        static bool IsPrerelease(string seg) =>
+            Regex.IsMatch(seg.Split('.')[0], @"\A(alpha|beta|rc|pre|preview|dev|nightly|snapshot|ea)[0-9]*\z", RegexOptions.IgnoreCase);
+        // Words whose number is a feature or a system, never the port's version: "DLSS 3.5", "Windows 11", "RTX 4070".
+        static readonly string[] NotVersionWords = { "dlss", "fsr", "xess", "windows", "win", "rtx", "gtx", "rx", "directx", "dx", "vulkan", "opengl", "hdr" };
+        static string WordBefore(string text, int at)
+        {
+            var head = text.Substring(0, at).TrimEnd('-', '_', ' ', '.', '+');
+            var m = Regex.Match(head, @"([0-9A-Za-z]+)\z");
+            return m.Success ? m.Groups[1].Value : "";
+        }
+
+        // The version a folder or file name carries: "GIMZZY V5", "v5", "Port-5", "1.2.3.4" (never truncated),
+        // "4.0.4-UPDATE" and "1.2.0-win64-full" without their suffixes, a trailing 8-hex-digit tag dropped.
+        // A bare number needs its "v" or a clear separator and nothing after it but known suffixes, so a number
+        // that is part of a name ("LarpCity 2 port" is a version, "DLSS 3" is not) is not mistaken for one.
+        internal static string NameVersionIn(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            foreach (Match m in Regex.Matches(text, @"(?i)(?<![0-9a-z.])v?(\d{1,4}(?:\.\d{1,6}){1,3})(?![0-9]|\.[0-9])"))
+            {
+                if (NotVersionWords.Contains(WordBefore(text, m.Index), StringComparer.OrdinalIgnoreCase)) continue;
+                return WithNameSuffix(text, m.Index + m.Length, m.Groups[1].Value);
+            }
+            foreach (Match m in Regex.Matches(text, @"(?i)(?<![0-9a-z])v(\d{1,3})(?![0-9a-z]|\.[0-9])"))
+            {
+                if (NotVersionWords.Contains(WordBefore(text, m.Index), StringComparer.OrdinalIgnoreCase)) continue;
+                return WithNameSuffix(text, m.Index + m.Length, m.Groups[1].Value);
+            }
+            foreach (Match m in Regex.Matches(text, @"[-_ ]+(\d{1,3})(?![0-9A-Za-z]|\.[0-9])"))
+            {
+                var before = WordBefore(text, m.Index);
+                if (before.Length == 0 || !before.Any(char.IsLetter) || NotVersionWords.Contains(before, StringComparer.OrdinalIgnoreCase)) continue;
+                var rest = text.Substring(m.Index + m.Length);
+                if (rest.Length > 0 && !Regex.IsMatch(rest, @"\A[-_ ]+([0-9A-Za-z]+(?:[-_ .][0-9A-Za-z]+)*)\z")) continue;
+                if (rest.Length > 0 && !rest.Split(new[] { '-', '_', ' ', '.' }, StringSplitOptions.RemoveEmptyEntries)
+                        .All(x => IsNameSuffix(x) || IsPrerelease(x) || Regex.IsMatch(x, @"\A[0-9]+\z"))) continue;
+                return WithNameSuffix(text, m.Index + m.Length, m.Groups[1].Value);
+            }
+            return null;
+        }
+
+        // Keeps a pre-release label ("1.2.0-beta.1"), drops the known suffixes after the version, and stops at
+        // any other word instead of ingesting it (and the number after it) into the version.
+        static string WithNameSuffix(string text, int at, string core)
+        {
+            var result = core;
+            int i = at;
+            while (i < text.Length && (text[i] == '-' || text[i] == '+'))
+            {
+                var m = Regex.Match(text.Substring(i + 1), @"\A[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*");
+                if (!m.Success) break;
+                if (IsNameSuffix(m.Value)) { i += 1 + m.Length; continue; }
+                if (IsPrerelease(m.Value)) { result += text[i] + m.Value; i += 1 + m.Length; continue; }
+                break;
+            }
+            return result;
+        }
+
+        // version.ini as packages write it: the key in any case ("Version=", "VERSION="), the value optionally
+        // quoted. A value that is not a version ("sconosciuta", "?") reads as no version at all.
+        public static string IniVersion(string text)
+        {
+            var raw = IniRawVersion(text);
+            return raw == null ? null : Semver.Normalize(raw);
+        }
+        public static string IniRawVersion(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            var m = Regex.Match(text, @"(?im)^\s*version\s*=\s*[""']?([^""'\s;#]+)[""']?");
+            return m.Success ? m.Groups[1].Value.Trim() : null;
+        }
 
         static void ReadVersion(PackagePlan plan, ZipScan scan, string engineVersion)
         {
             var found = new List<(string v, string from)>();
-            var vi = Find(plan, scan, "version.ini", true);
-            if (vi != null)
+            // bin\version.ini first, then the version.ini beside bin\ at the package's top: both declare the version
+            var inis = new List<(ZipItem f, string from)>();
+            var binIni = Find(plan, scan, "version.ini", true);
+            if (binIni != null) inis.Add((binIni, "bin\\version.ini"));
+            var rootIni = Find(plan, scan, "version.ini", false);
+            if (rootIni != null && rootIni != binIni) inis.Add((rootIni, "version.ini"));
+            foreach (var (vi, from) in inis)
             {
                 plan.HasVersionIni = true;
                 var t = ReadText(vi);
-                var m = Regex.Match(t, @"(?m)^\s*version\s*=\s*([^\s;#]+)");
-                if (m.Success && DeclaredVersion.IsMatch(m.Groups[1].Value)) found.Add((m.Groups[1].Value.TrimStart('v', 'V'), "bin\\version.ini"));
-                var b = Regex.Match(t, @"(?m)^\s*build\s*=\s*(.+?)\s*$"); if (b.Success) plan.Build = b.Groups[1].Value;
-                var nm = Regex.Match(t, @"(?m)^\s*(?:name|product|port)\s*=\s*([^;#\r\n]+?)\s*$");
-                if (nm.Success) plan.DeclaredName = nm.Groups[1].Value;
-                var fm = Regex.Match(t, @"(?m)^\s*features\s*=\s*(.+?)\s*$");
-                if (fm.Success) plan.Features = fm.Groups[1].Value.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+                var v = IniVersion(t);
+                if (v != null) found.Add((v, from));
+                var b = Regex.Match(t, @"(?im)^\s*build\s*=\s*(.+?)\s*$"); if (b.Success && plan.Build == null) plan.Build = b.Groups[1].Value;
+                var nm = Regex.Match(t, @"(?im)^\s*(?:name|product|port)\s*=\s*([^;#\r\n]+?)\s*$");
+                if (nm.Success && plan.DeclaredName == null) plan.DeclaredName = nm.Groups[1].Value;
+                var fm = Regex.Match(t, @"(?im)^\s*features\s*=\s*(.+?)\s*$");
+                if (fm.Success && plan.Features.Count == 0) plan.Features = fm.Groups[1].Value.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
             }
             foreach (var name in new[] { "VERSION", "VERSION.txt", "version.txt" })
             {
                 var f = Find(plan, scan, name, false) ?? Find(plan, scan, name, true);
                 if (f == null) continue;
-                var m = VersionIn.Match(ReadText(f, 256)); if (m.Success) { found.Add((m.Value, name)); break; }
+                var text = ReadText(f, 256);
+                var v = Semver.Normalize(text.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0)) ?? NameVersionIn(text);
+                if (v != null) { found.Add((v, name)); break; }
             }
             if (engineVersion != null) found.Add((engineVersion, "metadati di bin\\" + plan.EngineName));
             if (!string.IsNullOrEmpty(plan.Container))
             {
-                var m = VersionIn.Match(Last(plan.Container)); if (m.Success) found.Add((NameVersion(m.Value), "cartella \"" + Last(plan.Container) + "\""));
+                var v = NameVersionIn(Last(plan.Container)); if (v != null) found.Add((v, "cartella \"" + Last(plan.Container) + "\""));
             }
-            var zipName = Path.GetFileNameWithoutExtension(plan.Zip ?? "");
-            var zm = VersionIn.Match(zipName); if (zm.Success) found.Add((NameVersion(zm.Value), "nome del file"));
+            var zipVersion = NameVersionIn(Path.GetFileNameWithoutExtension(plan.Zip ?? ""));
+            if (zipVersion != null) found.Add((zipVersion, "nome del file"));
             if (found.Count == 0) { plan.Warnings.Add("Il pacchetto non dichiara la sua versione: viene installato come \"sconosciuta\"."); return; }
             plan.Version = found[0].v; plan.VersionSource = found[0].from;
             var other = found.Skip(1).Where(f => Semver.Compare(f.v, plan.Version) != 0).ToList();
@@ -772,6 +854,18 @@ KNOWN ISSUES
     // Versions as packages write them: 3, 3.0, 3.0.0, 3.0.0-beta; numbers compared as numbers, a pre-release before its release.
     public static class Semver
     {
+        // A version as declared by a package (port.json, version.ini): trimmed, optional quotes and "v" prefix,
+        // one to four numeric parts ("5", "v5", "2.1.0", "1.2.3.4"), an optional pre-release/build label.
+        // Anything else ("2.1abc", "sconosciuta", "?") is not a version: null, never a dirty value downstream.
+        static readonly Regex Declared = new Regex(@"\Av?([0-9]{1,8}(?:\.[0-9]{1,8}){0,3}(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?)\z", RegexOptions.IgnoreCase);
+        public static string Normalize(string v)
+        {
+            if (string.IsNullOrWhiteSpace(v)) return null;
+            var t = v.Trim().Trim('"', '\'').Trim();
+            var m = Declared.Match(t);
+            return m.Success ? m.Groups[1].Value : null;
+        }
+
         public static int Compare(string a, string b)
         {
             Func<string, (long[] n, string pre)> parse = s =>
@@ -935,14 +1029,16 @@ KNOWN ISSUES
                     // the copied manifest describes the old version: the new one is written from what is now staged
                     var mf = Path.Combine(staging, "bin", "manifest.sha256");
                     if (File.Exists(mf) && !plan.BinFiles.Any(f => f.rel.Equals("manifest.sha256", StringComparison.OrdinalIgnoreCase))) File.Delete(mf);
-                    var vi = Path.Combine(staging, "bin", "version.ini");
-                    if (plan.Version != null && File.Exists(vi) && !plan.BinFiles.Any(f => f.rel.Equals("version.ini", StringComparison.OrdinalIgnoreCase)))
-                        File.WriteAllText(vi, Regex.Replace(File.ReadAllText(vi), @"(?m)^(\s*version\s*=\s*)[^\r\n;#]*", "${1}" + plan.Version), new UTF8Encoding(false));
                 }
                 foreach (var f in plan.RootFiles) SafeZip.Extract(f.item, Path.Combine(staging, "root"), f.rel, wrote, ct);
                 foreach (var d in plan.EmptyDirs) Directory.CreateDirectory(Path.Combine(staging, d.StartsWith("bin/") ? "bin" : "root", (d.StartsWith("bin/") ? d.Substring(4) : d).Replace('/', Path.DirectorySeparatorChar)));
                 var stagedBin = Path.Combine(staging, "bin");
                 var larpHash = Sha256Text.OfFile(Path.Combine(stagedBin, plan.EngineName));
+                // The version.ini that stays must say the version being installed: an incremental package that does
+                // not carry one keeps the old file, and a manifest-only version would otherwise be lost at restart.
+                // The key is rewritten in any case, and added when the file has none.
+                var stagedIni = Path.Combine(stagedBin, "version.ini");
+                if (plan.Version != null && File.Exists(stagedIni)) StampVersion(stagedIni, plan.Version);
                 if (!File.Exists(Path.Combine(stagedBin, "version.ini")))
                     File.WriteAllText(Path.Combine(stagedBin, "version.ini"), "; Scritto dal launcher all'installazione: il pacchetto non ne conteneva uno.\r\nversion = " + result.Version +
                         "\r\nbuild = " + Path.GetFileName(plan.Zip) + " (SHA-256 " + plan.Sha256.Substring(0, 16) + "…)\r\nfeatures = \r\n" +
@@ -1008,22 +1104,44 @@ KNOWN ISSUES
             }
         }
 
+        // Writes the installed version into a version.ini that is already there: the key in any case is
+        // rewritten, a file without the key gains it. Nothing else in the file changes.
+        static void StampVersion(string ini, string version)
+        {
+            var text = File.ReadAllText(ini);
+            if (PackageInspector.IniVersion(text) == version) return;
+            var rx = new Regex(@"(?im)^(\s*version\s*=\s*)[^\r\n;#]*");
+            var stamped = rx.IsMatch(text)
+                ? rx.Replace(text, "${1}" + version, 1)
+                : text + (text.Length == 0 || text.EndsWith("\n") ? "" : "\r\n") + "version = " + version + "\r\n";
+            File.WriteAllText(ini, stamped, new UTF8Encoding(false));
+        }
+
         public static string InstalledVersion(InstallLayout L)
         {
-            var f = Path.Combine(L.Bin, "version.ini");
-            var m = Regex.Match(ReadIfFree(f), @"(?m)^\s*version\s*=\s*([^\s;#]+)");
-            if (m.Success && !new[] { "sconosciuta", "?", "0.0.0" }.Contains(m.Groups[1].Value, StringComparer.OrdinalIgnoreCase))
-                return m.Groups[1].Value;
+            // bin\version.ini, then the one beside bin\: the key in any case, the value optionally quoted.
+            // "sconosciuta" or "?" declare nothing, so they never win over a version found elsewhere.
+            string raw = null;
+            foreach (var f in new[] { Path.Combine(L.Bin, "version.ini"), Path.Combine(L.Root, "version.ini") })
+            {
+                var text = ReadIfFree(f);
+                var v = PackageInspector.IniVersion(text);
+                if (v != null && v != "0.0.0") return v;
+                raw = raw ?? PackageInspector.IniRawVersion(text);
+            }
             var exe = EngineIn(L.Bin);
             try
             {
                 if (exe != null && File.Exists(exe))
                     using (var stream = File.OpenRead(exe))
-                        return PackageInspector.EmbeddedVersion(stream) ?? (m.Success ? m.Groups[1].Value : "0.0.0");
+                    {
+                        var embedded = PackageInspector.EmbeddedVersion(stream);
+                        if (embedded != null) return embedded;
+                    }
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
-            return m.Success ? m.Groups[1].Value : "0.0.0";
+            return raw ?? "0.0.0";
         }
 
         // The engine program of an installed bin\: larp.exe, the one named in version.ini (engine = …), or null.
@@ -1043,8 +1161,8 @@ KNOWN ISSUES
             var vi = Path.Combine(bin, "version.ini");
             if (File.Exists(vi))
             {
-                var m = Regex.Match(ReadIfFree(vi), @"(?m)^\s*engine\s*=\s*([^;#\r\n]+?)\s*$");
-                if (m.Success && named(m.Groups[1].Value) is string byIni) return byIni;
+                var m = Regex.Match(ReadIfFree(vi), @"(?im)^\s*engine\s*=\s*([^;#\r\n]+?)\s*$");
+                if (m.Success && named(m.Groups[1].Value.Trim('"', '\'')) is string byIni) return byIni;
             }
             var programs = Directory.EnumerateFiles(bin, "*.exe").Where(f => !PackageInspector.IsTool(Path.GetFileName(f))).ToList();
             return programs.Count == 1 ? programs[0] : null;
@@ -1370,7 +1488,7 @@ KNOWN ISSUES
             static string ReadVersion(string ini)
             {
                 if (!File.Exists(ini)) return "?";
-                var m = Regex.Match(File.ReadAllText(ini), @"(?m)^\s*version\s*=\s*([^\s;#]+)"); return m.Success ? m.Groups[1].Value : "?";
+                return PackageInspector.IniVersion(File.ReadAllText(ini)) ?? "?";
             }
 
             public void Rollback()
