@@ -39,7 +39,7 @@ jobs:
           base="https://github.com/$GITHUB_REPOSITORY/releases"
           curl -fsSL -o launcher-update.json "$base/latest/download/launcher-update.json"
           curl -fsSL -o launcher-update.json.sig "$base/latest/download/launcher-update.json.sig"
-          for f in "GIMZZY-Launcher-$VERSION-win-x64.zip" "GIMZZY-Launcher-$VERSION-FULL-win-x64.zip" SHA256SUMS.txt; do
+          for f in "GIMZZY-Launcher-$VERSION-win-x64.zip" "GIMZZY-Launcher-$VERSION-FULL-win-x64.zip" "GIMZZY-Launcher-Setup-$VERSION-win-x64.exe" SHA256SUMS.txt; do
             curl -fsSL -o "$f" "$base/download/v$VERSION/$f"
           done
           ls -l
