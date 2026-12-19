@@ -316,4 +316,36 @@ impostazioni, e stampa le differenze del file: superato.
 
 Il workflow Release ripete CI e CodeQL prima di pubblicare. Dopo la pubblicazione il workflow
 *Verifica della release pubblicata* controlla i file pubblicati e l'aggiornamento trovato da sé dal
-launcher 2.0.0 originale: esito nella descrizione della PR #9 e nella release.
+launcher 2.0.0 originale.
+
+## Verifica dopo la pubblicazione (14 dicembre)
+
+Release: https://github.com/andrew14420100/Launcher/releases/tag/v2.0.1 (workflow Release
+49187981248, tutti i job verdi). Workflow *Verifica della release pubblicata*, run 49194021670:
+
+| Controllo | Esito |
+|---|---|
+| `releases/latest` di GitHub indica v2.0.1 | superato |
+| SHA-256 dei due pacchetti (FULL 173.755.273 byte, aggiornamento 1.016.294 byte) uguale a `SHA256SUMS.txt` | superato |
+| Firma del manifesto verificata con la chiave pubblica del repository (`openssl`) e con il codice del launcher | superato |
+| Il manifesto punta al pacchetto leggero, con dimensione e SHA-256 corretti; nessun salvataggio, cache, chiave o file di gioco nei pacchetti | superato |
+| Launcher 2.0.0 originale, scaricato dalla release v2.0.0, con il profilo di un utente: trova da solo la 2.0.1 su GitHub, la scarica, la verifica e la passa all'updater, senza reinstallazione | superato: 31 s dall'avvio alla conferma della 2.0.1 |
+| Dati dell'utente dopo l'aggiornamento: impostazioni, personalizzazione, salvataggi, configurazioni del motore, cache shader, due port | identici, 439 file su 439 |
+| Port attivo (`collaudo-secondo`), proprietario delle impostazioni e repository GitHub associato (`gimzzy-collaudo/port-di-prova`, v1.0.0) | conservati |
+| Riavvio normale della 2.0.1: nessun nuovo aggiornamento proposto | superato |
+| Controllo degli aggiornamenti dei port verso la vera API di GitHub | eseguito: risposta reale di GitHub per il repository associato |
+
+Le prime due esecuzioni della verifica sono fallite per errori dello script di collaudo, non del launcher:
+- un errore di sintassi PowerShell (`$From:`);
+- `Set-Ini` con `$null` che scriveva `launcher_update_auto = ` vuoto invece di togliere la chiave. Il
+  parametro era tipizzato `[string]`, e la 2.0.0 legge un valore vuoto come «disattivato».
+
+Corretto lo script, il launcher ha seguito il comportamento predefinito. Nella terza esecuzione il job
+dei file si è bloccato perché il runner di GitHub era stato perso (nessun registro disponibile);
+rieseguito, è passato in 40 secondi.
+
+Limite: l'aggiornamento di un port scaricando un vero pacchetto da una release GitHub non è verificato
+dal vivo, perché non esiste un repository pubblico di port che siamo autorizzati a distribuire. Il
+repository associato nel collaudo non esiste e GitHub risponde 404; il flusso completo di download,
+FULL, UPDATE e *Aggiorna tutti* è verificato con la copia locale di GitHub nei 20 scenari del collaudo
+dell'interfaccia.

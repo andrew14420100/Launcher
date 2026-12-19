@@ -78,14 +78,15 @@ function Close-Launchers([string]$root) {
     foreach ($p in Launchers $root) { $q = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue; if ($q) { [void]$q.CloseMainWindow(); if (-not $q.WaitForExit(20000)) { $q.Kill() } } }
 }
 function Save-Logs([string]$root, [string]$tag) {
-    foreach ($f in 'UserData\logs\launcher.log', 'UserData\logs\updater.log', 'UserData\launcher-update\last-update.ini', 'UserData\ports.json') {
+    foreach ($f in 'UserData\logs\launcher.log', 'UserData\logs\updater.log', 'UserData\launcher-update\last-update.ini', 'UserData\ports.json', 'UserData\launcher.ini') {
         $p = Join-Path $root $f
         if (Test-Path $p) { Copy-Item $p (Join-Path $Out ("$tag-" + (Split-Path $p -Leaf))) -Force }
     }
 }
-function Set-Ini([string]$file, [string]$key, [string]$value) {
+# $value $null removes the key. Not typed [string]: PowerShell would turn $null into "", and an empty value reads as "off".
+function Set-Ini([string]$file, [string]$key, $value) {
     $lines = @(Get-Content -LiteralPath $file | Where-Object { $_ -notmatch "^\s*$key\s*=" })
-    if ($value -ne $null) { $lines += "$key = $value" }
+    if ($null -ne $value) { $lines += "$key = $value" }
     Set-Content -LiteralPath $file -Encoding UTF8 -Value $lines
 }
 
@@ -166,7 +167,7 @@ if ($portsBefore[0] -ne "attivo: $($second.Id)") { throw "Il launcher $From non 
 $before = Snap $root
 Write-Host "File dell'utente controllati: $($before.Count)"
 
-Step "Aggiornamento dal launcher $From: controllo automatico su GitHub"
+Step "Aggiornamento dal launcher ${From}: controllo automatico su GitHub"
 Set-Ini $ini 'launcher_update_auto' $null    # the default: updates found and installed by the launcher
 $t2 = Get-Date
 $p = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru
