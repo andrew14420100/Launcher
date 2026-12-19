@@ -2,7 +2,8 @@ name: Release
 
 # Pubblica la versione dichiarata in Directory.Build.props appena arriva in main (o con un tag
 # vX.Y.Z, o a mano da Actions). Prima ricompila, ripete tutti i test e i collaudi, firma gli
-# eseguibili (se SignPath è configurato) e il manifesto; se un controllo fallisce non pubblica nulla.
+# eseguibili (se SignPath è configurato), compila l'installer .exe su Windows, firma il manifesto;
+# se un controllo fallisce non pubblica nulla.
 on:
   push:
     branches: [main]
@@ -145,6 +146,39 @@ jobs:
           path: exe/*.exe
           if-no-files-found: error
 
+  installer:
+    name: Installer .exe (Inno Setup, Windows x64)
+    needs: [prepare, sign]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: launcher-exe
+          path: out
+      - name: Installa Inno Setup 6
+        shell: pwsh
+        run: |
+          choco install innosetup --version 6.3.3 -y --no-progress
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe non trovato in $iscc" }
+          echo "ISCC=$iscc" >> $env:GITHUB_ENV
+      - name: Compila l'installer
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $iss = "installer\Launcher-Installer.iss"
+          & $env:ISCC "/DAppVersion=$env:VERSION" $iss
+          $setup = "dist\GIMZZY-Launcher-Setup-$env:VERSION-win-x64.exe"
+          if (-not (Test-Path $setup)) { throw "Installer non prodotto: $setup" }
+          (Get-Item $setup).Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-installer
+          path: dist/GIMZZY-Launcher-Setup-*-win-x64.exe
+          if-no-files-found: error
+
   package:
     name: Pacchetti e collaudo (Windows x64)
     needs: [prepare, sign]
@@ -179,7 +213,7 @@ jobs:
 
   publish:
     name: Firma del manifesto e pubblicazione
-    needs: [prepare, package]
+    needs: [prepare, package, installer]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -192,6 +226,10 @@ jobs:
         with:
           name: launcher-zip
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: launcher-installer
+          path: dist
       - name: Manifesto e SHA-256
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -199,7 +237,7 @@ jobs:
           set -euo pipefail
           python3 tools/release/manifest.py "$VERSION" "dist/GIMZZY-Launcher-$VERSION-win-x64.zip" CHANGELOG.md \
             dist/launcher-update.json --repo "$GITHUB_REPOSITORY" --notes-out notes.md
-          (cd dist && sha256sum -- *.zip > SHA256SUMS.txt)
+          (cd dist && sha256sum -- *.zip *.exe > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
       - name: Firma il manifesto
         env:
@@ -230,7 +268,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          files=(dist/GIMZZY-Launcher-*-FULL-win-x64.zip dist/GIMZZY-Launcher-"$VERSION"-win-x64.zip dist/SHA256SUMS.txt dist/launcher-update.json dist/launcher-update.json.sig)
+          files=(dist/GIMZZY-Launcher-*-FULL-win-x64.zip dist/GIMZZY-Launcher-"$VERSION"-win-x64.zip dist/GIMZZY-Launcher-Setup-"$VERSION"-win-x64.exe dist/SHA256SUMS.txt dist/launcher-update.json dist/launcher-update.json.sig)
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$TAG" --notes-file notes.md --draft=false --latest --repo "$GITHUB_REPOSITORY"
