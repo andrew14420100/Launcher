@@ -6,10 +6,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazion
 
 ## [2.0.4] - 2026-12-19
 
-### Aggiunto
-- Installer `.exe` per Windows (Inno Setup): la release pubblica automaticamente
-  `GIMZZY-Launcher-Setup-2.0.4-win-x64.exe`, che installa il programma completo,
-  crea i collegamenti nel menu Start e sul desktop e apre il launcher al termine.
+### Installer per Windows
+- Ora nella release c'è anche **GIMZZY-Launcher-Setup-2.0.4-win-x64.exe**: lo scarichi, fai
+  doppio clic e il launcher si installa da solo (per il tuo utente, senza permessi di
+  amministratore), con collegamento nel menu Start, collegamento sul desktop a scelta e
+  avvio automatico alla fine. Gli ZIP restano disponibili come prima.
+- L'installer contiene tutto il pacchetto completo: launcher, updater, APPLICA-FIX, motore
+  `bin`, testi e sorgente GPL. Salvataggi, impostazioni e port già presenti non vengono
+  toccati; reinstallando sopra una installazione esistente, `options.ini` resta il tuo.
 
 ## [2.0.3] - 2026-12-14
 
