@@ -1,8 +1,11 @@
 ; GIMZZY Launcher — installer per-user (Inno Setup 6).
 ; Viene compilato automaticamente da .github/workflows/release.yml (job "installer")
 ; su un runner windows-latest: l'output è GIMZZY-Launcher-Setup-<versione>-win-x64.exe.
+; AppVersion arriva da riga di comando (/DAppVersion=...); il fallback è solo per uso manuale.
+#ifndef AppVersion
+  #define AppVersion "2.0.4"
+#endif
 #define AppName "GIMZZY Launcher"
-#define AppVersion "2.0.3"
 #define AppPublisher "GIMZZY Launcher (progetto indipendente, non ufficiale)"
 #define RepoRoot GetEnv("GITHUB_WORKSPACE")
 #if RepoRoot == ""
