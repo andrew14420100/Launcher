@@ -4,6 +4,17 @@ Versioni del **launcher** (GIMZZY Launcher, GIMZZY Updater, APPLICA-FIX). Le ver
 motore contenuto in `bin` sono indipendenti e compaiono nella pagina Aggiornamenti.
 Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazione [SemVer](https://semver.org/lang/it/).
 
+## [2.0.4] - 2026-12-19
+
+### Installer per Windows
+- Ora nella release c'è anche **GIMZZY-Launcher-Setup-2.0.4-win-x64.exe**: lo scarichi, fai
+  doppio clic e il launcher si installa da solo (per il tuo utente, senza permessi di
+  amministratore), con collegamento nel menu Start, collegamento sul desktop a scelta e
+  avvio automatico alla fine. Gli ZIP restano disponibili come prima.
+- L'installer contiene tutto il pacchetto completo: launcher, updater, APPLICA-FIX, motore
+  `bin`, testi e sorgente GPL. Salvataggi, impostazioni e port già presenti non vengono
+  toccati; reinstallando sopra una installazione esistente, `options.ini` resta il tuo.
+
 ## [2.0.3] - 2026-12-14
 
 Correzioni dalla prova sul campo della 2.0.2: il port importato risultava ancora «sconosciuto»
