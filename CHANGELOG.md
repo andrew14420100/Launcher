@@ -4,6 +4,13 @@ Versioni del **launcher** (GIMZZY Launcher, GIMZZY Updater, APPLICA-FIX). Le ver
 motore contenuto in `bin` sono indipendenti e compaiono nella pagina Aggiornamenti.
 Formato: [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/), numerazione [SemVer](https://semver.org/lang/it/).
 
+## [2.0.4] - 2026-12-19
+
+### Aggiunto
+- Installer `.exe` per Windows (Inno Setup): la release pubblica automaticamente
+  `GIMZZY-Launcher-Setup-2.0.4-win-x64.exe`, che installa il programma completo,
+  crea i collegamenti nel menu Start e sul desktop e apre il launcher al termine.
+
 ## [2.0.3] - 2026-12-14
 
 Correzioni dalla prova sul campo della 2.0.2: il port importato risultava ancora «sconosciuto»
