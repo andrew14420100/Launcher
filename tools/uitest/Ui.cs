@@ -75,6 +75,36 @@ namespace UiTest
         }
         public AutomationElement ById(string id, AutomationElement root = null)
             => (root ?? Window).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
+
+        // Every button of the process, in whichever top-level window it is: the attached Window can be a
+        // rebuilt or replaced one (a dialog over a new window, the old element gone stale), and a button
+        // that exists must not read as missing because the search root was yesterday's window.
+        public List<AutomationElement> ProcessButtons()
+        {
+            var found = new List<AutomationElement>();
+            try
+            {
+                foreach (AutomationElement top in AutomationElement.RootElement.FindAll(TreeScope.Children,
+                    new PropertyCondition(AutomationElement.ProcessIdProperty, Proc.Id)))
+                {
+                    try { found.AddRange(top.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)).Cast<AutomationElement>()); }
+                    catch (Exception) { }   // a window that closed while looking
+                }
+            }
+            catch (Exception) { }
+            return found;
+        }
+
+        // Point Window at the process's current main window again, when there is one.
+        public void RefreshWindow()
+        {
+            try
+            {
+                Proc.Refresh();
+                if (!Proc.HasExited && Proc.MainWindowHandle != IntPtr.Zero) Window = AutomationElement.FromHandle(Proc.MainWindowHandle);
+            }
+            catch (Exception) { }
+        }
         public AutomationElement Button(string name, string row = null)
             => All(ControlType.Button).FirstOrDefault(b => Name(b) == name && b.Current.IsEnabled && (row == null || (b.Current.HelpText ?? "").StartsWith(row, StringComparison.OrdinalIgnoreCase)));
         public AutomationElement WaitButton(string name, string row = null, double seconds = 15)
