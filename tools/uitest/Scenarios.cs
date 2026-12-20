@@ -109,7 +109,33 @@ namespace UiTest
             => L.WaitFor(l => l.StartsWith("uitest dialog ") && l.Contains(titlePart), seconds, "dialogo «" + titlePart + "»");
         static string WaitToast(string part, double seconds)
             => L.WaitFor(l => l.StartsWith("uitest toast ") && l.Contains(part), seconds, "messaggio «" + part + "»");
-        static string PortRow(string name) => U.All(ControlType.Button).Select(b => b.Current.HelpText ?? "").FirstOrDefault(h => h == name || h.StartsWith(name + " "));
+        // The row of an installed port, by the HelpText its buttons carry, searched in every window of
+        // the process like the dialog buttons: the attached window can be stale while a page is swapped.
+        static string PortRow(string name) => U.ProcessButtons()
+            .Select(b => { try { return b.Current.HelpText ?? ""; } catch (Exception) { return ""; } })
+            .FirstOrDefault(h => h == name || h.StartsWith(name + " "));
+        static List<string> DialogButtonsSeen() => U.ProcessButtons()
+            .Where(b => Safe(() => (b.Current.AutomationId ?? "").StartsWith("dialog-")))
+            .Select(b => { try { return Ui.Name(b); } catch (Exception) { return "?"; } }).Distinct().ToList();
+        static List<string> PortRowsSeen() => U.ProcessButtons()
+            .Select(b => { try { return b.Current.HelpText ?? ""; } catch (Exception) { return ""; } })
+            .Where(h => h.Length > 0).Distinct().ToList();
+        // An installed port's row, waited for as a condition, not read once: the page build is logged
+        // before the page is swapped in, so under load the row can reach the automation tree seconds
+        // after «Port installato» (Release run 50571718583: the instant check failed at 8.7 s with the
+        // install already done). The failure says what was actually on screen.
+        static void WaitPortRow(string name, double seconds = 60)
+        {
+            try { Ui.WaitTrue(() => PortRow(name) != null, seconds, "riga di " + name + " in Gestione port"); }
+            catch (UiFailure)
+            {
+                string title = null; try { title = U.DialogTitle(); } catch (Exception) { }
+                var rows = PortRowsSeen(); var buttons = DialogButtonsSeen();
+                throw new UiFailure(name + " non risulta installato entro " + seconds + " s: dialogo «" + (title ?? "nessuno") +
+                    "», pulsanti del dialogo: " + (buttons.Count > 0 ? string.Join(", ", buttons) : "nessuno") +
+                    ", righe viste: " + (rows.Count > 0 ? string.Join("; ", rows.Take(12)) : "nessuna"));
+            }
+        }
 
         // ---------- scenarios ----------
         static void Navigation()
@@ -291,6 +317,11 @@ namespace UiTest
             Ui.WaitTrue(() => !File.Exists(part), 10, "eliminazione della parte scaricata");
         }
 
+        // Close the window while the install runs and choose «Attendi»: the launcher stays open, the
+        // install finishes for real and the port is listed. Every step waits on its condition, however
+        // the race lands: the close dialog can be replaced by «Port installato» if the install ends
+        // first, and the installed row reaches the automation tree after the page swap, not with the
+        // dialog (Release run 50571718583 failed on the instant row check, install already done).
         static void CloseDuringInstall()
         {
             EnsureRunning();
@@ -298,18 +329,38 @@ namespace UiTest
             Go("ports");
             U.Press("Installa", Lento, 15);
             WaitDialog("Collaudo Lento", 180);
-            U.Press(DialogButton("Installa"));
+            U.Press(DialogButton("Installa", 60));
             U.RequestClose();
-            WaitDialog("Installazione in corso", 10);
-            Say("alla chiusura: dialogo «Installazione in corso»");
+            WaitDialog("Installazione in corso", 30);
+            Say("alla chiusura: dialogo «Installazione in corso», pulsanti: " + string.Join(", ", DialogButtonsSeen()));
             Measure("durante l'installazione di 128 MB");
-            U.Press(DialogButton("Attendi"));
-            WaitDialog("Port installato", 180);
-            U.Press(DialogButton("Più tardi"));
+            // «Attendi», unless the install finished first and its outcome dialog already replaced it
+            var until = DateTime.Now.AddSeconds(90);
+            bool waited = false;
+            while (DateTime.Now < until && !waited)
+            {
+                var attendi = FindDialogButton("Attendi");
+                if (attendi != null) { U.Press(attendi); waited = true; break; }
+                string title = null; try { title = U.DialogTitle(); } catch (Exception) { }
+                if (title != null && (title.StartsWith("Port installato") || title.StartsWith("Aggiornamento completato")))
+                { Say("l'installazione è finita prima di «Attendi» («" + title + "»)"); break; }
+                Thread.Sleep(250);
+            }
+            Check(waited || (U.DialogTitle() ?? "").StartsWith("Port installato"),
+                "né «Attendi» né «Port installato» entro 90 s: dialogo «" + (U.DialogTitle() ?? "nessuno") +
+                "», pulsanti del dialogo: " + string.Join(", ", DialogButtonsSeen()));
+            // the outcome dialog, then its «Più tardi» (or OK): waited as a condition, with the install
+            // itself given the same generous time the preview got
+            var done = Ui.Wait(() => FindDialogButton("Più tardi") ??
+                    ((U.DialogTitle() ?? "").StartsWith("Port installato") ? FindDialogButton("OK") : null), 180,
+                "pulsante «Più tardi» del dialogo «Port installato» (dialogo visto: «" + (U.DialogTitle() ?? "nessuno") + "»)");
+            U.Press(done);
             U.Proc.Refresh();
             Check(!U.Proc.HasExited, "il launcher si è chiuso");
             Go("ports");
-            Check(PortRow("Collaudo Lento 1.0.0") != null, "Collaudo Lento non risulta installato");
+            try { WaitPortRow("Collaudo Lento 1.0.0", 45); }
+            catch (UiFailure) { Go("ports"); WaitPortRow("Collaudo Lento 1.0.0", 45); }
+            Say("dopo «Attendi» l'installazione è finita e Collaudo Lento 1.0.0 è in Gestione port");
         }
 
         static void SwitchPort()
@@ -472,8 +523,7 @@ namespace UiTest
             U.Press("Disinstalla", "Collaudo Beta");
             WaitDialog("Rimuovere Collaudo Beta", 10);
             U.Press(DialogButton("Annulla"));
-            Thread.Sleep(800);
-            Check(PortRow("Collaudo Beta") != null, "Collaudo Beta sparito dopo Annulla");
+            Ui.WaitTrue(() => PortRow("Collaudo Beta") != null, 15, "riga di Collaudo Beta ancora presente dopo Annulla");
             U.Press("Disinstalla", "Collaudo Beta");
             WaitDialog("Rimuovere Collaudo Beta", 10);
             U.Press(DialogButton("Rimuovi"));
@@ -628,6 +678,9 @@ namespace UiTest
             Say("cartelle in ports dopo la chiusura: " + string.Join(", ", folders));
             Start();
             Go("ports");
+            // either outcome, waited as a condition: the page swap can lag the build log under load
+            Ui.WaitTrue(() => U.HasText("Installazione interrotta") || PortRow("Collaudo Gamma 1.0.0") != null, 30,
+                "«Installazione interrotta» o riga di Collaudo Gamma 1.0.0 dopo il riavvio");
             if (U.HasText("Installazione interrotta"))
             {
                 Say("al riavvio: «Installazione interrotta» proposta per Collaudo Gamma");
