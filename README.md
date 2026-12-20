@@ -7,17 +7,22 @@ gioco, chiavi o materiale di terze parti non redistribuibile.
 
 ## Scaricare
 
-Ogni [release](https://github.com/andrew14420100/Launcher/releases/latest) contiene due pacchetti:
+Ogni [release](https://github.com/andrew14420100/Launcher/releases/latest) contiene l'installer e due pacchetti:
 
 | File | Per chi | Contenuto |
 |---|---|---|
+| `GIMZZY-Launcher-Setup-X.Y.Z-win-x64.exe` | nuove installazioni (consigliato) | installer completo: doppio clic e si installa per il tuo utente, senza permessi di amministratore |
 | `GIMZZY-Launcher-X.Y.Z-FULL-win-x64.zip` | nuove installazioni | launcher, updater, APPLICA-FIX, motore `bin` con le librerie ridistribuibili, testi, sorgente GPL del motore |
 | `GIMZZY-Launcher-X.Y.Z-win-x64.zip` | aggiornamenti | solo i tre programmi (meno di 1 MB): è quello che scarica l'aggiornamento automatico |
 
 Accanto ci sono `SHA256SUMS.txt`, il manifesto `launcher-update.json` e la sua firma.
 
-**Nuova installazione:** estrai il pacchetto FULL in una cartella tua (non in Programmi), su
-qualsiasi disco, e avvia `GIMZZY Launcher.exe`. Non serve nessuna versione precedente.
+**Nuova installazione:** scarica `GIMZZY-Launcher-Setup-X.Y.Z-win-x64.exe`, fai doppio clic e
+segui la procedura: installa in `%LOCALAPPDATA%\Programs\GIMZZY Launcher` (cartella del tuo
+utente, scrivibile, così aggiornamenti, port e salvataggi funzionano senza permessi di
+amministratore), crea il collegamento nel menu Start e alla fine avvia il launcher. In
+alternativa estrai il pacchetto FULL in una cartella tua (non in Programmi), su qualsiasi
+disco, e avvia `GIMZZY Launcher.exe`. Non serve nessuna versione precedente.
 
 **Dalla 1.2.0:** chiudi il launcher e copia i tre programmi del pacchetto leggero nella cartella
 che lo contiene già, sostituendo quelli presenti. Dalla 1.3.0 in poi il launcher si aggiorna da solo.
@@ -73,7 +78,7 @@ dotnet test tests/Launcher.Tests/Launcher.Tests.csproj
 
 Quando in `main` arriva una versione nuova di `Directory.Build.props`, la pipeline compila,
 ripete test, analisi del codice e collaudi su Windows, firma e pubblica da sola la release con
-entrambi i pacchetti. Dettagli in [docs/RELEASING.md](docs/RELEASING.md).
+l'installer e entrambi i pacchetti. Dettagli in [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Code signing policy
 

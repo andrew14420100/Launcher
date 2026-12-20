@@ -156,12 +156,18 @@ jobs:
         with:
           name: launcher-exe
           path: out
-      - name: Installa Inno Setup 6
+      - name: Trova o installa Inno Setup 6
         shell: pwsh
         run: |
-          choco install innosetup --version 6.3.3 -y --no-progress
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { throw "ISCC.exe non trovato in $iscc" }
+          $candidates = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup --version 6.3.3 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Installazione di Inno Setup non riuscita ($LASTEXITCODE)" }
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "ISCC.exe non trovato" }
+          Write-Host "ISCC: $iscc"
           echo "ISCC=$iscc" >> $env:GITHUB_ENV
       - name: Compila l'installer
         shell: pwsh
@@ -169,10 +175,41 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           $iss = "installer\Launcher-Installer.iss"
-          & $env:ISCC "/DAppVersion=$env:VERSION" $iss
+          & $env:ISCC "/DAppVersion=$env:VERSION" "/DRepoRoot=$env:GITHUB_WORKSPACE" $iss
+          if ($LASTEXITCODE -ne 0) { throw "Compilazione dell'installer non riuscita ($LASTEXITCODE)" }
           $setup = "dist\GIMZZY-Launcher-Setup-$env:VERSION-win-x64.exe"
           if (-not (Test-Path $setup)) { throw "Installer non prodotto: $setup" }
-          (Get-Item $setup).Length
+          Write-Host ("Installer: {0} ({1:N0} byte)" -f $setup, (Get-Item $setup).Length)
+      - name: Collaudo installazione e disinstallazione silenziose
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $setup = (Resolve-Path "dist\GIMZZY-Launcher-Setup-$env:VERSION-win-x64.exe").Path
+          $dest = Join-Path $env:RUNNER_TEMP 'collaudo installer\GIMZZY Launcher'
+          if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
+          $log = Join-Path $env:RUNNER_TEMP 'installer-collaudo.log'
+          $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$dest`"", "/LOG=`"$log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 60 -ErrorAction SilentlyContinue; throw "Installazione silenziosa non riuscita ($($p.ExitCode))" }
+          $key = 'GIMZZY Launcher.exe', 'GIMZZY Updater.exe', 'APPLICA-FIX.exe', 'bin\larp.exe',
+                 'options.ini', 'LEGGIMI.txt', 'LICENSE.txt', 'Game\LEGGIMI.txt',
+                 'source\gimzzy-larp-src.zip', 'unins000.exe'
+          foreach ($rel in $key) {
+            if (-not (Test-Path (Join-Path $dest $rel))) { throw "File mancante dopo l'installazione: $rel" }
+          }
+          $v = (Get-Item (Join-Path $dest 'GIMZZY Launcher.exe')).VersionInfo.ProductVersion
+          if ($v -ne $env:VERSION) { throw "Launcher installato alla versione $v invece di $env:VERSION" }
+          Write-Host "Installazione silenziosa riuscita in $dest (versione $v)"
+          $unins = Join-Path $dest 'unins000.exe'
+          $p = Start-Process -FilePath $unins -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Disinstallazione silenziosa non riuscita ($($p.ExitCode))" }
+          # the uninstaller hands over to a temporary copy of itself: wait for the files to go
+          $until = (Get-Date).AddSeconds(90)
+          while ((Test-Path (Join-Path $dest 'GIMZZY Launcher.exe')) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
+          foreach ($rel in 'GIMZZY Launcher.exe', 'GIMZZY Updater.exe', 'APPLICA-FIX.exe', 'bin\larp.exe') {
+            if (Test-Path (Join-Path $dest $rel)) { throw "File rimasto dopo la disinstallazione: $rel" }
+          }
+          Write-Host 'Disinstallazione silenziosa riuscita'
       - uses: actions/upload-artifact@v4
         with:
           name: launcher-installer

@@ -15,15 +15,20 @@ la versione di `Directory.Build.props` non è ancora pubblicata:
 2. esegue la CI completa e CodeQL;
 3. compila i tre programmi su Windows e ne controlla la versione;
 4. li firma con Authenticode tramite SignPath, se configurato ([CODE-SIGNING.md](CODE-SIGNING.md));
-5. crea il pacchetto leggero e quello completo (`tools/release/package.py`), estrae il completo
+5. compila l'installer `GIMZZY-Launcher-Setup-X.Y.Z-win-x64.exe` con Inno Setup
+   (`installer/Launcher-Installer.iss`, installazione per-utente in
+   `%LOCALAPPDATA%\Programs\GIMZZY Launcher`) e lo collauda con installazione e
+   disinstallazione silenziose in una cartella temporanea;
+6. crea il pacchetto leggero e quello completo (`tools/release/package.py`), estrae il completo
    in una cartella con spazi ed esegue il self-test integrato del launcher su Windows
    (`tools/release/collaudo.ps1`): motore e DLL, integrità di `bin`, salvataggi, fix,
    personalizzazione, aggiornamenti del motore;
-6. scrive e firma `launcher-update.json` (che punta solo al pacchetto leggero) e collauda la
+7. scrive e firma `launcher-update.json` (che punta solo al pacchetto leggero) e collauda la
    release con il codice del launcher (`tools/release/verify`): firma, hash, installazione da
    zero dal pacchetto completo, aggiornamento automatico e reimportazione del motore su
    un'installazione con salvataggi, cache e impostazioni, che devono restare identici;
-7. pubblica la release come «latest» con i due ZIP, `SHA256SUMS.txt`, il manifesto e la firma,
+8. pubblica la release come «latest» con l'installer, i due ZIP, `SHA256SUMS.txt` (che copre
+   anche l'installer), il manifesto e la firma,
    solo dopo aver caricato tutti i file.
 
 Se un passaggio fallisce non viene pubblicato nulla e i launcher installati non vedono nulla.
