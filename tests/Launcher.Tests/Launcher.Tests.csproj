@@ -28,6 +28,7 @@
     <Compile Include="..\..\launcher\Profiles.cs" Link="src\Profiles.cs" />
     <Compile Include="..\..\launcher\SaveJournal.cs" Link="src\SaveJournal.cs" />
     <Compile Include="..\..\launcher\PortRecovery.cs" Link="src\PortRecovery.cs" />
+    <Compile Include="..\..\tools\uitest\Perf.cs" Link="src\Perf.cs" />
     <None Include="..\..\fixes\gimzzy-fixes.gfix" Link="fixes\gimzzy-fixes.gfix" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">

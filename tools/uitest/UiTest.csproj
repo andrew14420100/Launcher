@@ -18,6 +18,6 @@
     <Reference Include="System.Drawing" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
-    <Compile Include="Program.cs;FakeGitHub.cs;Ui.cs;Packages.cs;Scenarios.cs;Pixels.cs" />
+    <Compile Include="Program.cs;FakeGitHub.cs;Ui.cs;Packages.cs;Scenarios.cs;Pixels.cs;Perf.cs" />
   </ItemGroup>
 </Project>
